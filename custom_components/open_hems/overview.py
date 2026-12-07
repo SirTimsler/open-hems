@@ -47,8 +47,7 @@ async def async_setup_overview(hass: HomeAssistant) -> None:
             for file in (
                 "overview.js",
                 "settings.js",
-                "fonts/barlow-semi-condensed-800.woff2",
-                "fonts/dm-sans.woff2",
+                "entity-search.js",
             )
         ]
     )

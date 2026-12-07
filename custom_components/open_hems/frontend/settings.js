@@ -1,3 +1,8 @@
+const moduleUrl = new URL(import.meta.url);
+const pickerUrl = new URL("entity-search.js", moduleUrl);
+pickerUrl.search = moduleUrl.search;
+const {entityField, loadEntityPicker} = await import(pickerUrl.href);
+
 const tabs = [
   ["start", "Start"], ["grid", "Zuleitung"], ["rules", "Regeln"],
   ["loads", "Lasten"], ["measurements", "Messungen"], ["forecasts", "PV-Prognosen"],
@@ -51,10 +56,10 @@ const style = `
     background: var(--hems-surface);
     color: var(--hems-ink);
     border: 1px solid var(--hems-line);
-    border-radius: 6px;
+    border-radius: var(--ha-border-radius-md, 8px);
     padding: 7px 11px;
     min-height: 36px;
-    font-weight: 650;
+    font-weight: var(--ha-font-weight-action, 500);
   }
   button:hover:not(:disabled) { border-color: var(--hems-focus); }
   button:focus-visible, input:focus-visible, select:focus-visible {
@@ -67,15 +72,15 @@ const style = `
     border-color: transparent;
   }
   button:disabled { opacity: .65; cursor: default; }
-  section { margin: 14px 0; container-type: inline-size; }
+  section { margin: 16px 0; }
   h2, h3, p { margin: 0 0 8px; }
-  h2, h3, legend { font: 800 21px/1.15 var(--hems-display-font); }
-  h2 { font-size: 30px; margin-top: 14px; }
+  h2, h3, legend { font: var(--hems-heading-weight) var(--ha-font-size-l, 16px)/1.3 var(--hems-heading-font); }
+  h2 { font-size: var(--ha-font-size-2xl, 24px); margin-top: 16px; }
   p, small { color: var(--hems-muted); }
-  fieldset, .card { background: var(--hems-surface); border: 1px solid var(--hems-line); border-radius: 8px; margin: 10px 0; padding: 13px; min-inline-size: 0; }
+  fieldset, .card { background: var(--hems-surface); border: 1px solid var(--hems-line); border-radius: var(--hems-radius); margin: 10px 0; padding: 13px; min-inline-size: 0; }
   legend { padding: 0 5px; }
   .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 10px; align-items: start; }
-  label { display: grid; gap: 4px; min-width: 0; font-size: 14px; }
+  label { display: grid; gap: 5px; min-width: 0; }
   label.check { display: flex; gap: 7px; align-items: flex-start; padding: 7px 0; font-weight: 500; }
   label.check input { width: auto; margin-top: 3px; accent-color: var(--hems-primary); }
   input, select {
@@ -84,10 +89,30 @@ const style = `
     min-width: 0;
     padding: 7px;
     color: var(--hems-ink);
-    background: var(--hems-surface);
+    background: var(--hems-control);
     border: 1px solid var(--hems-control-line);
     border-radius: 5px;
   }
+  ha-entity-picker { display: block; width: 100%; min-width: 0; }
+  .entity-search { position: relative; }
+  .entity-search:focus-within { z-index: 2; }
+  .entity-results {
+    position: absolute;
+    inset: calc(100% + 4px) 0 auto;
+    max-height: min(260px, 34vh);
+    overflow: auto;
+    min-width: 0;
+    color: var(--hems-ink);
+    background: var(--hems-surface);
+    border: 1px solid var(--hems-line);
+    border-radius: var(--hems-radius);
+    box-shadow: var(--ha-card-box-shadow, 0 2px 8px #0003);
+  }
+  .entity-results.above { inset: auto 0 calc(100% + 4px); }
+  .entity-results [role="option"] { display: grid; padding: 8px 12px; cursor: pointer; overflow-wrap: anywhere; }
+  .entity-results [role="option"]:hover,
+  .entity-results [aria-selected="true"] { background: var(--hems-surface-tinted); }
+  .entity-results > small:not(:empty) { display: block; padding: 10px 12px; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 9px 0; }
   .warning { padding: 10px; border-inline-start: 4px solid var(--hems-warning); background: var(--hems-warning-surface); margin: 8px 0; }
   .warning p { color: var(--hems-ink); }
@@ -115,6 +140,9 @@ export class OpenHemsSettings extends HTMLElement {
 
   set context(context) {
     this.hass = context.hass;
+    for (const picker of this.content.querySelectorAll("ha-entity-picker")) {
+      if ("hass" in picker) picker.hass = this.hass;
+    }
     this.entries = context.entries;
     if (!this.entry && this.entries.length) this.open(this.entries[0].entry);
   }
@@ -126,7 +154,11 @@ export class OpenHemsSettings extends HTMLElement {
     this.confirmations.clear();
     this.render();
     try {
-      const result = await this.hass.callWS({type: "open_hems/settings", entry});
+      const loadPicker = loadEntityPicker();
+      const [result] = await Promise.all([
+        this.hass.callWS({type: "open_hems/settings", entry}),
+        loadPicker ? Promise.race([loadPicker, new Promise(resolve => setTimeout(resolve, 800))]) : undefined,
+      ]);
       if (this.entry === entry) this.apply(result);
     } catch (error) {
       this.setMessage(error.message || "Konfiguration konnte nicht geladen werden.", true);
@@ -212,6 +244,16 @@ export class OpenHemsSettings extends HTMLElement {
   }
 
   field(label, object, key, type = "text", options = {}) {
+    const update = value => {
+      if (value === "" && !options.keepEmpty) delete object[key];
+      else object[key] = value;
+      this.changed();
+      options.after?.(value);
+      if (options.render) this.render();
+    };
+    if (type === "entity") {
+      return entityField(() => this.hass, label, object[key] ?? "", options.domains || ["sensor"], update);
+    }
     const field = el("label", null, type === "checkbox" ? "check" : null);
     const caption = el("span", label);
     let input;
@@ -225,13 +267,7 @@ export class OpenHemsSettings extends HTMLElement {
       }
     } else {
       input = el("input");
-      input.type = type === "entity" ? "search" : type;
-      if (type === "entity") {
-        const scope = options.domains || ["sensor"];
-        input.setAttribute("list", this.entityList(scope));
-        input.placeholder = "Entität auswählen";
-        input.autocomplete = "off";
-      }
+      input.type = type;
       if (type === "number") {
         input.step = options.step || "any";
         if (options.min != null) input.min = options.min;
@@ -244,31 +280,11 @@ export class OpenHemsSettings extends HTMLElement {
       let value = type === "checkbox" ? input.checked : input.value;
       if ((type === "number" || options.numeric) && value !== "") value = Number(value);
       if (options.boolean) value = value === "true";
-      if (value === "" && !options.keepEmpty) delete object[key];
-      else object[key] = value;
-      this.changed();
-      options.after?.(value);
-      if (options.render) this.render();
+      update(value);
     });
     if (type === "checkbox") field.append(input, caption);
     else field.append(caption, input);
     return field;
-  }
-
-  entityList(domains) {
-    const id = "entities-" + domains.join("-");
-    if (this.lists.has(id)) return id;
-    const datalist = el("datalist");
-    datalist.id = id;
-    for (const [id, state] of Object.entries(this.hass.states || {}).sort(([a], [b]) => a.localeCompare(b))) {
-      if (!domains.includes(id.split(".")[0])) continue;
-      const option = el("option");
-      option.value = id;
-      option.label = state.attributes?.friendly_name || id;
-      datalist.append(option);
-    }
-    this.lists.set(id, datalist);
-    return id;
   }
 
   optionsForGroups() {
@@ -321,7 +337,6 @@ export class OpenHemsSettings extends HTMLElement {
 
   render() {
     this.content.replaceChildren();
-    this.lists = new Map();
     if (!this.config) {
       this.messageNode = el("p", this.message || "Konfiguration wird geladen …", this.messageError ? "error" : "");
       this.content.append(this.messageNode);
@@ -353,7 +368,6 @@ export class OpenHemsSettings extends HTMLElement {
       inputs: () => this.points("input"), outputs: () => this.points("output"), tariffs: () => this.tariffs(),
     };
     page.append(...renderers[this.active]());
-    page.append(...this.lists.values());
     this.content.append(page);
     const footer = el("div", null, "actions footer");
     this.saveButton = this.button("Änderungen speichern", () => this.save(), true);

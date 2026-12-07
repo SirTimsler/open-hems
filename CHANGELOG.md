@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.2
+
+- Added searchable entity selection across the configuration panel.
+- Matched the typography and colours to the active Home Assistant theme.
+
+[Release notes](docs/releases/v0.9.2.md)
+
 ## 0.9.1
 
 - Simplified input handling with ordinary configurable permission rules.

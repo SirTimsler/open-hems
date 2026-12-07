@@ -2,6 +2,8 @@
 
 Öffne **Open HEMS → Konfiguration** in der Home-Assistant-Seitenleiste. Die Konfiguration ist für Administratoren sichtbar. Unter **Start** findest du den Einrichtungsstand und kannst Gruppen wie Wechselrichter, Ladestation oder Heizstab anlegen. Änderungen gelten nach **Änderungen speichern**. Home Assistant lädt dabei die Integration neu. Gesteuerte Verbraucher können kurz pausieren.
 
+Für die Entitätsauswahl suche nach dem Anzeigenamen oder der Entitäts-ID. Die Auswahl zeigt passende Entitätstypen zum jeweiligen Feld. Farben und Schrift übernimmt Open HEMS vom aktiven Home-Assistant-Theme.
+
 | Reiter | Einrichtung |
 | --- | --- |
 | **Start** | Einrichtungsstand und Gerätegruppen. |

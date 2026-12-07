@@ -212,60 +212,46 @@ const template = document.createElement("template");
 template.innerHTML = `
   <style>
     :host {
-      --hems-navy: #122550;
-      --hems-accent: #49c7ff;
-      --hems-primary: #1456dc;
-      --hems-on-primary: #fff;
-      --hems-background: #edf4ff;
-      --hems-surface: #fff;
-      --hems-surface-tinted: #e5efff;
-      --hems-line: #d0dff8;
-      --hems-control-line: #7a90b5;
-      --hems-ink: var(--hems-navy);
-      --hems-muted: #465c7e;
+      --hems-background: var(--primary-background-color, light-dark(#fafafa, #111));
+      --hems-surface: var(--ha-card-background, var(--card-background-color, light-dark(white, #1c1c1c)));
+      --hems-surface-tinted: var(--secondary-background-color, light-dark(#f4f4f4, #262626));
+      --hems-line: var(--ha-card-border-color, var(--divider-color, light-dark(#dedede, #383838)));
+      --hems-control: var(--input-fill-color, var(--hems-surface));
+      --hems-control-line: var(--input-idle-line-color, var(--hems-line));
+      --hems-ink: var(--primary-text-color, light-dark(#212121, #e1e1e1));
+      --hems-muted: var(--secondary-text-color, light-dark(#616161, #b0b0b0));
+      --hems-primary: var(--primary-color, #03a9f4);
+      --hems-on-primary: var(--text-primary-color, white);
       --hems-focus: var(--hems-primary);
-      --hems-success: #176548;
-      --hems-error: #b42332;
-      --hems-error-surface: #fff2f2;
-      --hems-warning: #b54708;
-      --hems-warning-surface: #fff1db;
-      --hems-display-font: "Open HEMS Display", "Arial Narrow", system-ui, sans-serif;
-      --hems-text-font: "Open HEMS Text", system-ui, sans-serif;
+      --hems-success: var(--success-color, #43a047);
+      --hems-error: var(--error-color, #db4437);
+      --hems-error-surface: color-mix(in srgb, var(--hems-error) 12%, var(--hems-surface));
+      --hems-warning: var(--warning-color, #ffa600);
+      --hems-warning-surface: color-mix(in srgb, var(--hems-warning) 12%, var(--hems-surface));
+      --hems-radius: var(--ha-card-border-radius, 12px);
+      --hems-text-font: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, Roboto, sans-serif));
+      --hems-heading-font: var(--ha-font-family-heading, var(--hems-text-font));
+      --hems-heading-weight: var(--ha-font-weight-heading, 600);
       color-scheme: light;
       color: var(--hems-ink);
       background: var(--hems-background);
       display: block;
       height: 100%;
       overflow: auto;
-      font-family: var(--hems-text-font);
+      font: var(--ha-font-weight-body, 400) var(--ha-font-size-m, 14px)/1.5 var(--hems-text-font);
     }
-    :host([dark]) {
-      --hems-background: #101b33;
-      --hems-surface: #182641;
-      --hems-surface-tinted: #1e3154;
-      --hems-line: #33486e;
-      --hems-control-line: #8098bf;
-      --hems-ink: #f0f5ff;
-      --hems-muted: #b1c4e4;
-      --hems-focus: var(--hems-accent);
-      --hems-success: #75deb5;
-      --hems-error: #ffadb6;
-      --hems-error-surface: #432733;
-      --hems-warning: #ffbb7e;
-      --hems-warning-surface: #3a2c22;
-      color-scheme: dark;
-    }
+    :host([dark]) { color-scheme: dark; }
     .header-actions { margin-inline-start: auto; }
     .header-actions button {
       border: 1px solid var(--hems-primary);
       background: var(--hems-primary);
       color: var(--hems-on-primary);
-      border-radius: 6px;
+      border-radius: var(--ha-border-radius-md, 8px);
       padding: 8px 12px;
-      font: 650 13px/1.2 var(--hems-text-font);
+      font: var(--ha-font-weight-action, 500) var(--ha-font-size-m, 14px)/1.2 var(--hems-text-font);
       cursor: pointer;
     }
-    .header-actions button:focus-visible { outline: 2px solid var(--hems-accent); outline-offset: 2px; }
+    .header-actions button:focus-visible { outline: 2px solid var(--hems-focus); outline-offset: 2px; }
     .header-actions button:disabled { opacity: .65; cursor: default; }
     td details { margin-top: 6px; font-size: 12px; }
     td summary { cursor: pointer; }
@@ -276,17 +262,16 @@ template.innerHTML = `
       box-sizing: border-box;
       padding: 0 16px;
       gap: 12px;
-      background: var(--hems-navy);
-      color: var(--hems-on-primary);
-      border-bottom: 2px solid var(--hems-accent);
-      font: 800 26px/1.1 var(--hems-display-font);
-      letter-spacing: .3px;
+      background: var(--app-header-background-color, var(--hems-surface));
+      color: var(--app-header-text-color, var(--hems-ink));
+      border-bottom: 1px solid var(--divider-color, var(--hems-line));
+      font: var(--ha-font-weight-medium, 500) var(--ha-font-size-xl, 20px)/1.2 var(--hems-text-font);
     }
     main { max-width: 1160px; margin: auto; padding: 24px 24px 44px; }
     h1, h2, h3, p { margin: 0; }
-    h1, h2, h3 { font: 800 23px/1.1 var(--hems-display-font); }
-    h1 { font-size: 42px; margin-bottom: 16px; }
-    h2 { font-size: 26px; }
+    h1, h2, h3 { font: var(--hems-heading-weight) var(--ha-font-size-l, 16px)/1.3 var(--hems-heading-font); }
+    h1 { font-size: var(--ha-font-size-3xl, 28px); margin-bottom: 16px; }
+    h2 { font-size: var(--ha-font-size-xl, 20px); }
     h3 { padding: 10px 16px; }
     .installation + .installation { margin-top: 28px; }
     .installation h2 { margin-bottom: 10px; }
@@ -299,7 +284,7 @@ template.innerHTML = `
       padding: 2px 12px;
       border-inline-start: 4px solid var(--hems-success);
       background: var(--hems-surface);
-      border-radius: 6px;
+      border-radius: var(--ha-border-radius-md, 8px);
     }
     .alert { border-inline-start-color: var(--hems-error); background: var(--hems-error-surface); }
     .quiet { color: var(--hems-muted); }
@@ -311,22 +296,21 @@ template.innerHTML = `
       background: var(--hems-surface);
       border: 1px solid var(--hems-line);
       padding: 9px 12px;
-      border-radius: 7px;
+      border-radius: var(--hems-radius);
     }
-    .metric:nth-child(even) { background: var(--hems-surface-tinted); }
     small { color: var(--hems-muted); }
     .metric small { font-size: 12px; font-weight: 550; }
     .metric strong {
       display: block;
       margin-top: 3px;
-      font: 800 29px/1.05 var(--hems-display-font);
+      font: var(--hems-heading-weight) var(--ha-font-size-2xl, 24px)/1.15 var(--hems-heading-font);
       font-variant-numeric: tabular-nums;
       overflow-wrap: anywhere;
     }
     .group {
       margin-top: 14px;
       border: 1px solid var(--hems-line);
-      border-radius: 9px;
+      border-radius: var(--hems-radius);
       background: var(--hems-surface);
       overflow: hidden;
     }
@@ -355,8 +339,7 @@ template.innerHTML = `
     .mobile-label { display: none; }
     @media (max-width: 590px) {
       main { padding: 18px 12px 32px; }
-      h1 { font-size: 33px; margin-bottom: 12px; }
-      .metric strong { font-size: 25px; }
+      h1 { font-size: var(--ha-font-size-2xl, 24px); margin-bottom: 12px; }
       table, tbody { display: block; }
       thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
       tr {
@@ -619,14 +602,5 @@ class OpenHemsOverview extends HTMLElement {
 }
 
 if (!customElements.get("open-hems-overview")) {
-  for (const [family, file, weight] of [
-    ["Open HEMS Display", "barlow-semi-condensed-800.woff2", "800"],
-    ["Open HEMS Text", "dm-sans.woff2", "100 1000"],
-  ]) {
-    document.fonts.add(new FontFace(family, `url("${frontendAsset(`fonts/${file}`)}") format("woff2")`, {
-      display: "swap",
-      weight,
-    }));
-  }
   customElements.define("open-hems-overview", OpenHemsOverview);
 }
