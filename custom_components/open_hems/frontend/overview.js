@@ -49,7 +49,7 @@ const de = {
   thermal_kwh: "Abgegebene Wärme",
   room_temperature: "Raumtemperatur",
   fuse: "Hauptsicherung je Phase",
-  margin: "Stromreserve",
+  margin: "Stromreserve zur Hauptsicherung",
   chargeLimit: "Berechneter Ladestrom",
   price: "Aktueller Tarif",
   window: "Günstiges Tariffenster",
@@ -147,7 +147,7 @@ const en = {
   thermal_kwh: "Heat output",
   room_temperature: "Room temperature",
   fuse: "Main fuse per phase",
-  margin: "Current headroom",
+  margin: "Current headroom to the main fuse limit",
   chargeLimit: "Calculated charging current",
   price: "Current tariff",
   window: "Low-cost window",
@@ -300,6 +300,13 @@ template.innerHTML = `
     }
     small { color: var(--hems-muted); }
     .metric small { font-size: 12px; font-weight: 550; }
+    .phase-reserves {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 12px;
+      margin-top: 6px;
+      font-variant-numeric: tabular-nums;
+    }
     .metric strong {
       display: block;
       margin-top: 3px;
@@ -510,7 +517,15 @@ class OpenHemsOverview extends HTMLElement {
 
     const metrics = element("div", null, "metrics");
     if (summary.mains) {
-      metrics.append(this.metric(t.fuse, summary.fuse, "A"), this.metric(t.margin, summary.margin, "A"));
+      const format = new Intl.NumberFormat(this.language, {style: "percent", maximumFractionDigits: 1});
+      const percent = value => typeof value === "number" ? format.format(value / 100) : "–";
+      const reserve = this.metric(t.margin, percent(summary.reserve_percent));
+      const phases = element("div", null, "phase-reserves");
+      for (const [phase, value] of Object.entries(summary.phase_reserve_percent || {})) {
+        phases.append(element("small", `${phase.toUpperCase()} ${percent(value)}`));
+      }
+      if (phases.childElementCount) reserve.append(phases);
+      metrics.append(this.metric(t.fuse, summary.fuse, "A"), reserve);
     }
     if (summary.wallbox) metrics.append(this.metric(t.chargeLimit, summary.charge_limit, "A"));
     if (summary.tariff) {

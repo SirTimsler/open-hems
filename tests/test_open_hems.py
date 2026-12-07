@@ -843,6 +843,70 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(source.read(start + timedelta(minutes=31)), ())
             background.call_args.args[1].close()
 
+    async def test_overview_reserve_uses_the_tightest_phase_and_current_rows(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        options = self.hass.config_entries.options
+        form = await options.async_init(entry.entry_id)
+        result = await options.async_configure(
+            form["flow_id"],
+            {
+                "grid_limits": {
+                    "l1": "sensor.mains_l1",
+                    "l2": "sensor.mains_l2",
+                    "l3": "sensor.mains_l3",
+                    "fuse_a": 25,
+                    "reserve_a": 2,
+                    "import_positive": True,
+                },
+            },
+        )
+        self.assertEqual(result["type"], "create_entry")
+        await self.hass.async_block_till_done()
+        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+
+        for phase, current in (("l1", 25), ("l2", 0), ("l3", 0)):
+            self.hass.states.async_set(
+                f"sensor.mains_{phase}", current, {"unit_of_measurement": "A"}
+            )
+        summary = overview_snapshot(coordinator, dt_util.utcnow())["summary"]
+        self.assertEqual(summary["reserve_percent"], 0)
+        self.assertEqual(
+            summary["phase_reserve_percent"], {"l1": 0, "l2": 100, "l3": 100}
+        )
+        self.assertEqual(coordinator.load.limit, 23)
+
+        self.hass.states.async_set(
+            "sensor.mains_l1", 0.873, {"unit_of_measurement": "A"}
+        )
+        self.hass.states.async_set(
+            "sensor.mains_l2", 0.379, {"unit_of_measurement": "A"}
+        )
+        self.hass.states.async_set(
+            "sensor.mains_l3", -2368, {"unit_of_measurement": "mA"}
+        )
+        summary = overview_snapshot(coordinator, dt_util.utcnow())["summary"]
+        self.assertAlmostEqual(summary["reserve_percent"], 90.528)
+        self.assertEqual(
+            summary["reserve_percent"], summary["phase_reserve_percent"]["l3"]
+        )
+
+        now = dt_util.utcnow()
+        self.hass.states.async_set(
+            "sensor.mains_l3",
+            -26000,
+            {"unit_of_measurement": "mA"},
+            timestamp=now.timestamp(),
+        )
+        self.assertEqual(
+            overview_snapshot(coordinator, now)["summary"]["reserve_percent"], -4
+        )
+        incomplete = overview_snapshot(coordinator, now + timedelta(seconds=20))[
+            "summary"
+        ]
+        self.assertIsNone(incomplete["reserve_percent"])
+        self.assertIsNone(incomplete["phase_reserve_percent"]["l3"])
+
     async def test_overview_lists_mapped_points_and_distinguishes_commands_from_feedback(
         self,
     ):

@@ -74,8 +74,10 @@ Wähle anschliessend diesen Sensor in Open HEMS. Bei der direkten API verwendet 
 
 | Anzeige | Wert |
 | --- | --- |
-| Höchster Phasenstrom und Stromreserve zur Hauptsicherung | Höchster Betrag aller gemessenen Ströme und dessen Abstand zum Nennstrom bei vollständiger Messung. |
+| Stromreserve zur Hauptsicherung | Die Übersicht zeigt die freie Reserve pro Phase in Prozent des Nennstroms. Der Hauptwert ist die kleinste Phasenreserve. |
 | Hauptsicherung überschritten | Wird aktiv, sobald eine gemessene Phase über dem eingestellten Nennstrom liegt. |
 | Berechneter Ladestrom | Berechneter Sollwert pro Phase. Den tatsächlichen Ladestrom zeigen die Eingänge der Station. |
 | Aktueller Stromtarif | Preis des aktuellen Preisintervalls in CHF/kWh. |
 | Start, Ende und Status des günstigen Tariffensters | Planungswerte. Die tatsächliche Freigabe berücksichtigt zusätzlich Anschlussreserve, aktuelle Messung und konfigurierte Eingangsfreigaben. |
+
+Bei einer Hauptsicherung von 25 A und Phasenströmen von 25 A, 0 A und 0 A zeigt die Übersicht 0 % als kleinste Reserve und 0 %, 100 % und 100 % pro Phase. Der Nennstrom gilt für jede Phase einzeln. Fehlt eine gültige Messung einer eingerichteten Phase, erscheint für den Hauptwert ein Strich. Bei Überschreitung des Nennstroms wird der Abstand als negativer Prozentwert angezeigt. Der unter **Zuleitung** eingestellte Puffer dient weiterhin der Lastregelung.

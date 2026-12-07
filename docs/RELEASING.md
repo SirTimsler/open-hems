@@ -36,13 +36,13 @@ Kontrolliere in **Actions** die beiden Home-Assistant-Testläufe, **Hassfest** u
 ## Release erstellen und über HACS prüfen
 
 1. Passe bei späteren Versionen zuerst `version` in `custom_components/open_hems/manifest.json`, das Changelog und die Release-Notiz an. Die HACS-Mindestversion für Home Assistant steht in `hacs.json` und muss zur getesteten Mindestversion passen.
-2. Markiere den geprüften Commit. Für 0.9.2 lauten die Befehle am geprüften Commit wie folgt.
+2. Markiere den geprüften Commit. Für 0.9.3 lauten die Befehle am geprüften Commit wie folgt.
 
    ```sh
-   git tag -a v0.9.2 -m "Open HEMS 0.9.2"
-   git push origin v0.9.2
-   gh release create v0.9.2 --verify-tag --draft \
-     --title "Open HEMS 0.9.2" --notes-file docs/releases/v0.9.2.md
+   git tag -a v0.9.3 -m "Open HEMS 0.9.3"
+   git push origin v0.9.3
+   gh release create v0.9.3 --verify-tag --draft \
+     --title "Open HEMS 0.9.3" --notes-file docs/releases/v0.9.3.md
    ```
 
 3. Den Release-Entwurf auf GitHub prüfen und veröffentlichen. HACS lädt die Integration aus `custom_components/open_hems/` im Repository-Stand dieses Tags. Diese Struktur braucht kein separates Release-ZIP.

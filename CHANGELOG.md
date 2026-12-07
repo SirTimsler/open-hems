@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.3
+
+- Display current headroom to the main fuse rating as a percentage for each phase, with the smallest reserve shown in the overview.
+
+[Release notes](docs/releases/v0.9.3.md)
+
 ## 0.9.2
 
 - Added searchable entity selection across the configuration panel.

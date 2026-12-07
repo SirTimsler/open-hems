@@ -120,9 +120,9 @@ def overview_snapshot(
         load_name: str | None = None,
         load_group: str | None = None,
         load_id: str | None = None,
-    ) -> None:
+    ) -> float | None:
         if not entity_id:
-            return
+            return None
         state = coordinator.hass.states.get(entity_id)
         value = state.state if state is not None else None
         if role in {"request", "input"}:
@@ -161,7 +161,7 @@ def overview_snapshot(
             row.get("entity") == entity_id and row.get("role") == role
             for row in groups.get(group, [])
         ):
-            return
+            return None
         groups.setdefault(group, []).append(
             {
                 "role": role,
@@ -189,6 +189,7 @@ def overview_snapshot(
                 else None,
             }
         )
+        return numeric if status in {"ok", "phase_overload"} else None
 
     for role, key, minimum in (
         ("pv_power", CONF_PV_POWER, 0),
@@ -231,8 +232,9 @@ def overview_snapshot(
             }
         )
 
+    phase_reserves: dict[str, float | None] = {}
     for phase, entity_id in load.phases.items():
-        point(
+        current = point(
             "mains",
             phase,
             entity_id,
@@ -240,6 +242,19 @@ def overview_snapshot(
             units=CURRENT_UNITS,
             fuse=load.fuse,
         )
+        phase_reserves[phase] = (
+            100 * (load.fuse - abs(current)) / load.fuse
+            if current is not None
+            else None
+        )
+    known_reserves = [
+        reserve for reserve in phase_reserves.values() if reserve is not None
+    ]
+    reserve_percent = (
+        min(known_reserves)
+        if known_reserves and len(known_reserves) == len(phase_reserves)
+        else None
+    )
     for entity_id in load.shed_switches:
         point("mains", "shedding", entity_id, age=None, binary=True, actuator=True)
 
@@ -550,6 +565,8 @@ def overview_snapshot(
             "mains": bool(load.phases),
             "fuse": load.fuse,
             "margin": data.get("service_margin"),
+            "reserve_percent": reserve_percent,
+            "phase_reserve_percent": phase_reserves,
             "wallbox": bool(load.ev_switch),
             "charge_limit": data.get("wallbox_current_limit"),
             "tariff": tariff,
