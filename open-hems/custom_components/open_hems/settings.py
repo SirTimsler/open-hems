@@ -1,0 +1,280 @@
+"""Admin configuration and previews for the Open HEMS sidebar panel."""
+
+from __future__ import annotations
+
+from asyncio import Lock
+from copy import deepcopy
+from hashlib import sha256
+from json import dumps
+from typing import Any
+
+import voluptuous as vol
+from aiohttp import ClientError
+from homeassistant.components import websocket_api
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.util import dt as dt_util
+
+from .config_flow import (
+    _EFFICIENCY_SCHEMA,
+    _load_options_error,
+)
+from .config_flow import (
+    _SCHEMA as _CORE_SCHEMA,
+)
+from .const import DOMAIN
+from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX
+from .tariff_source import async_fetch_prices
+from .workspace import (
+    PHASE_WARNING,
+    WORKSPACE,
+    valid_tariff_url,
+    validate_battery_sources,
+    validate_workspace,
+)
+
+_SAVE_LOCK = f"{DOMAIN}_settings_lock"
+_READ = "open_hems/settings"
+_SAVE = "open_hems/settings/save"
+_PREVIEW = "open_hems/settings/preview"
+_API_TEST = "open_hems/settings/test_tariff"
+
+
+@callback
+def async_register_settings(hass: HomeAssistant) -> None:
+    hass.data[_SAVE_LOCK] = Lock()
+    for handler in (websocket_get, websocket_save, websocket_preview, websocket_tariff):
+        websocket_api.async_register_command(hass, handler)
+
+
+def _coordinator(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+):
+    coordinator = hass.data.get(DOMAIN, {}).get(msg["entry"])
+    if coordinator is None:
+        connection.send_error(
+            msg["id"], "not_found", "Open HEMS ist für diesen Eintrag nicht aktiv."
+        )
+    return coordinator
+
+
+def _revision(entry: ConfigEntry) -> str:
+    encoded = dumps([dict(entry.data), dict(entry.options)], sort_keys=True)
+    return sha256(encoded.encode()).hexdigest()
+
+
+def _snapshot(entry: ConfigEntry) -> dict:
+    return {
+        "title": entry.title,
+        "revision": _revision(entry),
+        "data": deepcopy(dict(entry.data)),
+        "options": deepcopy(dict(entry.options)),
+        "phase_warning": PHASE_WARNING,
+    }
+
+
+def _phase_mapping(load: dict, grid: dict, voltage: dict) -> tuple:
+    return (
+        load.get("switch"),
+        tuple((p, grid.get(p), voltage.get(p)) for p in PHASES),
+        tuple(
+            sorted(
+                (row["phase"], row.get("current"), row.get("output"))
+                for row in load["phases"]
+            )
+        ),
+    )
+
+
+def _validated(
+    entry: ConfigEntry, body: dict, confirmations: list[str]
+) -> tuple[dict, dict]:
+    core = {**entry.data, **_CORE_SCHEMA(body["data"])}
+    for key in _CORE_SCHEMA.schema:
+        name = key.schema
+        if name not in body["data"] and isinstance(key, vol.Optional):
+            core.pop(name, None)
+
+    raw_options = body["options"]
+    configured = {key: value for key, value in raw_options.items() if key != WORKSPACE}
+    sections = _EFFICIENCY_SCHEMA(configured)
+    options = {**entry.options, **sections}
+    workspace = validate_workspace(raw_options.get(WORKSPACE, {}), options)
+    validate_battery_sources(workspace["battery_cycle"], core)
+    tariff = options[TARIFF]
+    mode = workspace["tariff_mode"]
+    if mode in ("weekly", "off", "sensor"):
+        tariff.pop("price_url", None)
+    if mode in ("weekly", "off", "api"):
+        tariff.pop("price_source", None)
+    if mode == "api" and not tariff.get("price_url"):
+        raise vol.Invalid("Stromtarife: HTTPS-URL der API angeben")
+    if mode == "sensor" and not tariff.get("price_source"):
+        raise vol.Invalid("Stromtarife: Tarif-Entität wählen")
+    if error := _load_options_error(
+        options[GRID_LIMITS], options[WALLBOX], tariff, weekly=mode == "weekly"
+    ):
+        raise vol.Invalid(_OPTION_ERRORS[error])
+    if mode == "off" and (
+        tariff.get("switches") or options[WALLBOX].get("follow_tariff")
+    ):
+        raise vol.Invalid(
+            "Stromtarife: Tarifsteuerung der Verbraucher oder der Ladestation zuerst deaktivieren"
+        )
+
+    old = entry.options.get(WORKSPACE, {})
+    old_loads = {load["id"]: load for load in old.get("loads", [])}
+    for load in workspace["loads"]:
+        if load["mode"] != "asymmetric":
+            load["phase_confirmed"] = False
+            continue
+        previous = old_loads.get(load["id"], {})
+        old_confirmed = previous.get("mode") == "asymmetric" and previous.get(
+            "phase_confirmed"
+        )
+        changed = not old_confirmed or (
+            _phase_mapping(load, options[GRID_LIMITS], workspace["voltage"])
+            != _phase_mapping(
+                previous, entry.options.get(GRID_LIMITS, {}), old.get("voltage", {})
+            )
+        )
+        if changed and load["id"] not in confirmations:
+            raise vol.Invalid(PHASE_WARNING)
+    options[WORKSPACE] = workspace
+    return core, options
+
+
+_OPTION_ERRORS = {
+    "invalid_number": "Ungültiger Zahlenwert in der Konfiguration",
+    "grid_inputs": "Zuleitung: L1 oder L1–L3 mit eindeutigen Sensoren zuordnen. Reserve kleiner als Hauptsicherung wählen.",
+    "grid_control": "Zuleitung: Strommessung und Vorzeichen für die Laststeuerung bestätigen.",
+    "shared_switch": "Ein Schalter ist mehreren Laststeuerungen zugeordnet.",
+    "wallbox_inputs": "Ladestation: Ladefreigabe, Ladeanforderung, Sollwert, Phasenströme und Stromgrenzen prüfen.",
+    "tariff_source": "Stromtarife: eine gültige Preisquelle auswählen.",
+    "tariff_headroom": "Stromtarife: zulässigen Anlaufstrom für die ausgewählten Schalter angeben.",
+}
+_CONFIG_MESSAGE = {
+    vol.Required("entry"): str,
+    vol.Required("configuration"): {
+        vol.Required("data"): dict,
+        vol.Required("options"): dict,
+    },
+    vol.Optional("confirmations", default=list): [str],
+}
+
+
+@websocket_api.websocket_command({"type": _READ, vol.Required("entry"): str})
+@websocket_api.require_admin
+@callback
+def websocket_get(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    if coordinator := _coordinator(hass, connection, msg):
+        connection.send_result(msg["id"], _snapshot(coordinator.entry))
+
+
+@websocket_api.websocket_command(
+    {"type": _SAVE, **_CONFIG_MESSAGE, vol.Required("revision"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def websocket_save(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    async with hass.data[_SAVE_LOCK]:
+        coordinator = _coordinator(hass, connection, msg)
+        if coordinator is None:
+            return
+        entry = coordinator.entry
+        if msg["revision"] != _revision(entry):
+            connection.send_error(
+                msg["id"],
+                "conflict",
+                "Die Konfiguration hat sich geändert. Bitte neu laden.",
+            )
+            return
+        try:
+            core, options = _validated(
+                entry, msg["configuration"], msg["confirmations"]
+            )
+        except (ValueError, TypeError, KeyError, vol.Invalid) as exc:
+            connection.send_error(msg["id"], "invalid_config", str(exc))
+            return
+        previous_data, previous_options = dict(entry.data), dict(entry.options)
+        changed = hass.config_entries.async_update_entry(
+            entry, data=core, options=options
+        )
+        if changed and not await hass.config_entries.async_reload(entry.entry_id):
+            hass.config_entries.async_update_entry(
+                entry, data=previous_data, options=previous_options
+            )
+            await hass.config_entries.async_reload(entry.entry_id)
+            connection.send_error(
+                msg["id"],
+                "reload_failed",
+                "Open HEMS konnte die Konfiguration nicht laden. Die vorherige Konfiguration wurde gespeichert.",
+            )
+            return
+        connection.send_result(msg["id"], _snapshot(entry))
+
+
+@websocket_api.websocket_command({"type": _PREVIEW, **_CONFIG_MESSAGE})
+@websocket_api.require_admin
+@callback
+def websocket_preview(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    coordinator = _coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    try:
+        _core, options = _validated(
+            coordinator.entry, msg["configuration"], msg["confirmations"]
+        )
+    except (ValueError, TypeError, KeyError, vol.Invalid) as exc:
+        connection.send_error(msg["id"], "invalid_config", str(exc))
+        return
+    connection.send_result(
+        msg["id"],
+        coordinator.load.preview(options[WORKSPACE], _core, options, dt_util.utcnow()),
+    )
+
+
+@websocket_api.websocket_command(
+    {"type": _API_TEST, vol.Required("entry"): str, vol.Required("url"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def websocket_tariff(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    if not _coordinator(hass, connection, msg):
+        return
+    if not valid_tariff_url(msg["url"]):
+        connection.send_error(
+            msg["id"],
+            "invalid_url",
+            "Eine gültige HTTPS-URL ohne Anmeldedaten angeben.",
+        )
+        return
+    try:
+        slots = await async_fetch_prices(hass, msg["url"].strip())
+    except (ClientError, TimeoutError, ValueError, RecursionError):
+        connection.send_error(
+            msg["id"],
+            "tariff_failed",
+            "Die API liefert keine gültigen Preisintervalle.",
+        )
+        return
+    now = dt_util.utcnow()
+    connection.send_result(
+        msg["id"],
+        {
+            "count": len(slots),
+            "price": next(
+                (slot.price for slot in slots if slot.start <= now < slot.end), None
+            ),
+            "from": slots[0].start.isoformat(),
+            "until": slots[-1].end.isoformat(),
+        },
+    )

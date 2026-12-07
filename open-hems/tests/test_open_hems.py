@@ -1,0 +1,1324 @@
+"""Regression tests for Open HEMS using Home Assistant Core."""
+
+import json
+import unittest
+from asyncio import Event
+from datetime import UTC, date, datetime, timedelta
+from inspect import unwrap
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import MappingProxyType
+from unittest.mock import MagicMock, PropertyMock, patch
+from zoneinfo import ZoneInfo
+
+import voluptuous as vol
+from homeassistant import bootstrap, loader
+from homeassistant.components import frontend, persistent_notification
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import Unauthorized
+from homeassistant.helpers import entity_registry
+from homeassistant.util import dt as dt_util
+
+from custom_components.open_hems import coordinator as coordinator_module
+from custom_components.open_hems.battery_cycle import CycleState, pv_surplus
+from custom_components.open_hems.const import DOMAIN, EVENT_ADVISORY
+from custom_components.open_hems.efficiency_monitor import battery_store
+from custom_components.open_hems.energy import SustainedCondition, energy_balance
+from custom_components.open_hems.managed_loads import asymmetric_targets
+from custom_components.open_hems.overview import (
+    overview_snapshot,
+    websocket_overview,
+)
+from custom_components.open_hems.settings import _snapshot, _validated, websocket_save
+from custom_components.open_hems.tariff_source import TariffSource
+from custom_components.open_hems.workspace import utility_blocks, weekly_slots
+
+_BASE_DATA = {
+    "pv_power_entity": "sensor.test_pv",
+    "grid_power_entity": "sensor.test_grid",
+    "battery_power_entity": "sensor.test_battery",
+    "forecast_power_entity": "sensor.test_forecast",
+    "forecast_remaining_entity": "sensor.test_remaining",
+    "grid_positive_is_import": False,
+    "battery_positive_is_discharge": False,
+    "ew_lock_entity": "binary_sensor.test_lock",
+    "ew_load_power_w": 2100,
+    "ew_min_window_s": 10,
+    "export_limit_w": 2000,
+    "washer_power_w": 2100,
+    "washer_min_window_min": 5,
+}
+
+
+class EnergyCalculationsTest(unittest.TestCase):
+    def test_battery_direction_and_pv_thresholds(self):
+        cycle = CycleState()
+        config = {
+            "upper_soc": 80,
+            "lower_soc": 35,
+            "min_pv_w": 1000,
+            "min_surplus_w": 250,
+            "combination": "all",
+            "stability_seconds": 10,
+        }
+
+        def step(now, soc, pv=1500, surplus=500):
+            return cycle.step(config, now, soc=soc, pv=pv, surplus=surplus)[0]
+
+        self.assertEqual(step(0, 50), "hold")
+        self.assertEqual(step(5, 50, surplus=100), "hold")
+        self.assertEqual(step(10, 50), "hold")
+        self.assertEqual(step(20, 50), "charge_only")
+        self.assertEqual(step(25, 67, pv=100, surplus=0), "hold")
+        self.assertEqual(cycle.phase, "charge")
+        self.assertEqual(step(26, 80, pv=100, surplus=0), "discharge_only")
+        self.assertEqual(step(30, 79), "discharge_only")
+        self.assertEqual(step(35, None), "hold")
+        self.assertEqual(step(40, 36), "discharge_only")
+        self.assertEqual(step(45, 35, surplus=0), "hold")
+        config.update(combination="any", stability_seconds=0)
+        self.assertEqual(step(50, 35, surplus=0), "charge_only")
+        self.assertEqual(step(55, 40, pv=700, surplus=500), "charge_only")
+        self.assertEqual(step(60, 40, pv=None, surplus=None), "hold")
+
+    def test_battery_surplus_counts_its_own_charging_and_excludes_its_export(self):
+        self.assertEqual(pv_surplus(2500, 0, -700), 700)
+        self.assertEqual(pv_surplus(1000, -300, 300), 0)
+        self.assertEqual(pv_surplus(1000, 100, -500), 400)
+        self.assertEqual(pv_surplus(1000, -1300, 0), 1000)
+        self.assertIsNone(pv_surplus(1000, 0, None))
+
+    def test_at_export_limit_estimate_does_not_increase_measured_surplus(self):
+        result = energy_balance(
+            pv=3000,
+            grid=-2000,
+            battery=500,
+            has_battery=True,
+            forecast=6000,
+            export_limit=2000,
+        )
+        self.assertEqual(result["house_load"], 1500)
+        self.assertTrue(result["at_export_limit"])
+        self.assertEqual(result["estimated_curtailed_power"], 3000)
+        self.assertEqual(result["available_power"], 4500)
+        self.assertEqual(result["measured_pv_surplus"], 1500)
+
+    def test_missing_configured_battery_and_small_export_limit(self):
+        result = energy_balance(
+            pv=3000,
+            grid=0,
+            battery=None,
+            has_battery=True,
+            forecast=6000,
+            export_limit=100,
+        )
+        self.assertFalse(result["at_export_limit"])
+        self.assertIsNone(result["house_load"])
+        self.assertIsNone(result["measured_pv_surplus"])
+
+    def test_window_counts_elapsed_time_and_resets_after_gap_or_bad_sample(self):
+        window = SustainedCondition()
+        self.assertEqual(window.progress(True, 100, 10, 15), 0)
+        self.assertEqual(window.progress(True, 100, 10, 15), 0)
+        self.assertEqual(window.progress(True, 105, 10, 15), 0.5)
+        self.assertEqual(window.progress(True, 110, 10, 15), 1)
+        self.assertEqual(window.progress(True, 140, 10, 15), 0)
+        self.assertEqual(window.progress(False, 145, 10, 15), 0)
+        self.assertEqual(window.progress(True, 150, 10, 15), 0)
+
+
+class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.directory = TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        config = Path(self.directory.name)
+        source = Path(__file__).resolve().parents[1] / "custom_components"
+        (config / "custom_components").symlink_to(source, target_is_directory=True)
+        self.hass = HomeAssistant(str(config))
+        loader.async_setup(self.hass)
+        self.addAsyncCleanup(self.hass.async_stop, force=True)
+        with patch("ifaddr.get_adapters", return_value=[]):
+            self.assertIsNotNone(await bootstrap.async_from_config_dict({}, self.hass))
+
+    def set_measurements(self, *, grid=2.4):
+        self.hass.states.async_set("sensor.test_pv", 4.0, {"unit_of_measurement": "kW"})
+        self.hass.states.async_set(
+            "sensor.test_grid", grid, {"unit_of_measurement": "kW"}
+        )
+        self.hass.states.async_set(
+            "sensor.test_battery", -0.2, {"unit_of_measurement": "kW"}
+        )
+        self.hass.states.async_set(
+            "sensor.test_forecast", 7000, {"unit_of_measurement": "W"}
+        )
+        self.hass.states.async_set(
+            "sensor.test_remaining", 12500, {"unit_of_measurement": "Wh"}
+        )
+        self.hass.states.async_set("binary_sensor.test_lock", "on")
+
+    async def add_open_hems(self):
+        flow = self.hass.config_entries.flow
+        form = await flow.async_init(DOMAIN, context={"source": "user"})
+        result = await flow.async_configure(form["flow_id"], _BASE_DATA)
+        self.assertEqual(result["type"], "create_entry")
+        entry = result["result"]
+        self.assertEqual(entry.state, ConfigEntryState.LOADED)
+        return entry
+
+    def get_state(self, entry, domain, key):
+        registry = entity_registry.async_get(self.hass)
+        entity_id = registry.async_get_entity_id(
+            domain, DOMAIN, f"{entry.entry_id}_{key}"
+        )
+        return self.hass.states.get(entity_id).state
+
+    async def refresh_at(self, entry, seconds):
+        with patch.object(coordinator_module, "monotonic", return_value=seconds):
+            await self.hass.data[DOMAIN][entry.entry_id].async_refresh()
+        await self.hass.async_block_till_done()
+
+    async def test_advisory_transitions_and_stale_lock(self):
+        self.set_measurements(grid=2)
+        events = []
+
+        @callback
+        def collect(event):
+            events.append(event.data)
+
+        self.hass.bus.async_listen(EVENT_ADVISORY, collect)
+        entry = await self.add_open_hems()
+        self.assertEqual(self.get_state(entry, "sensor", "available_power"), "4800.0")
+        self.assertEqual(
+            self.get_state(entry, "sensor", "forecast_remaining_today"), "12.5"
+        )
+        self.assertEqual(self.get_state(entry, "binary_sensor", "ew_lock_active"), "on")
+
+        for seconds in range(0, 301, 5):
+            await self.refresh_at(entry, seconds)
+        self.assertEqual(
+            self.get_state(entry, "binary_sensor", "washing_machine_recommended"), "off"
+        )
+        self.assertEqual(events, [])
+
+        self.set_measurements(grid=2.4)
+        with patch.object(
+            persistent_notification,
+            "async_create",
+            wraps=persistent_notification.async_create,
+        ) as create_notification:
+            for seconds in range(305, 606, 5):
+                await self.refresh_at(entry, seconds)
+        create_notification.assert_called_once()
+        notification_id = f"open_hems_washing_machine_{entry.entry_id}"
+        self.assertEqual(
+            create_notification.call_args.kwargs["notification_id"], notification_id
+        )
+        self.assertEqual(
+            self.get_state(entry, "sensor", "measured_pv_surplus"), "2200.0"
+        )
+        self.assertEqual(
+            self.get_state(entry, "sensor", "ew_override_window_progress"), "100.0"
+        )
+        self.assertEqual(
+            self.get_state(entry, "binary_sensor", "ew_override_allowed"), "off"
+        )
+        self.assertEqual(
+            self.get_state(entry, "binary_sensor", "ew_override_active"), "unavailable"
+        )
+        self.assertEqual(
+            self.get_state(entry, "binary_sensor", "washing_machine_recommended"), "on"
+        )
+        self.assertEqual([event["recommended"] for event in events], [True])
+
+        self.hass.states.async_set("sensor.test_battery", "unavailable")
+        with patch.object(
+            persistent_notification,
+            "async_dismiss",
+            wraps=persistent_notification.async_dismiss,
+        ) as dismiss_notification:
+            await self.refresh_at(entry, 610)
+        dismiss_notification.assert_called_once_with(self.hass, notification_id)
+        self.assertEqual(
+            self.get_state(entry, "sensor", "measured_pv_surplus"), "unavailable"
+        )
+        self.assertEqual(self.get_state(entry, "sensor", "house_load"), "unavailable")
+        self.assertEqual(
+            self.get_state(entry, "binary_sensor", "washing_machine_recommended"), "off"
+        )
+        self.assertEqual([event["recommended"] for event in events], [True, False])
+
+        with patch.object(coordinator_module, "dt_util") as local_clock:
+            local_clock.utcnow.return_value = dt_util.utcnow() + timedelta(minutes=3)
+            await self.refresh_at(entry, 615)
+        self.assertEqual(
+            self.get_state(entry, "binary_sensor", "ew_lock_active"), "unavailable"
+        )
+
+    async def test_reconfigure_removes_optional_mapping_and_keeps_entity_ids(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        flow = self.hass.config_entries.flow
+        form = await flow.async_init(
+            DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
+        )
+        updated_data = {
+            key: value for key, value in _BASE_DATA.items() if key != "ew_lock_entity"
+        }
+        result = await flow.async_configure(form["flow_id"], updated_data)
+        await self.hass.async_block_till_done()
+        self.assertEqual(result["reason"], "reconfigure_successful")
+        self.assertNotIn("ew_lock_entity", entry.data)
+        self.assertEqual(entry.state, ConfigEntryState.LOADED)
+        self.assertEqual(
+            self.get_state(entry, "binary_sensor", "ew_lock_active"), "unavailable"
+        )
+
+    async def test_upgrade_removes_legacy_switch_and_retires_old_notification(self):
+        self.set_measurements()
+        actuator = "input_boolean.test_legacy_override"
+        self.hass.states.async_set(actuator, "on")
+        legacy_data = {
+            **_BASE_DATA,
+            "ew_auto_override": True,
+            "ew_override_actuator_entity": actuator,
+            "ew_release_grace_s": 20,
+            "ew_max_grid_import_w": 200,
+            "ew_max_battery_discharge_w": 200,
+        }
+        entry = ConfigEntry(
+            domain=DOMAIN,
+            title="Open HEMS",
+            version=1,
+            minor_version=1,
+            source="user",
+            data=legacy_data,
+            options={},
+            unique_id=None,
+            discovery_keys=MappingProxyType({}),
+            subentries_data=None,
+        )
+        with patch.object(persistent_notification, "async_dismiss") as dismiss:
+            await self.hass.config_entries.async_add(entry)
+        dismiss.assert_any_call(self.hass, "open_hems_washing_machine")
+        self.assertEqual(entry.state, ConfigEntryState.LOADED)
+        self.assertEqual(entry.version, 2)
+        self.assertEqual(entry.data, _BASE_DATA)
+        self.assertEqual(self.hass.states.get(actuator).state, "on")
+        self.assertEqual(
+            self.get_state(entry, "binary_sensor", "ew_override_allowed"), "off"
+        )
+
+    async def test_efficiency_options_sensor_setup_and_battery_result_persistence(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        options = self.hass.config_entries.options
+        form = await options.async_init(entry.entry_id)
+        settings = {
+            "inverter": {"ac_power": "sensor.test_ac", "dc_power": "sensor.test_dc"},
+            "battery": {
+                "charge_kwh": "sensor.test_charge",
+                "discharge_kwh": "sensor.test_discharge",
+            },
+            "heating": {
+                "electric_kwh": "sensor.test_heat_input",
+                "room_temperature": "sensor.test_room",
+            },
+        }
+        result = await options.async_configure(form["flow_id"], settings)
+        self.assertEqual(result["errors"], {"base": "battery_soc_source"})
+        self.hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "battery_soc_entity": "sensor.test_soc"}
+        )
+        result = await options.async_configure(form["flow_id"], settings)
+        self.assertEqual(result["type"], "create_entry")
+        await self.hass.async_block_till_done()
+
+        self.assertEqual(
+            self.get_state(entry, "sensor", "battery_cycle_status"), "waiting_for_data"
+        )
+        self.hass.states.async_set("sensor.test_ac", 3.8, {"unit_of_measurement": "kW"})
+        self.hass.states.async_set("sensor.test_dc", 4000, {"unit_of_measurement": "W"})
+        self.hass.states.async_set(
+            "sensor.test_heat_input", 0, {"unit_of_measurement": "kWh"}
+        )
+        self.hass.states.async_set(
+            "sensor.test_room", 20, {"unit_of_measurement": "°C"}
+        )
+
+        for index, soc in enumerate((50, 52, 54, 56, 58, 60, 58, 56, 54, 52, 50)):
+            self.hass.states.async_set(
+                "sensor.test_soc", soc, {"unit_of_measurement": "%"}
+            )
+            self.hass.states.async_set(
+                "sensor.test_charge", min(index, 5) * 360, {"unit_of_measurement": "Wh"}
+            )
+            self.hass.states.async_set(
+                "sensor.test_discharge",
+                max(0, index - 5) * 0.32,
+                {"unit_of_measurement": "kWh"},
+            )
+            await self.refresh_at(entry, index * 120)
+
+        self.assertEqual(self.get_state(entry, "sensor", "inverter_efficiency"), "95.0")
+        self.assertEqual(self.get_state(entry, "sensor", "battery_round_trip"), "88.89")
+        self.assertEqual(
+            self.get_state(entry, "sensor", "battery_cycle_charged"), "1.8"
+        )
+        self.assertEqual(
+            self.get_state(entry, "sensor", "battery_cycle_discharged"), "1.6"
+        )
+        self.assertEqual(
+            self.get_state(entry, "sensor", "heating_room_response"), "unavailable"
+        )
+        completed = self.get_state(entry, "sensor", "battery_cycle_completed_at")
+        self.assertIsNotNone(dt_util.parse_datetime(completed))
+
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        self.assertEqual(self.get_state(entry, "sensor", "battery_round_trip"), "88.89")
+        self.assertEqual(
+            self.get_state(entry, "sensor", "battery_cycle_completed_at"), completed
+        )
+
+        await battery_store(self.hass, entry.entry_id).async_save(
+            {
+                "key": [
+                    "sensor.test_soc",
+                    "sensor.test_charge",
+                    "sensor.test_discharge",
+                    50,
+                    60,
+                    15000,
+                ],
+                "charged_kwh": 1.5,
+                "discharged_kwh": 1.2,
+                "finished_at": completed,
+            }
+        )
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        self.assertEqual(self.get_state(entry, "sensor", "battery_round_trip"), "80.0")
+        self.assertEqual(
+            self.get_state(entry, "sensor", "battery_cycle_lower_soc"), "50.0"
+        )
+        self.assertEqual(
+            self.get_state(entry, "sensor", "battery_cycle_upper_soc"), "60.0"
+        )
+
+        form = await options.async_init(entry.entry_id)
+        result = await options.async_configure(
+            form["flow_id"],
+            {**settings, "battery": {**settings["battery"], "max_power_w": 12000}},
+        )
+        self.assertEqual(result["type"], "create_entry")
+        await self.hass.async_block_till_done()
+        self.assertEqual(
+            self.get_state(entry, "sensor", "battery_round_trip"), "unavailable"
+        )
+
+    async def test_signed_battery_power_reuses_sensor_and_sign_from_setup(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        self.hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "battery_soc_entity": "sensor.test_soc"}
+        )
+        options = self.hass.config_entries.options
+        form = await options.async_init(entry.entry_id)
+        settings = {"battery": {"source": "signed_power"}}
+        result = await options.async_configure(form["flow_id"], settings)
+        self.assertEqual(result["type"], "create_entry")
+        await self.hass.async_block_till_done()
+
+        start = dt_util.utcnow()
+        signed_samples = (
+            (50, 6),
+            (52, 6),
+            (54, 6),
+            (56, 6),
+            (58, 6),
+            (60, 6),
+            (60, 0),
+            (60, -5.4),
+            (58, -5.4),
+            (56, -5.4),
+            (54, -5.4),
+            (52, -5.4),
+            (50, -5.4),
+        )
+        for index, (soc, power) in enumerate(signed_samples):
+            seconds = index * 120
+            now = start + timedelta(seconds=seconds)
+            self.hass.states.async_set(
+                "sensor.test_battery",
+                power,
+                {"unit_of_measurement": "kW"},
+                timestamp=now.timestamp(),
+            )
+            self.hass.states.async_set(
+                "sensor.test_soc",
+                soc,
+                {"unit_of_measurement": "%"},
+                timestamp=now.timestamp(),
+            )
+            with patch.object(coordinator_module, "dt_util") as clock:
+                clock.utcnow.return_value = now
+                await self.refresh_at(entry, seconds)
+
+        self.assertEqual(
+            self.get_state(entry, "sensor", "battery_cycle_charged"), "1.1"
+        )
+        self.assertEqual(
+            self.get_state(entry, "sensor", "battery_cycle_discharged"), "0.99"
+        )
+        self.assertEqual(self.get_state(entry, "sensor", "battery_round_trip"), "90.0")
+
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        self.assertEqual(self.get_state(entry, "sensor", "battery_round_trip"), "90.0")
+
+    async def test_grid_limit_takes_priority_over_tariff_and_wallbox(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        flow = self.hass.config_entries.options
+        options = {
+            "grid_limits": {
+                "l1": "sensor.mains_l1",
+                "l2": "sensor.mains_l2",
+                "l3": "sensor.mains_l3",
+                "fuse_a": 25,
+                "shed_switches": ["switch.sheddable"],
+            },
+            "wallbox": {
+                "enable_switch": "switch.ev",
+                "current_number": "number.ev_limit",
+                "request": "binary_sensor.ev_requested",
+                "ev_l1": "sensor.ev_l1",
+            },
+            "tariff": {
+                "price_source": "sensor.prices",
+                "switches": ["switch.heater"],
+                "start_current_a": 3,
+            },
+        }
+        form = await flow.async_init(entry.entry_id)
+        result = await flow.async_configure(form["flow_id"], options)
+        self.assertEqual(result["errors"], {"base": "grid_control"})
+        options["grid_limits"]["import_positive"] = True
+        result = await flow.async_configure(form["flow_id"], options)
+        self.assertEqual(result["type"], "create_entry")
+        await self.hass.async_block_till_done()
+
+        calls = []
+
+        @callback
+        def switch_on(call):
+            entity = call.data["entity_id"]
+            calls.append(("on", entity))
+            self.hass.states.async_set(entity, "on")
+
+        @callback
+        def switch_off(call):
+            entity = call.data["entity_id"]
+            calls.append(("off", entity))
+            self.hass.states.async_set(entity, "off")
+
+        @callback
+        def set_value(call):
+            calls.append(("number", call.data["value"]))
+            self.hass.states.async_set(
+                "number.ev_limit",
+                call.data["value"],
+                {"unit_of_measurement": "A", "min": 6, "max": 16, "step": 1},
+            )
+
+        with patch.object(
+            HomeAssistant, "is_running", new_callable=PropertyMock, return_value=True
+        ):
+            self.hass.services.async_register("switch", "turn_on", switch_on)
+            self.hass.services.async_register("switch", "turn_off", switch_off)
+            self.hass.services.async_register("number", "set_value", set_value)
+            self.hass.states.async_set("binary_sensor.test_lock", "off")
+            self.hass.states.async_set("binary_sensor.ev_requested", "on")
+            self.hass.states.async_set("switch.ev", "on")
+            self.hass.states.async_set("switch.heater", "off")
+            self.hass.states.async_set("switch.sheddable", "on")
+            self.hass.states.async_set(
+                "number.ev_limit",
+                "16",
+                {"unit_of_measurement": "A", "min": 6, "max": 16, "step": 1},
+            )
+
+            hour = timedelta(hours=1)
+            first = dt_util.start_of_local_day()
+            now = first + hour
+            slots = [
+                {
+                    "start": (first + index * hour).isoformat(),
+                    "end": (first + (index + 1) * hour).isoformat(),
+                    "price": 0.12 if index < 2 else 0.30,
+                }
+                for index in range(24)
+            ]
+
+            def publish_currents(at, currents):
+                for phase, current in zip(("l1", "l2", "l3"), currents, strict=True):
+                    self.hass.states.async_set(
+                        f"sensor.mains_{phase}",
+                        current,
+                        {"unit_of_measurement": "A"},
+                        timestamp=at.timestamp(),
+                    )
+                self.hass.states.async_set(
+                    "binary_sensor.test_lock", "off", timestamp=at.timestamp()
+                )
+                self.hass.states.async_set(
+                    "sensor.prices",
+                    "updated",
+                    {"prices": slots},
+                    timestamp=at.timestamp(),
+                )
+                self.hass.states.async_set(
+                    "sensor.ev_l1",
+                    10,
+                    {"unit_of_measurement": "A"},
+                    timestamp=at.timestamp(),
+                )
+
+            with patch.object(coordinator_module, "dt_util") as clock:
+                clock.utcnow.return_value = now
+                publish_currents(now, (22, 17, 11))
+                await self.refresh_at(entry, 10)
+                self.assertIn(("number", 11), calls)
+                self.assertNotIn(("on", "switch.heater"), calls)
+
+                later = now + timedelta(seconds=5)
+                clock.utcnow.return_value = later
+                publish_currents(later, (26, 16, 11))
+                await self.refresh_at(entry, 15)
+                self.assertEqual(
+                    self.get_state(entry, "binary_sensor", "service_overload"), "on"
+                )
+                self.assertEqual(
+                    self.get_state(entry, "sensor", "service_max_current"), "26.0"
+                )
+                self.assertIn(("off", "switch.ev"), calls)
+                self.assertIn(("off", "switch.sheddable"), calls)
+                self.assertEqual(
+                    self.get_state(entry, "sensor", "current_tariff"), "0.12"
+                )
+
+                later += timedelta(seconds=5)
+                clock.utcnow.return_value = later
+                publish_currents(later, (17, 16, 11))
+                await self.refresh_at(entry, 20)
+                self.assertIn(("on", "switch.heater"), calls)
+                self.assertNotIn(("on", "switch.ev"), calls)
+                self.assertEqual(
+                    self.get_state(entry, "binary_sensor", "tariff_window_active"), "on"
+                )
+
+                clock.utcnow.return_value = later + timedelta(seconds=30)
+                self.hass.states.async_set(
+                    "sensor.mains_l1",
+                    27,
+                    {"unit_of_measurement": "A"},
+                    timestamp=clock.utcnow.return_value.timestamp(),
+                )
+                self.hass.states.async_set("switch.sheddable", "on")
+                await self.refresh_at(entry, 50)
+                self.assertEqual(
+                    self.get_state(entry, "binary_sensor", "service_overload"), "on"
+                )
+                self.assertEqual(calls.count(("off", "switch.sheddable")), 2)
+                self.assertIn(("off", "switch.heater"), calls)
+                self.assertEqual(
+                    self.get_state(entry, "sensor", "service_max_current"),
+                    "unavailable",
+                )
+
+    async def test_tariff_api_reads_fresh_prices_and_expires_the_last_response(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        url = "https://example.test/tariff"
+        source = TariffSource(self.hass, entry, {"price_url": url})
+        start = dt_util.utcnow()
+        end = start + timedelta(hours=1)
+        payload = {
+            "prices": [
+                {"start": start.isoformat(), "end": end.isoformat(), "price": -0.015}
+            ]
+        }
+
+        async def body():
+            yield json.dumps(payload).encode()
+
+        session = MagicMock()
+        response = MagicMock(status=200)
+        session.get.return_value.__aenter__.return_value = response
+        response.content.iter_chunked.return_value = body()
+        with (
+            patch(
+                "custom_components.open_hems.tariff_source.async_get_clientsession",
+                return_value=session,
+            ),
+            patch.object(ConfigEntry, "async_create_background_task") as background,
+        ):
+            self.assertEqual(source.read(start), ())
+            await background.call_args.args[1]
+            session.get.assert_called_once()
+            self.assertEqual(session.get.call_args.args, (url,))
+            self.assertFalse(session.get.call_args.kwargs["allow_redirects"])
+            self.assertEqual(source.read(start + timedelta(minutes=1))[0].price, -0.015)
+
+            response.status = 503
+            with self.assertLogs(
+                "custom_components.open_hems.tariff_source", "WARNING"
+            ):
+                self.assertEqual(
+                    source.read(start + timedelta(minutes=6))[0].price, -0.015
+                )
+                await background.call_args.args[1]
+            self.assertEqual(source.read(start + timedelta(minutes=31)), ())
+            background.call_args.args[1].close()
+
+    async def test_overview_lists_mapped_points_and_distinguishes_commands_from_feedback(
+        self,
+    ):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        flow = self.hass.config_entries.options
+        form = await flow.async_init(entry.entry_id)
+        result = await flow.async_configure(
+            form["flow_id"],
+            {
+                "grid_limits": {
+                    "l1": "sensor.mains",
+                    "import_positive": True,
+                    "shed_switches": ["switch.sheddable"],
+                },
+            },
+        )
+        self.assertEqual(result["type"], "create_entry")
+        await self.hass.async_block_till_done()
+
+        self.hass.states.async_set("switch.sheddable", "on")
+        self.hass.states.async_set(
+            "sensor.mains",
+            22,
+            {"unit_of_measurement": "A"},
+            timestamp=(dt_util.utcnow() - timedelta(seconds=35)).timestamp(),
+        )
+        self.hass.states.async_remove("sensor.test_forecast")
+
+        @callback
+        def turn_off(call):
+            # A successful service request does not guarantee a state change.
+            pass
+
+        self.hass.services.async_register("switch", "turn_off", turn_off)
+        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        await coordinator.load._switch("switch.sheddable", enable=False)
+        at = dt_util.utcnow()
+        snapshot = overview_snapshot(coordinator, at)
+        current, switch = snapshot["groups"]["mains"]
+        self.assertEqual(current["status"], "stale")
+        self.assertEqual(switch["value"], "on")
+        self.assertEqual(switch["command"]["target"], "off")
+        self.assertEqual(switch["command"]["status"], "pending")
+        forecast = next(
+            row
+            for row in snapshot["groups"]["energy"]
+            if row["role"] == "forecast_power"
+        )
+        self.assertEqual(forecast["status"], "unavailable")
+
+        self.hass.states.async_set(
+            "sensor.mains",
+            -26000,
+            {"unit_of_measurement": "mA"},
+            timestamp=at.timestamp(),
+        )
+        snapshot = overview_snapshot(coordinator, at)
+        self.assertEqual(snapshot["groups"]["mains"][0]["status"], "phase_overload")
+        self.assertIn("overload", snapshot["notices"])
+
+        at += timedelta(seconds=20)
+        with patch(
+            "custom_components.open_hems.load_controller.dt_util.utcnow",
+            return_value=at,
+        ):
+            await coordinator.load._switch("switch.sheddable", enable=False)
+        switch = overview_snapshot(coordinator, at)["groups"]["mains"][1]
+        self.assertEqual(switch["command"]["status"], "unconfirmed")
+        self.hass.states.async_set("switch.sheddable", "off")
+        switch = overview_snapshot(coordinator, at)["groups"]["mains"][1]
+        self.assertEqual(switch["command"]["status"], "confirmed")
+        self.hass.states.async_set("switch.sheddable", "on")
+        switch = overview_snapshot(coordinator, at)["groups"]["mains"][1]
+        self.assertEqual(switch["command"]["status"], "changed")
+
+        self.hass.services.async_remove("switch", "turn_off")
+        with self.assertLogs("custom_components.open_hems.load_controller", "WARNING"):
+            await coordinator.load._switch("switch.sheddable", enable=False)
+        switch = overview_snapshot(coordinator, at)["groups"]["mains"][1]
+        self.assertEqual(switch["command"]["status"], "command_failed")
+
+        panels = self.hass.data[frontend.DATA_PANELS]
+        self.assertTrue(panels["open-hems"].require_admin)
+        connection = MagicMock()
+        connection.user.is_admin = False
+        with self.assertRaises(Unauthorized):
+            websocket_overview(self.hass, connection, {"id": 29})
+        connection.user.is_admin = True
+        websocket_overview(self.hass, connection, {"id": 29})
+        self.assertEqual(connection.send_result.call_args.args[0], 29)
+        self.assertEqual(
+            connection.send_result.call_args.args[1][0]["title"], "Open HEMS"
+        )
+        self.assertTrue(await self.hass.config_entries.async_unload(entry.entry_id))
+        self.assertIn("open-hems", panels)
+        await self.hass.config_entries.async_remove(entry.entry_id)
+        self.assertNotIn("open-hems", panels)
+
+    async def test_settings_save_requires_confirmation_and_groups_actuators(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        draft = _snapshot(entry)
+        grid = {
+            "l1": "sensor.mains_l1",
+            "l2": "sensor.mains_l2",
+            "l3": "sensor.mains_l3",
+            "fuse_a": 25,
+            "reserve_a": 2,
+            "import_positive": True,
+        }
+        draft["options"] = {
+            "grid_limits": grid,
+            "workspace": {
+                "groups": [{"id": "car", "name": "Ladestation"}],
+                "voltage": {
+                    phase: f"sensor.voltage_{phase}" for phase in ("l1", "l2", "l3")
+                },
+                "frequency": "sensor.frequency",
+                "imbalance_va": 3700,
+                "ew_priority": -2,
+                "loads": [
+                    {
+                        "id": "charger",
+                        "name": "Wallbox",
+                        "group": "car",
+                        "mode": "asymmetric",
+                        "switch": "switch.ev",
+                        "phase_confirmed": False,
+                        "minimum": 6,
+                        "phases": [
+                            {
+                                "phase": phase,
+                                "maximum": 16,
+                                "current": f"sensor.car_{phase}",
+                                "output": f"number.ev_{phase}",
+                            }
+                            for phase in ("l1", "l2", "l3")
+                        ],
+                    }
+                ],
+                "rules": [
+                    {
+                        "id": "always",
+                        "name": "Laden",
+                        "load": "charger",
+                        "enabled": True,
+                        "priority": 7,
+                        "action": "on",
+                    }
+                ],
+                "profiles": [
+                    {
+                        "id": "wr",
+                        "name": "Wechselrichter",
+                        "kind": "inverter",
+                        "group": "car",
+                        "ac": "sensor.test_pv",
+                        "dc": "sensor.test_dc",
+                    }
+                ],
+                "tariff_mode": "weekly",
+                "weekly": [
+                    {
+                        "day": dt_util.now().weekday(),
+                        "start": "00:00",
+                        "end": "24:00",
+                        "price": 0.2,
+                    }
+                ],
+            },
+        }
+        with self.assertRaisesRegex(vol.Invalid, "Aussenleiter"):
+            _validated(entry, draft, [])
+        draft["options"]["workspace"]["loads"][0]["phase_confirmed"] = True
+        with self.assertRaisesRegex(vol.Invalid, "Aussenleiter"):
+            _validated(entry, draft, [])
+
+        self.hass.states.async_set("sensor.test_dc", 5, {"unit_of_measurement": "kW"})
+        connection = MagicMock()
+        msg = {
+            "id": 3,
+            "entry": entry.entry_id,
+            "revision": draft["revision"],
+            "configuration": draft,
+            "confirmations": ["charger"],
+        }
+        await unwrap(websocket_save)(self.hass, connection, msg)
+        connection.send_error.assert_not_called()
+        connection.send_result.assert_called_once()
+        await self.hass.async_block_till_done()
+        active = self.hass.data[DOMAIN][entry.entry_id]
+        result = overview_snapshot(active, dt_util.utcnow())
+        self.assertEqual(result["group_names"]["group:car"], "Ladestation")
+        grouped = result["groups"]["group:car"]
+        self.assertTrue(
+            any(
+                row.get("entity") == "number.ev_l1" and row["actuator"]
+                for row in grouped
+            )
+        )
+        self.assertTrue(
+            any(
+                row["role"] == "inverter_efficiency" and row["value"] == 80
+                for row in grouped
+            )
+        )
+        self.assertEqual(result["summary"]["price"], 0.2)
+        self.assertFalse(utility_blocks(active.load.workspace, 7, True, True))
+        self.assertTrue(utility_blocks(active.load.workspace, -3, True, True))
+
+        new = _snapshot(entry)
+        new["options"]["workspace"]["loads"][0]["phases"][0]["output"] = (
+            "number.replacement"
+        )
+        with self.assertRaisesRegex(vol.Invalid, "Aussenleiter"):
+            _validated(entry, new, [])
+        _validated(entry, new, ["charger"])
+
+    async def test_asymmetric_controller_sends_per_phase_targets_after_confirmation(
+        self,
+    ):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        draft = _snapshot(entry)
+        phases = ("l1", "l2", "l3")
+        draft["options"] = {
+            "grid_limits": {
+                **{p: f"sensor.mains_{p}" for p in phases},
+                "fuse_a": 25,
+                "reserve_a": 2,
+                "import_positive": True,
+            },
+            "workspace": {
+                "voltage": {p: f"sensor.voltage_{p}" for p in phases},
+                "imbalance_va": 3700,
+                "ew_priority": -1,
+                "loads": [
+                    {
+                        "id": "car",
+                        "name": "Wallbox",
+                        "mode": "asymmetric",
+                        "enabled": True,
+                        "switch": "switch.ev",
+                        "phase_confirmed": True,
+                        "minimum": 6,
+                        "phases": [
+                            {
+                                "phase": p,
+                                "maximum": 16,
+                                "current": f"sensor.ev_{p}",
+                                "output": f"number.ev_{p}",
+                            }
+                            for p in phases
+                        ],
+                    },
+                ],
+                "rules": [
+                    {
+                        "id": "go",
+                        "name": "Start",
+                        "load": "car",
+                        "action": "on",
+                        "enabled": True,
+                    }
+                ],
+            },
+        }
+        core, options = _validated(entry, draft, ["car"])
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        values = []
+
+        @callback
+        def set_value(call):
+            values.append((call.data["entity_id"], call.data["value"]))
+            self.hass.states.async_set(
+                call.data["entity_id"], call.data["value"], attrs
+            )
+
+        @callback
+        def turn_on(call):
+            values.append((call.data["entity_id"], "on"))
+            self.hass.states.async_set(call.data["entity_id"], "on")
+
+        @callback
+        def turn_off(call):
+            values.append((call.data["entity_id"], "off"))
+            self.hass.states.async_set(call.data["entity_id"], "off")
+
+        def publish(now):
+            for phase, amperes in zip(phases, (17, 9, 13), strict=True):
+                self.hass.states.async_set(
+                    f"sensor.mains_{phase}",
+                    amperes,
+                    {"unit_of_measurement": "A"},
+                    timestamp=now.timestamp(),
+                )
+                self.hass.states.async_set(
+                    f"sensor.voltage_{phase}",
+                    230,
+                    {"unit_of_measurement": "V"},
+                    timestamp=now.timestamp(),
+                )
+
+        attrs = {"unit_of_measurement": "A", "min": 0, "max": 16, "step": 1}
+        for phase in phases:
+            self.hass.states.async_set(f"number.ev_{phase}", 0, attrs)
+        self.hass.states.async_set("switch.ev", "off")
+        self.hass.services.async_register("number", "set_value", set_value)
+        self.hass.services.async_register("switch", "turn_on", turn_on)
+        self.hass.services.async_register("switch", "turn_off", turn_off)
+        with patch.object(
+            HomeAssistant, "is_running", new_callable=PropertyMock, return_value=True
+        ):
+            start = dt_util.utcnow()
+            publish(start)
+            await coordinator.load.async_update(start, True)
+            self.assertEqual(
+                values,
+                [("number.ev_l1", 6), ("number.ev_l2", 14), ("number.ev_l3", 10)],
+            )
+            later = start + timedelta(seconds=16)
+            publish(later)
+            await coordinator.load.async_update(later, True)
+            self.assertEqual(values[-1], ("switch.ev", "on"))
+            await coordinator.load.async_update(later + timedelta(seconds=16), True)
+            self.assertEqual(values[-1], ("switch.ev", "off"))
+
+    async def test_fronius_style_device_sequence_starts_once_and_ends(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        actions = [
+            {"entity": "switch.fronius_grid_charge", "service": "turn_on"},
+            {"entity": "number.fronius_target", "service": "set_value", "value": 50},
+            {"entity": "number.fronius_power", "service": "set_value", "value": -200},
+        ]
+        stop = [
+            {
+                "entity": "select.fronius_mode",
+                "service": "select_option",
+                "value": "automatic",
+            },
+            {"entity": "switch.fronius_grid_charge", "service": "turn_off"},
+            {"entity": "button.fronius_clear_limit", "service": "press"},
+        ]
+        rule = {
+            "id": "fronius",
+            "name": "Tariffenster",
+            "priority": 1200,
+            "enabled": True,
+            "conditions": [{"source": "window", "op": "eq", "value": "on"}],
+            "start": actions,
+            "stop": stop,
+        }
+        draft = _snapshot(entry)
+        draft["options"] = {
+            "workspace": {
+                "device_rules": [
+                    rule,
+                    {**rule, "id": "lower", "priority": 1100},
+                ]
+            }
+        }
+        core, options = _validated(entry, draft, [])
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        load = self.hass.data[DOMAIN][entry.entry_id].load
+        calls = []
+        switch, target, power, mode, button = (
+            "switch.fronius_grid_charge",
+            "number.fronius_target",
+            "number.fronius_power",
+            "select.fronius_mode",
+            "button.fronius_clear_limit",
+        )
+        attrs_target = {"unit_of_measurement": "%", "min": 0, "max": 100, "step": 1}
+        attrs_power = {
+            "unit_of_measurement": "W",
+            "min": -8000,
+            "max": 8000,
+            "step": 1,
+            "device_step": 1.8176,
+        }
+        attrs_mode = {"options": ["automatic", "hold", "forced_charge"]}
+        for entity, value, attrs in [
+            (switch, "off", {}),
+            (target, 65, attrs_target),
+            (power, "unknown", attrs_power),
+            (mode, "forced_charge", attrs_mode),
+            (button, "unknown", {}),
+        ]:
+            self.hass.states.async_set(entity, value, attrs)
+
+        @callback
+        def service(call):
+            entity = call.data["entity_id"]
+            value = call.data.get("value", call.data.get("option", call.service))
+            calls.append((entity, value))
+            old = self.hass.states.get(entity)
+            actual = (
+                -199.936
+                if entity == power
+                else {
+                    "turn_on": "on",
+                    "turn_off": "off",
+                }.get(value, value)
+            )
+            self.hass.states.async_set(entity, actual, old.attributes)
+
+        for domain, action in [
+            ("switch", "turn_on"),
+            ("switch", "turn_off"),
+            ("number", "set_value"),
+            ("select", "select_option"),
+            ("button", "press"),
+        ]:
+            self.hass.services.async_register(domain, action, service)
+
+        now = dt_util.utcnow()
+        with (
+            patch.object(
+                HomeAssistant,
+                "is_running",
+                new_callable=PropertyMock,
+                return_value=True,
+            ),
+            patch.object(load, "_tariff_values", return_value=(0.15, True)) as tariff,
+        ):
+            await load.async_update(now, False)
+            await load.device_rules._runs["fronius"].task
+            await load.async_update(now + timedelta(seconds=5), False)
+            self.assertEqual(calls, [(switch, "turn_on"), (target, 50), (power, -200)])
+            self.assertTrue(load.commands[power].confirmed)
+
+            tariff.return_value = (0.30, False)
+            await load.async_update(now + timedelta(seconds=10), False)
+            await load.device_rules._runs["fronius"].task
+            self.assertEqual(
+                calls[3:],
+                [(mode, "automatic"), (switch, "turn_off"), (button, "press")],
+            )
+            self.assertEqual(load.commands[button].result, "issued")
+            await load.async_update(now + timedelta(seconds=15), False)
+            self.assertEqual(len(calls), 6)
+
+    async def test_battery_cycle_confirms_grid_off_and_resumes_saved_direction(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        mode = "select.fronius_mode"
+        grid_charge = "switch.fronius_grid_charge"
+        draft = _snapshot(entry)
+        draft["data"].update(
+            battery_soc_entity="sensor.test_soc",
+            grid_positive_is_import=True,
+            battery_positive_is_discharge=True,
+        )
+        settings = {
+            "enabled": True,
+            "mode_entity": mode,
+            "grid_charge_switch": grid_charge,
+            "min_surplus_w": 250,
+            "stability_seconds": 0,
+        }
+        draft["options"] = {"workspace": {"battery_cycle": settings}}
+        with self.assertRaisesRegex(vol.Invalid, "untere Ladezustandsgrenze"):
+            settings["lower_soc"] = 80
+            _validated(entry, draft, [])
+        del settings["lower_soc"]
+        core, options = _validated(entry, draft, [])
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        load = self.hass.data[DOMAIN][entry.entry_id].load
+        calls = []
+        self.hass.states.async_set(
+            mode,
+            "automatic",
+            {"options": ["automatic", "hold", "charge_only", "discharge_only"]},
+        )
+        self.hass.states.async_set(grid_charge, "on")
+        self.hass.states.async_set(
+            "sensor.test_grid", -520, {"unit_of_measurement": "W"}
+        )
+        self.hass.states.async_set(
+            "sensor.test_battery", 0, {"unit_of_measurement": "W"}
+        )
+
+        @callback
+        def service(call):
+            entity = call.data["entity_id"]
+            new_state = call.data.get("option", "off")
+            calls.append((entity, new_state))
+            self.hass.states.async_set(
+                entity, new_state, self.hass.states.get(entity).attributes
+            )
+
+        self.hass.services.async_register("select", "select_option", service)
+        self.hass.services.async_register("switch", "turn_off", service)
+
+        async def tick(soc):
+            self.hass.states.async_set(
+                "sensor.test_soc", soc, {"unit_of_measurement": "%"}
+            )
+            await load.async_update(dt_util.utcnow(), False)
+            if task := load.battery_cycle._task:
+                await task
+
+        with patch.object(
+            HomeAssistant, "is_running", new_callable=PropertyMock, return_value=True
+        ):
+            for _ in range(3):
+                await tick(55)
+            self.assertEqual(
+                calls, [(mode, "hold"), (grid_charge, "off"), (mode, "charge_only")]
+            )
+            self.hass.states.async_set(
+                "sensor.test_grid", 0, {"unit_of_measurement": "W"}
+            )
+            self.hass.states.async_set(
+                "sensor.test_battery", -520, {"unit_of_measurement": "W"}
+            )
+            await tick(75)
+            self.assertEqual(len(calls), 3)
+            await tick(80)
+            await tick(72)
+            self.assertEqual(calls[3:], [(mode, "discharge_only")])
+
+        cycle = load.battery_cycle
+        await cycle._store.async_save(cycle._stored_state())
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        load = self.hass.data[DOMAIN][entry.entry_id].load
+        with patch.object(
+            HomeAssistant, "is_running", new_callable=PropertyMock, return_value=True
+        ):
+            await tick(72)
+            self.assertEqual(calls[-1], (mode, "discharge_only"))
+            self.hass.states.async_set(
+                "sensor.test_battery", 0, {"unit_of_measurement": "W"}
+            )
+            await tick(35)
+            self.assertEqual(calls[-1], (mode, "hold"))
+            self.assertEqual(load.battery_cycle.state.phase, "charge")
+
+    async def test_device_sequence_checks_targets_and_stops_during_slow_write(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        draft = _snapshot(entry)
+        number, mode = "number.fronius_power", "select.fronius_mode"
+        rule = {
+            "id": "run",
+            "name": "Batterie",
+            "enabled": True,
+            "conditions": [{"source": "window", "op": "eq", "value": "on"}],
+            "start": [
+                {"entity": number, "service": "set_value", "value": -200},
+                {"entity": mode, "service": "select_option", "value": "hold"},
+            ],
+            "stop": [
+                {"entity": mode, "service": "select_option", "value": "automatic"}
+            ],
+        }
+        draft["options"] = {"workspace": {"device_rules": [rule]}}
+        core, options = _validated(entry, draft, [])
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        load = self.hass.data[DOMAIN][entry.entry_id].load
+        self.hass.states.async_set(number, "unknown", {"min": -1000, "max": 1000})
+        self.hass.states.async_set(mode, "automatic", {"options": ["automatic"]})
+        entered, complete = Event(), Event()
+        calls = []
+
+        async def slow_set(call):
+            calls.append(call.data["value"])
+            entered.set()
+            await complete.wait()
+
+        @callback
+        def select(call):
+            calls.append(call.data["option"])
+
+        self.hass.services.async_register("number", "set_value", slow_set)
+        self.hass.services.async_register("select", "select_option", select)
+        now = dt_util.utcnow()
+
+        with (
+            patch.object(
+                HomeAssistant,
+                "is_running",
+                new_callable=PropertyMock,
+                return_value=True,
+            ),
+            patch.object(load, "_tariff_values", return_value=(0.15, True)) as tariff,
+        ):
+            await load.async_update(now, False)
+            await load.device_rules._runs["run"].task
+            self.assertEqual(load.commands[mode].result, "failed")
+            self.assertEqual(calls, [])
+            tariff.return_value = (0.30, False)
+            await load.async_update(now, False)
+            await load.async_update(now, False)
+            tariff.return_value = (0.15, True)
+            self.hass.states.async_set(
+                mode, "automatic", {"options": ["automatic", "hold"]}
+            )
+            await load.async_update(now, False)
+            await entered.wait()
+            tariff.return_value = (0.30, False)
+            try:
+                await load.async_update(now, False)
+            finally:
+                complete.set()
+            await load.device_rules._runs["run"].task
+            await load.async_update(now, False)
+            await load.device_rules._runs["run"].task
+            self.assertEqual(calls, [-200, "automatic"])
+
+
+class WorkspaceCalculationsTest(unittest.TestCase):
+    def test_local_weekly_slots_keep_the_repeated_hour(self):
+        rows = [
+            {"day": 6, "start": "00:00", "end": "02:30", "price": 0.1},
+            {"day": 6, "start": "02:30", "end": "24:00", "price": 0.2},
+        ]
+        slots = weekly_slots(rows, date(2026, 10, 25), ZoneInfo("Europe/Zurich"))
+        self.assertEqual(
+            sum((slot.end - slot.start for slot in slots), timedelta()),
+            timedelta(hours=25),
+        )
+        self.assertEqual([slot.price for slot in slots], [0.1, 0.2, 0.1, 0.2])
+        self.assertEqual(slots[1].start, datetime(2026, 10, 25, 0, 30, tzinfo=UTC))
+
+    def test_phase_targets_respect_voltage_and_limit_with_an_unused_phase(self):
+        volts = {"l1": 230, "l2": 230, "l3": 230}
+        targets = asymmetric_targets(
+            {"l1": 9, "l2": 9, "l3": 0},
+            {},
+            {"l1": 16, "l2": 16},
+            volts,
+            23,
+            3680,
+        )
+        self.assertEqual(targets, {"l1": 7, "l2": 7})

@@ -1,0 +1,676 @@
+"""Validate and evaluate the equipment and rules configured in the panel."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from math import isfinite
+from operator import eq, ge, gt, le, lt, ne
+from typing import Any
+from urllib.parse import urlsplit
+
+import voluptuous as vol
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+
+from .const import (
+    CONF_BATTERY_POWER,
+    CONF_BATTERY_SOC,
+    CONF_GRID_POWER,
+    CONF_PV_POWER,
+    MAX_SAMPLE_AGE,
+)
+from .efficiency_monitor import (
+    BATTERY_COUNTERS,
+    BATTERY_SIGNED_POWER,
+    DEFAULT_HEATING_WINDOW_MIN,
+    DEFAULT_MAX_BATTERY_POWER_W,
+    DEFAULT_MIN_INVERTER_DC_W,
+    POWER_SIGN_CHARGE,
+    POWER_SIGN_DISCHARGE,
+)
+from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX, PriceSlot
+from .readings import reading
+
+WORKSPACE = "workspace"
+VOLTAGE_UNITS = {"V": 1.0, "kV": 1000.0}
+FREQUENCY_UNITS = {"Hz": 1.0, "kHz": 1000.0}
+COMPARATORS = {"eq": eq, "ne": ne, "lt": lt, "le": le, "gt": gt, "ge": ge}
+DEVICE_ACTIONS = {
+    "switch": ("turn_on", "turn_off"),
+    "number": ("set_value",),
+    "select": ("select_option",),
+    "button": ("press",),
+}
+_PHASE_WARNING = (
+    "Asymmetrische Steuerung: Die Aussenleiter der Netz-Messpunkte, der "
+    "Verbrauchermessung und der Sollwertausgänge müssen physisch übereinstimmen. "
+    "L1 muss überall derselbe Aussenleiter sein, ebenso L2 und L3."
+)
+
+
+def bounded(low: float, high: float) -> vol.All:
+    return vol.All(vol.Coerce(float), _require_finite, vol.Range(min=low, max=high))
+
+
+def _require_finite(value: float) -> float:
+    if not isfinite(value):
+        raise vol.Invalid("Zahlenwert muss endlich sein")
+    return value
+
+
+def domain(*domains: str) -> vol.All:
+    return vol.All(cv.entity_id, lambda entity: _check_domain(entity, domains))
+
+
+def _check_domain(entity: str, domains: tuple[str, ...]) -> str:
+    if entity.split(".", 1)[0] not in domains:
+        raise vol.Invalid(f"{entity}: erwartet wird {', '.join(domains)}")
+    return entity
+
+
+def text(limit: int) -> vol.All:
+    return vol.All(str, str.strip, vol.Length(min=1, max=limit))
+
+
+_SENSOR = domain("sensor")
+_SWITCH = domain("switch")
+_NUMBER = domain("number")
+_REQUEST = domain("sensor", "binary_sensor", "input_boolean")
+_SIGNAL = domain(
+    "sensor", "binary_sensor", "input_boolean", "switch", "number", "select"
+)
+_OUTPUT = domain(*DEVICE_ACTIONS)
+_ID = vol.Match(r"^[a-zA-Z0-9_-]{1,64}$")
+_DURATION = bounded(0, 1440)
+_PRIORITY = vol.All(vol.Coerce(int), vol.Range(min=-10000, max=10000))
+_AMPS = bounded(0, 1000)
+_META = {vol.Required("id"): _ID, vol.Required("name"): text(100)}
+_GROUP = vol.Schema(_META)
+_POINT = vol.Schema(
+    {
+        **_META,
+        vol.Required("entity"): cv.entity_id,
+        vol.Required("kind"): vol.In(("measurement", "input", "output")),
+        vol.Optional("group"): _ID,
+    }
+)
+_LOAD = vol.Schema(
+    {
+        **_META,
+        vol.Required("switch"): _SWITCH,
+        vol.Optional("enabled", default=False): bool,
+        vol.Optional("group"): _ID,
+        vol.Optional("mode", default="switch"): vol.In(
+            ("switch", "symmetric", "asymmetric")
+        ),
+        vol.Optional("request"): _REQUEST,
+        vol.Optional("common_output"): _NUMBER,
+        vol.Optional("phase_confirmed", default=False): bool,
+        vol.Optional("minimum", default=0): _AMPS,
+        vol.Optional("min_on", default=0): _DURATION,
+        vol.Optional("min_off", default=0): _DURATION,
+        vol.Optional("override"): vol.In(("on", "off")),
+        vol.Optional("override_until"): cv.datetime,
+        vol.Required("phases"): vol.All(
+            [
+                {
+                    vol.Required("phase"): vol.In(PHASES),
+                    vol.Required("maximum"): bounded(0.01, 1000),
+                    vol.Optional("current"): _SENSOR,
+                    vol.Optional("output"): _NUMBER,
+                }
+            ],
+            vol.Length(min=1, max=3),
+        ),
+    }
+)
+_CONDITION = vol.Schema(
+    {
+        vol.Required("source"): vol.In(("entity", "price", "window", "time")),
+        vol.Required("op"): vol.In(COMPARATORS),
+        vol.Required("value"): vol.Any(str, float, int),
+        vol.Optional("entity"): _SIGNAL,
+    }
+)
+_RULE = vol.Schema(
+    {
+        **_META,
+        vol.Required("load"): _ID,
+        vol.Required("action"): vol.In(("on", "off")),
+        vol.Optional("priority", default=0): _PRIORITY,
+        vol.Optional("enabled", default=False): bool,
+        vol.Optional("conditions", default=list): vol.All(
+            [_CONDITION], vol.Length(max=12)
+        ),
+    }
+)
+_DEVICE_ACTION = vol.Schema(
+    {
+        vol.Required("entity"): _OUTPUT,
+        vol.Required("service"): vol.In(
+            ("turn_on", "turn_off", "set_value", "select_option", "press")
+        ),
+        vol.Optional("value"): vol.Any(str, float, int),
+    }
+)
+_DEVICE_RULE = vol.Schema(
+    {
+        **_META,
+        vol.Optional("group"): _ID,
+        vol.Optional("priority", default=0): _PRIORITY,
+        vol.Optional("enabled", default=False): bool,
+        vol.Optional("conditions", default=list): vol.All(
+            [_CONDITION], vol.Length(max=12)
+        ),
+        vol.Required("start"): vol.All([_DEVICE_ACTION], vol.Length(min=1, max=12)),
+        vol.Optional("stop", default=list): vol.All(
+            [_DEVICE_ACTION], vol.Length(max=12)
+        ),
+    }
+)
+_BATTERY_CYCLE = vol.Schema(
+    {
+        vol.Optional("enabled", default=False): bool,
+        vol.Optional("mode_entity"): domain("select"),
+        vol.Optional("grid_charge_switch"): _SWITCH,
+        vol.Optional("upper_soc", default=80): bounded(0, 100),
+        vol.Optional("lower_soc", default=35): bounded(0, 100),
+        vol.Optional("min_pv_w"): bounded(1, 1000000),
+        vol.Optional("min_surplus_w"): bounded(1, 1000000),
+        vol.Optional("combination", default="all"): vol.In(("all", "any")),
+        vol.Optional("stability_seconds", default=30): bounded(0, 3600),
+        vol.Optional("priority", default=0): _PRIORITY,
+    }
+)
+_WEEKLY = vol.Schema(
+    {
+        vol.Required("day"): vol.All(vol.Coerce(int), vol.Range(min=0, max=6)),
+        vol.Required("start"): vol.Match(r"^(?:[01]\d|2[0-3]):[0-5]\d$"),
+        vol.Required("end"): vol.Match(r"^(?:(?:[01]\d|2[0-3]):[0-5]\d|24:00)$"),
+        vol.Required("price"): bounded(-10, 100),
+    }
+)
+_PROFILE = vol.Schema(
+    {
+        **_META,
+        vol.Required("kind"): vol.In(
+            ("inverter", "power_ratio", "battery_power", "battery_counters", "heating")
+        ),
+        vol.Optional("group"): _ID,
+        **{
+            vol.Optional(key): _SENSOR
+            for key in (
+                "ac",
+                "dc",
+                "soc",
+                "power",
+                "charged",
+                "discharged",
+                "electric",
+                "thermal",
+                "room",
+            )
+        },
+        vol.Optional("direction", default=POWER_SIGN_DISCHARGE): vol.In(
+            (POWER_SIGN_DISCHARGE, POWER_SIGN_CHARGE)
+        ),
+        vol.Optional("minimum_power", default=DEFAULT_MIN_INVERTER_DC_W): bounded(
+            1, 10000
+        ),
+        vol.Optional("maximum_power", default=DEFAULT_MAX_BATTERY_POWER_W): bounded(
+            100, 1000000
+        ),
+        vol.Optional("minutes", default=DEFAULT_HEATING_WINDOW_MIN): bounded(10, 120),
+    }
+)
+
+_SCHEMA = vol.Schema(
+    {
+        vol.Optional("groups", default=list): vol.All([_GROUP], vol.Length(max=100)),
+        vol.Optional("points", default=list): vol.All([_POINT], vol.Length(max=300)),
+        vol.Optional("loads", default=list): vol.All([_LOAD], vol.Length(max=40)),
+        vol.Optional("rules", default=list): vol.All([_RULE], vol.Length(max=200)),
+        vol.Optional("device_rules", default=list): vol.All(
+            [_DEVICE_RULE], vol.Length(max=40)
+        ),
+        vol.Optional("battery_cycle", default=dict): _BATTERY_CYCLE,
+        vol.Optional("profiles", default=list): vol.All([_PROFILE], vol.Length(max=40)),
+        vol.Optional("weekly", default=list): vol.All([_WEEKLY], vol.Length(max=336)),
+        vol.Optional("voltage", default=dict): {vol.In(PHASES): _SENSOR},
+        vol.Optional("frequency"): _SENSOR,
+        vol.Optional("imbalance_va"): bounded(1, 100000),
+        vol.Optional("ew_mode", default="priority"): vol.In(
+            ("priority", "notice", "mandatory")
+        ),
+        vol.Optional("ew_priority", default=1000): _PRIORITY,
+        vol.Optional("tariff_mode", default="legacy"): vol.In(
+            ("legacy", "weekly", "api", "sensor", "off")
+        ),
+    }
+)
+
+PHASE_WARNING = _PHASE_WARNING
+
+
+def valid_tariff_url(url: str) -> bool:
+    try:
+        parsed = urlsplit(url.strip())
+        return bool(
+            parsed.scheme == "https"
+            and parsed.hostname
+            and parsed.username is None
+            and not parsed.fragment
+        )
+    except ValueError:
+        return False
+
+
+def validate_workspace(raw: dict, options: dict) -> dict:
+    """Check references, electrical mappings and the weekly time table."""
+    config = _SCHEMA(raw)
+    groups = {item["id"] for item in config["groups"]}
+    for key in ("groups", "points", "loads", "rules", "device_rules", "profiles"):
+        items = config[key]
+        if len({item["id"] for item in items}) != len(items):
+            raise vol.Invalid(f"{key}: doppelte Kennung")
+        if any(item.get("group") and item["group"] not in groups for item in items):
+            raise vol.Invalid(f"{key}: zuerst die Gruppenzuordnung entfernen")
+    point_entities = set()
+    for point in config["points"]:
+        entity = point["entity"]
+        if entity in point_entities:
+            raise vol.Invalid(
+                f"{entity} hat bereits einen Anzeigenamen und eine Zuordnung"
+            )
+        point_entities.add(entity)
+        allowed = {
+            "measurement": ("sensor",),
+            "input": (
+                "sensor",
+                "binary_sensor",
+                "input_boolean",
+                "switch",
+                "number",
+                "select",
+            ),
+            "output": tuple(DEVICE_ACTIONS),
+        }[point["kind"]]
+        _check_domain(entity, allowed)
+
+    grid = options.get(GRID_LIMITS, {})
+    voltage = config["voltage"]
+    mains = {phase: grid[phase] for phase in PHASES if grid.get(phase)}
+    metering = [*mains.values(), *voltage.values()]
+    if config.get("frequency"):
+        metering.append(config["frequency"])
+    if len(set(metering)) != len(metering):
+        raise vol.Invalid(
+            "Zuleitung: Messpunkte für Strom, Spannung und Frequenz müssen verschieden sein"
+        )
+    shared = set(grid.get("shed_switches", [])) | set(
+        options.get(TARIFF, {}).get("switches", [])
+    )
+    legacy = options.get(WALLBOX, {})
+    used_outputs = shared | {legacy.get("enable_switch"), legacy.get("current_number")}
+    used_currents = set(metering) | {legacy.get(f"ev_{phase}") for phase in PHASES}
+    for load in config["loads"]:
+        phases = load["phases"]
+        label = load["name"]
+        if not grid.get("import_positive") or not mains:
+            raise vol.Invalid(
+                f"{label}: zuerst Strommessung und Vorzeichen unter Zuleitung bestätigen"
+            )
+        if len({row["phase"] for row in phases}) != len(phases) or any(
+            row["phase"] not in mains for row in phases
+        ):
+            raise vol.Invalid(
+                f"{label}: pro genutztem Aussenleiter wird genau eine Netzstrommessung benötigt"
+            )
+        if any(row["maximum"] > grid.get("fuse_a", 25) for row in phases):
+            raise vol.Invalid(
+                f"{label}: Strom je Aussenleiter muss zur eingestellten Hauptsicherung passen"
+            )
+        outputs = [load["switch"]]
+        currents: list[str] = []
+        mode = load["mode"]
+        if mode != "switch":
+            currents = [row.get("current", "") for row in phases]
+            if not all(currents) or any(
+                load["minimum"] > row["maximum"] for row in phases
+            ):
+                raise vol.Invalid(
+                    f"{label}: aktuellen Verbraucherstrom und gültige Stromgrenzen je Aussenleiter angeben"
+                )
+        if mode == "symmetric":
+            if not load.get("common_output"):
+                raise vol.Invalid(f"{label}: gemeinsamen Strom-Sollwert zuordnen")
+            outputs.append(load["common_output"])
+        elif mode == "asymmetric":
+            if not load["phase_confirmed"]:
+                raise vol.Invalid(PHASE_WARNING)
+            if (
+                mains.keys() != set(PHASES)
+                or voltage.keys() != set(PHASES)
+                or not config.get("imbalance_va")
+            ):
+                raise vol.Invalid(
+                    f"{label}: für asymmetrische Steuerung alle Netzströme, Spannungen und die zulässige Schieflast in VA hinterlegen"
+                )
+            if not all(row.get("output") for row in phases):
+                raise vol.Invalid(
+                    f"{label}: pro genutztem Aussenleiter einen eigenen Strom-Sollwert zuordnen"
+                )
+            outputs.extend(row["output"] for row in phases)
+        if (
+            len(outputs) != len(set(outputs))
+            or not used_outputs.isdisjoint(outputs)
+            or len(currents) != len(set(currents))
+            or not used_currents.isdisjoint(currents)
+        ):
+            raise vol.Invalid(
+                f"{label}: Schalter, Sollwerte und Strommessungen dürfen nur einer aktiven Regelung zugeordnet sein"
+            )
+        used_outputs.update(outputs)
+        used_currents.update(currents)
+        if load.get("override") and not load.get("override_until"):
+            raise vol.Invalid(
+                f"{label}: vorübergehende Freigabe/Sperre braucht ein Ablaufdatum"
+            )
+        if load.get("override_until"):
+            if load["override_until"].tzinfo is None:
+                raise vol.Invalid(f"{label}: Ablaufdatum braucht einen UTC-Offset")
+            load["override_until"] = load["override_until"].isoformat()
+
+    load_ids = {load["id"] for load in config["loads"]}
+    for rule in config["rules"]:
+        if rule["load"] not in load_ids:
+            raise vol.Invalid(f"{rule['name']}: zuerst eine vorhandene Last wählen")
+    for rule in config["device_rules"]:
+        for action in (*rule["start"], *rule["stop"]):
+            _check_device_action(rule["name"], action, used_outputs)
+    cycle = config["battery_cycle"]
+    if cycle["enabled"]:
+        if not cycle.get("mode_entity") or not cycle.get("grid_charge_switch"):
+            raise vol.Invalid("Batterie: Betriebsart und Netzladefreigabe zuordnen")
+        if cycle["lower_soc"] >= cycle["upper_soc"]:
+            raise vol.Invalid(
+                "Batterie: Die untere Ladezustandsgrenze muss kleiner als die obere sein"
+            )
+        if not (cycle.get("min_pv_w") or cycle.get("min_surplus_w")):
+            raise vol.Invalid("Batterie: Mindestens eine PV-Schwelle setzen")
+        if cycle["grid_charge_switch"] in used_outputs:
+            raise vol.Invalid(
+                "Batterie: Netzladefreigabe wird bereits durch die Laststeuerung bedient"
+            )
+    for rule in (*config["rules"], *config["device_rules"]):
+        for condition in rule["conditions"]:
+            source = condition["source"]
+            if source == "entity" and not condition.get("entity"):
+                raise vol.Invalid(f"{rule['name']}: Entität für die Bedingung fehlt")
+            if source == "time" and not isinstance(condition["value"], str):
+                raise vol.Invalid(f"{rule['name']}: Uhrzeit im Format HH:MM angeben")
+            if source == "time" and not _valid_time(condition["value"]):
+                raise vol.Invalid(f"{rule['name']}: Uhrzeit im Format HH:MM angeben")
+            if source == "window" and condition["value"] not in ("on", "off"):
+                raise vol.Invalid(
+                    f"{rule['name']}: Tarifstatus als on oder off angeben"
+                )
+            if (
+                source == "price"
+                or condition["op"] not in ("eq", "ne")
+                and source == "entity"
+            ) and _finite(condition["value"]) is None:
+                raise vol.Invalid(
+                    f"{rule['name']}: Zahlenwert für den Vergleich angeben"
+                )
+    for profile in config["profiles"]:
+        _profile_options(profile)
+    for day in range(7):
+        rows = sorted(
+            (row for row in config["weekly"] if row["day"] == day),
+            key=lambda row: row["start"],
+        )
+        previous_end = "00:00"
+        for row in rows:
+            if row["start"] >= row["end"] or row["start"] < previous_end:
+                raise vol.Invalid(
+                    "Tarifzeiten eines Wochentags dürfen sich nicht überschneiden und brauchen ein späteres Ende"
+                )
+            previous_end = row["end"]
+    if config["tariff_mode"] == "weekly" and not config["weekly"]:
+        raise vol.Invalid("Mindestens ein Zeitfenster für den Wochentarif hinterlegen")
+    return config
+
+
+def validate_battery_sources(cycle: dict, core: dict) -> None:
+    if not cycle.get("enabled"):
+        return
+    required = [CONF_PV_POWER, CONF_BATTERY_SOC]
+    if cycle.get("min_surplus_w"):
+        required.extend((CONF_GRID_POWER, CONF_BATTERY_POWER))
+    if not all(core.get(key) for key in required):
+        raise vol.Invalid(
+            "Batterie: Unter Messungen PV-Leistung und Ladezustand zuordnen. "
+            "Für die Überschussschwelle zusätzlich Netz- und Batterieleistung zuordnen"
+        )
+
+
+def _check_device_action(name: str, action: dict, used_outputs: set) -> None:
+    entity = action["entity"]
+    service = action["service"]
+    if service not in DEVICE_ACTIONS[entity.split(".", 1)[0]]:
+        raise vol.Invalid(f"{name}: Aktion passt nicht zu {entity}")
+    if entity in used_outputs:
+        raise vol.Invalid(
+            f"{name}: {entity} wird bereits durch die Laststeuerung bedient"
+        )
+    if service == "set_value":
+        raw = action.get("value")
+        value = None if isinstance(raw, bool) else _finite(raw)
+        if value is None:
+            raise vol.Invalid(f"{name}: gültigen Zahlenwert für {entity} angeben")
+        action["value"] = value
+    elif service == "select_option":
+        if not isinstance(action.get("value"), str) or not action["value"].strip():
+            raise vol.Invalid(f"{name}: Option für {entity} wählen")
+    elif "value" in action:
+        raise vol.Invalid(f"{name}: {entity} erwartet bei dieser Aktion keinen Wert")
+
+
+def _valid_time(value: str) -> bool:
+    try:
+        return time.fromisoformat(value).strftime("%H:%M") == value
+    except ValueError:
+        return False
+
+
+def _finite(value: Any) -> float | None:
+    try:
+        value = float(value)
+    except (ValueError, TypeError):
+        return None
+    return value if isfinite(value) else None
+
+
+def _profile_options(profile: dict) -> dict:
+    kind = profile["kind"]
+    required = {
+        "inverter": ("ac", "dc"),
+        "power_ratio": ("ac", "dc"),
+        "battery_power": ("soc", "power"),
+        "battery_counters": ("soc", "charged", "discharged"),
+        "heating": ("electric",),
+    }[kind]
+    selected = [profile.get(key) for key in required]
+    outputs = (
+        [profile[key] for key in ("thermal", "room") if profile.get(key)]
+        if kind == "heating"
+        else []
+    )
+    if (
+        not all(selected)
+        or (kind == "heating" and not outputs)
+        or len(set(selected + outputs)) != len(selected + outputs)
+    ):
+        raise vol.Invalid(
+            f"{profile['name']}: passende, unterschiedliche Mess-Entitäten zuordnen"
+        )
+    if kind in {"inverter", "power_ratio"}:
+        return {
+            "inverter": {
+                "ac_power": profile["ac"],
+                "dc_power": profile["dc"],
+                "minimum_dc_w": profile["minimum_power"],
+            }
+        }
+    if kind == "heating":
+        return {
+            "heating": {
+                "electric_kwh": profile["electric"],
+                "thermal_kwh": profile.get("thermal"),
+                "room_temperature": profile.get("room"),
+                "duration_minutes": profile["minutes"],
+            }
+        }
+    return {
+        "battery": {
+            "source": BATTERY_SIGNED_POWER
+            if kind == "battery_power"
+            else BATTERY_COUNTERS,
+            "power_entity": profile.get("power"),
+            "power_sign": profile["direction"],
+            "charge_kwh": profile.get("charged"),
+            "discharge_kwh": profile.get("discharged"),
+            "max_power_w": profile["maximum_power"],
+        }
+    }
+
+
+def profile_options(profile: dict) -> dict:
+    return _profile_options(profile)
+
+
+def weekly_slots(rows: list[dict], day: date, zone: tzinfo) -> tuple[PriceSlot, ...]:
+    """Build real elapsed intervals using local weekdays, including DST folds."""
+    start = datetime.combine(day, time.min, zone).astimezone(UTC)
+    end = datetime.combine(day + timedelta(days=1), time.min, zone).astimezone(UTC)
+    prices: list[float | None] = [None] * 1440
+    for row in rows:
+        if row["day"] != day.weekday():
+            continue
+        first, last = (_minute(row[key]) for key in ("start", "end"))
+        prices[first:last] = [row["price"]] * (last - first)
+    slots: list[PriceSlot] = []
+    while start < end:
+        local = start.astimezone(zone)
+        price = prices[local.hour * 60 + local.minute]
+        next_minute = start + timedelta(minutes=1)
+        if price is not None:
+            if slots and slots[-1].end == start and slots[-1].price == price:
+                slots[-1] = PriceSlot(slots[-1].start, next_minute, price)
+            else:
+                slots.append(PriceSlot(start, next_minute, price))
+        start = next_minute
+    return tuple(slots)
+
+
+def _minute(value: str) -> int:
+    hour, minute = map(int, value.split(":"))
+    return hour * 60 + minute
+
+
+@dataclass(frozen=True)
+class Decision:
+    action: str
+    priority: int
+    reason: str
+
+
+def utility_blocks(
+    config: dict, priority: int, signal_present: bool, ew_lock: bool | None
+) -> bool:
+    if not signal_present or ew_lock is False:
+        return False
+    mode = config.get("ew_mode", "priority")
+    return mode == "mandatory" or (
+        mode == "priority" and config.get("ew_priority", 1000) >= priority
+    )
+
+
+def decide(
+    hass: HomeAssistant,
+    config: dict,
+    load: dict,
+    now: datetime,
+    local: datetime,
+    price: float | None,
+    window: bool,
+) -> Decision:
+    if load.get("request"):
+        state = hass.states.get(load["request"])
+        if state is None or state.state != "on":
+            return Decision("off", 10001, "missing_request")
+    if (
+        load.get("override")
+        and load.get("override_until")
+        and now < datetime.fromisoformat(load["override_until"])
+    ):
+        return Decision(load["override"], 10000, "override")
+    candidates = [
+        rule
+        for rule in config.get("rules", [])
+        if rule["load"] == load["id"]
+        and rule["enabled"]
+        and matches_conditions(hass, rule, now, local, price, window)
+    ]
+    if not candidates:
+        return Decision("off", -10001, "no_rule")
+    winner = max(
+        candidates, key=lambda rule: (rule["priority"], rule["action"] == "off")
+    )
+    return Decision(winner["action"], winner["priority"], winner["name"])
+
+
+def matches_conditions(hass, rule, now, local, price, window) -> bool:
+    return all(
+        _matches(hass, row, now, local, price, window) for row in rule["conditions"]
+    )
+
+
+def _matches(
+    hass: HomeAssistant,
+    row: dict,
+    now: datetime,
+    local: datetime,
+    price: float | None,
+    window: bool,
+) -> bool:
+    source = row["source"]
+    if source == "entity":
+        entity = row["entity"]
+        state = (
+            hass.states.get(entity)
+            if not entity.startswith("sensor.")
+            else reading(hass, entity, now, MAX_SAMPLE_AGE)
+        )
+        if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+            return False
+        value = state.state
+    elif source == "price":
+        value = price
+    elif source == "time":
+        value = local.strftime("%H:%M")
+    else:
+        value = "on" if window else "off"
+    target = row["value"]
+    if (
+        source == "price"
+        or source == "entity"
+        and (row["op"] not in ("eq", "ne") or not isinstance(target, str))
+    ):
+        value, target = _finite(value), _finite(target)
+    if value is None or target is None:
+        return False
+    return COMPARATORS[row["op"]](value, target)

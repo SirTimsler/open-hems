@@ -1,0 +1,229 @@
+{
+  "title": "Open HEMS",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Open HEMS",
+        "description": "Select existing Home Assistant entities. The optional LOGO! input is read only.",
+        "data": {
+          "pv_power_entity": "PV power",
+          "grid_power_entity": "Grid power",
+          "battery_power_entity": "Battery power (required for surplus calculations on systems with a battery)",
+          "battery_soc_entity": "Battery state of charge (optional)",
+          "forecast_power_entity": "PV power forecast now (optional)",
+          "forecast_remaining_entity": "Remaining PV energy forecast today (optional)",
+          "grid_positive_is_import": "Positive grid power means import",
+          "battery_positive_is_discharge": "Positive battery power means discharge",
+          "export_limit_w": "Export limit (0 if unused)",
+          "washer_power_w": "Washing machine power",
+          "washer_min_window_min": "Minimum measured PV surplus duration for washing machine",
+          "notify_enabled": "Home Assistant notification for washing machine",
+          "ew_lock_entity": "EW lock status from LOGO! (optional, on means locked)",
+          "ew_load_power_w": "Power of the EW-controlled load for diagnostics",
+          "ew_min_window_s": "Minimum measured PV surplus duration for EW diagnostics",
+          "ew_min_soc": "Minimum battery state of charge for EW diagnostics, if configured"
+        }
+      },
+      "reconfigure": {
+        "title": "Configure Open HEMS",
+        "description": "Select existing Home Assistant entities. The optional LOGO! input is read only.",
+        "data": {
+          "pv_power_entity": "PV power",
+          "grid_power_entity": "Grid power",
+          "battery_power_entity": "Battery power (required for surplus calculations on systems with a battery)",
+          "battery_soc_entity": "Battery state of charge (optional)",
+          "forecast_power_entity": "PV power forecast now (optional)",
+          "forecast_remaining_entity": "Remaining PV energy forecast today (optional)",
+          "grid_positive_is_import": "Positive grid power means import",
+          "battery_positive_is_discharge": "Positive battery power means discharge",
+          "export_limit_w": "Export limit (0 if unused)",
+          "washer_power_w": "Washing machine power",
+          "washer_min_window_min": "Minimum measured PV surplus duration for washing machine",
+          "notify_enabled": "Home Assistant notification for washing machine",
+          "ew_lock_entity": "EW lock status from LOGO! (optional, on means locked)",
+          "ew_load_power_w": "Power of the EW-controlled load for diagnostics",
+          "ew_min_window_s": "Minimum measured PV surplus duration for EW diagnostics",
+          "ew_min_soc": "Minimum battery state of charge for EW diagnostics, if configured"
+        }
+      }
+    },
+    "abort": {
+      "reconfigure_successful": "Open HEMS configuration updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Configure Open HEMS",
+        "description": "Choose measurement sources and optional features.",
+        "sections": {
+          "inverter": {
+            "name": "Inverter",
+            "data": {
+              "ac_power": "AC output at the inverter",
+              "dc_power": "Net DC input to the inverter",
+              "minimum_dc_w": "Minimum DC power"
+            }
+          },
+          "battery": {
+            "name": "Battery",
+            "data": {
+              "charge_kwh": "Charged energy (with two energy counters)",
+              "discharge_kwh": "Discharged energy (with two energy counters)",
+              "max_power_w": "Maximum plausible battery power",
+              "source": "Measurement source",
+              "power_entity": "Battery power (leave blank to reuse the configured sensor)",
+              "power_sign": "Power sensor sign convention"
+            }
+          },
+          "heating": {
+            "name": "Heating",
+            "data": {
+              "electric_kwh": "Cumulative electrical energy",
+              "room_temperature": "Room temperature (optional)",
+              "thermal_kwh": "Cumulative delivered heat (optional)",
+              "duration_minutes": "Rolling measurement window"
+            }
+          },
+          "grid_limits": {
+            "name": "Grid connection and load shedding",
+            "data": {
+              "l1": "Grid current L1",
+              "l2": "Grid current L2 (three-phase)",
+              "l3": "Grid current L3 (three-phase)",
+              "fuse_a": "Main fuse rating per phase",
+              "reserve_a": "Operating headroom",
+              "notify": "Notify on overload or missing current readings",
+              "import_positive": "Confirmed: positive current means import (enable control)",
+              "shed_switches": "Switches to turn off on import overload"
+            }
+          },
+          "wallbox": {
+            "name": "EV charger",
+            "data": {
+              "enable_switch": "Charger enable switch",
+              "current_number": "Charging current setpoint in A",
+              "request": "Charge request (on means charging is allowed)",
+              "ev_l1": "Measured charging current L1",
+              "ev_l2": "Measured charging current L2",
+              "ev_l3": "Measured charging current L3",
+              "minimum_a": "Minimum charger current",
+              "maximum_a": "Maximum charger current",
+              "follow_tariff": "Only charge during the cheap tariff window"
+            }
+          },
+          "tariff": {
+            "name": "Tariff-controlled loads",
+            "data": {
+              "price_source": "Alternative: HA tariff sensor with price intervals",
+              "price_url": "Tariff API HTTPS URL",
+              "duration_minutes": "Length of the cheapest continuous window each day",
+              "maximum_price": "Maximum price per tariff interval (optional)",
+              "switches": "Load switches for the tariff window",
+              "start_current_a": "Combined maximum startup current per phase"
+            }
+          }
+        }
+      }
+    },
+    "error": {
+      "invalid_number": "Enter finite numeric settings.",
+      "inverter_sources": "Select two different power sensors at the AC and DC measuring points.",
+      "battery_sources": "Select two different counters for charged and discharged energy.",
+      "heating_sources": "Select one electric energy meter and at least one separate output sensor for temperature or heat.",
+      "battery_power_source": "Select battery power here or reuse a power sensor already mapped under Reconfigure.",
+      "battery_soc_source": "Map the battery state of charge under Reconfigure first.",
+      "grid_inputs": "Select L1 or three distinct phase sensors. The reserve must be below the main fuse rating.",
+      "grid_control": "Control requires phase-current sensors at the grid connection and a confirmed sign convention (positive means import).",
+      "shared_switch": "Use each switch in only one of load shedding, EV charging or tariff control.",
+      "wallbox_inputs": "Select the charger switch, charge request, a current setpoint and a dedicated measured current per active phase. Check the allowed current range.",
+      "tariff_source": "Select a tariff sensor or a public HTTPS URL without embedded credentials.",
+      "tariff_headroom": "Enter the total starting current of the tariff-controlled loads per phase. It must fit below the operating limit.",
+      "workspace": "This change affects configured loads. Check the phase mapping under Open HEMS → Configuration."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "inverter_efficiency": {
+        "name": "Inverter efficiency"
+      },
+      "battery_round_trip": {
+        "name": "Battery round-trip efficiency"
+      },
+      "battery_cycle_charged": {
+        "name": "Last battery cycle charged energy"
+      },
+      "battery_cycle_discharged": {
+        "name": "Last battery cycle discharged energy"
+      },
+      "battery_cycle_completed_at": {
+        "name": "Last battery cycle completed"
+      },
+      "battery_cycle_status": {
+        "name": "Battery measurement",
+        "state": {
+          "waiting_for_data": "Waiting for data",
+          "waiting_for_charge": "Waiting for charge",
+          "charging": "Measuring charge",
+          "waiting_for_discharge": "Waiting for discharge",
+          "discharging": "Measuring discharge",
+          "invalid_cycle": "Measurement discarded"
+        }
+      },
+      "heating_room_response": {
+        "name": "Room temperature response"
+      },
+      "heating_cop": {
+        "name": "Heating COP"
+      },
+      "battery_cycle_lower_soc": {
+        "name": "Last battery cycle lower state of charge"
+      },
+      "battery_cycle_upper_soc": {
+        "name": "Last battery cycle upper state of charge"
+      },
+      "service_max_current": {
+        "name": "Highest grid phase current"
+      },
+      "service_margin": {
+        "name": "Main fuse headroom"
+      },
+      "wallbox_current_limit": {
+        "name": "Calculated charging current"
+      },
+      "current_tariff": {
+        "name": "Current electricity tariff"
+      },
+      "tariff_window_start": {
+        "name": "Cheap tariff window start"
+      },
+      "tariff_window_end": {
+        "name": "Cheap tariff window end"
+      }
+    },
+    "binary_sensor": {
+      "service_overload": {
+        "name": "Main fuse rating exceeded"
+      },
+      "tariff_window_active": {
+        "name": "Cheap tariff window active"
+      }
+    }
+  },
+  "selector": {
+    "battery_source": {
+      "options": {
+        "disabled": "Off",
+        "energy_counters": "Two energy counters",
+        "signed_power": "One signed battery power sensor"
+      }
+    },
+    "battery_power_sign": {
+      "options": {
+        "configured": "Use the existing setting, otherwise positive means discharge",
+        "positive_discharge": "Positive means discharge",
+        "positive_charge": "Positive means charge"
+      }
+    }
+  }
+}

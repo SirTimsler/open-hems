@@ -1,0 +1,600 @@
+"""Home Assistant control for flexible loads and charging."""
+
+from __future__ import annotations
+
+import logging
+from asyncio import Lock, gather, timeout
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from math import floor, isfinite
+from typing import Any
+
+from homeassistant.components import persistent_notification
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
+
+from .battery_cycle import BatteryCycle
+from .const import CONF_EW_LOCK, DOMAIN, MAX_SAMPLE_AGE
+from .device_rules import DeviceRules, device_targets, plan_device_rules
+from .load_management import (
+    DEFAULT_CHARGE_MAX,
+    DEFAULT_CHARGE_MIN,
+    DEFAULT_FUSE,
+    DEFAULT_RESERVE,
+    DEFAULT_TARIFF_MINUTES,
+    GRID_LIMITS,
+    PHASES,
+    TARIFF,
+    WALLBOX,
+    PriceSlot,
+    cheapest_window,
+    wallbox_budget,
+)
+from .managed_loads import ManagedLoads
+from .readings import number, reading
+from .tariff_source import TariffSource
+from .workspace import WORKSPACE, decide, utility_blocks, weekly_slots
+
+_LOGGER = logging.getLogger(__name__)
+CURRENT_SOURCE_AGE = timedelta(seconds=15)
+_RESTART_DELAY = timedelta(seconds=15)
+CURRENT_UNITS = {"A": 1.0, "mA": 0.001}
+
+
+@dataclass
+class LoadCommand:
+    """A service request and whether its target state has been observed."""
+
+    target: str | float
+    sent_at: datetime
+    waiting_since: datetime
+    result: str = "sending"
+    confirmed: bool = False
+    tolerance: float = 1e-6
+
+    def observe(self, state: str | None) -> bool:
+        matches = state == self.target
+        if isinstance(self.target, float) and state is not None:
+            try:
+                matches = abs(float(state) - self.target) <= self.tolerance
+            except ValueError:
+                matches = False
+        self.confirmed |= self.result == "accepted" and matches
+        return matches
+
+
+class LoadController:
+    """Apply a shared current limit to tariff loads and one wallbox."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.grid = entry.options.get(GRID_LIMITS, {})
+        self.wallbox = entry.options.get(WALLBOX, {})
+        self.tariff = entry.options.get(TARIFF, {})
+        self.workspace = entry.options.get(WORKSPACE, {})
+        self.managed = ManagedLoads(self, self.workspace)
+        self.device_rules = DeviceRules(self, entry)
+        self.battery_cycle = BatteryCycle(self, entry)
+        self.tariff_mode = self.workspace.get("tariff_mode", "legacy")
+        self._weekly_day = None
+        self._weekly_slots = ()
+        self.current_price: float | None = None
+        self.current_window = False
+        self.electrical_lock = entry.data.get(CONF_EW_LOCK)
+        self.phases = {
+            phase: self.grid[phase] for phase in PHASES if self.grid.get(phase)
+        }
+        self.charging_phases = {
+            phase: self.wallbox[f"ev_{phase}"]
+            for phase in PHASES
+            if self.wallbox.get(f"ev_{phase}")
+        }
+        self.fuse = self.grid.get("fuse_a", DEFAULT_FUSE)
+        self.limit = self.fuse - self.grid.get("reserve_a", DEFAULT_RESERVE)
+        self.tariff_source = TariffSource(
+            hass,
+            entry,
+            self.tariff if self.tariff_mode in {"legacy", "api", "sensor"} else {},
+        )
+        self.tariff_switches: list[str] = self.tariff.get("switches", [])
+        self.shed_switches: list[str] = self.grid.get("shed_switches", [])
+        self.ev_switch = self.wallbox.get("enable_switch")
+        self.commands: dict[str, LoadCommand] = {}
+        self._notification_id = f"{DOMAIN}_load_{entry.entry_id}"
+        self._alert: str | None = None
+        self._ew_alert = False
+        self._plan_key: tuple[Any, tuple[PriceSlot, ...]] | None = None
+        self._window: tuple[datetime, datetime] | None = None
+        self._last_increase: datetime | None = None
+        self._lock = Lock()
+        self._closed = False
+
+    def _read_currents(self, now: datetime) -> tuple[dict[str, float], datetime | None]:
+        amps = {}
+        oldest = None
+        for phase, entity_id in self.phases.items():
+            state = reading(self.hass, entity_id, now, CURRENT_SOURCE_AGE)
+            value = number(state, CURRENT_UNITS)
+            if value is None or state is None:
+                continue
+            amps[phase] = value
+            oldest = (
+                state.last_reported
+                if oldest is None
+                else min(oldest, state.last_reported)
+            )
+        return amps, oldest
+
+    def _alert_grid(self, highest: float | None, amps: dict[str, float]) -> None:
+        if not self.phases or not self.grid.get("notify", True):
+            return
+        alert = None
+        if any(abs(value) > self.fuse for value in amps.values()):
+            alert = "overload"
+        elif highest is None:
+            alert = "missing"
+        if alert == self._alert:
+            return
+        self._alert = alert
+        if alert is None:
+            persistent_notification.async_dismiss(self.hass, self._notification_id)
+            return
+        if alert == "missing":
+            message = "Hausanschluss: Mindestens ein konfigurierter Phasenstrom fehlt oder ist veraltet."
+        else:
+            measured = ", ".join(
+                f"{phase.upper()} {abs(value):.1f} A" for phase, value in amps.items()
+            )
+            message = f"Hausanschluss: {measured}. Eingestellte Hauptsicherung: {self.fuse:g} A."
+        persistent_notification.async_create(
+            self.hass,
+            message,
+            title="Open HEMS – Hausanschluss",
+            notification_id=self._notification_id,
+        )
+
+    def _tariff_values(self, now: datetime) -> tuple[float | None, bool]:
+        local = dt_util.as_local(now)
+        if self.tariff_mode == "weekly":
+            if self._weekly_day != local.date():
+                self._weekly_day = local.date()
+                self._weekly_slots = weekly_slots(
+                    self.workspace["weekly"], local.date(), local.tzinfo
+                )
+            slots = self._weekly_slots
+        else:
+            slots = self.tariff_source.read(now)
+        current = next(
+            (slot.price for slot in slots if slot.start <= now < slot.end), None
+        )
+        key = (local.date(), slots)
+        if key != self._plan_key:
+            self._plan_key = key
+            self._window = cheapest_window(
+                slots,
+                local.date(),
+                local.tzinfo,
+                timedelta(
+                    minutes=self.tariff.get("duration_minutes", DEFAULT_TARIFF_MINUTES)
+                ),
+                self.tariff.get("maximum_price"),
+            )
+        active = self._window is not None and self._window[0] <= now < self._window[1]
+        return current, active
+
+    def _state(self, entity_id: str | None) -> str | None:
+        state = self.hass.states.get(entity_id) if entity_id else None
+        return state.state if state is not None else None
+
+    def record_command(
+        self, entity_id: str, target: str | float, *, result: str = "sending"
+    ) -> LoadCommand:
+        now = dt_util.utcnow()
+        previous = self.commands.get(entity_id)
+        waiting_since = (
+            previous.waiting_since
+            if previous and previous.target == target and not previous.confirmed
+            else now
+        )
+        command = LoadCommand(target, now, waiting_since, result=result)
+        self.commands[entity_id] = command
+        return command
+
+    async def _command(
+        self, entity_id: str, service: str, *, wait_seconds: int = 3, **data: Any
+    ) -> bool:
+        domain = entity_id.split(".", 1)[0]
+        if service == "set_value":
+            target = float(data["value"])
+        elif service == "select_option":
+            target = data["option"]
+        else:
+            target = service.removeprefix("turn_")
+        command = self.record_command(entity_id, target)
+        try:
+            async with timeout(wait_seconds):
+                await self.hass.services.async_call(
+                    domain, service, {"entity_id": entity_id, **data}, blocking=True
+                )
+        except (HomeAssistantError, TimeoutError, OSError, ValueError) as err:
+            command.result = "failed"
+            _LOGGER.warning(
+                "Open HEMS: %s for %s failed (%s)",
+                service,
+                entity_id,
+                type(err).__name__,
+            )
+            return False
+        command.result = "issued" if service == "press" else "accepted"
+        state = self.hass.states.get(entity_id)
+        if state is not None:
+            resolution = state.attributes.get("device_step")
+            if (
+                isinstance(resolution, (int, float))
+                and isfinite(resolution)
+                and resolution > 0
+            ):
+                command.tolerance = resolution / 2 + 1e-6
+            command.observe(state.state)
+        return True
+
+    async def _switch(self, entity_id: str, *, enable: bool) -> None:
+        target = "on" if enable else "off"
+        if self._state(entity_id) != target:
+            await self._command(entity_id, "turn_on" if enable else "turn_off")
+
+    async def _switch_group(self, entities: list[str], *, enable: bool) -> None:
+        await gather(*(self._switch(entity, enable=enable) for entity in entities))
+
+    async def _tariff_control(
+        self, permitted: bool, amps: dict[str, float], can_increase: bool, now: datetime
+    ) -> None:
+        if not permitted:
+            await self._switch_group(self.tariff_switches, enable=False)
+            return
+        if not can_increase or not self.tariff_switches:
+            return
+        states = {self._state(entity_id) for entity_id in self.tariff_switches}
+        if "off" not in states or not states <= {"on", "off"}:
+            return
+        allowance = self.tariff["start_current_a"]
+        if any(max(0, current) + allowance > self.limit for current in amps.values()):
+            return
+        self._last_increase = now
+        await self._switch_group(self.tariff_switches, enable=True)
+
+    def _charging_currents(self, now: datetime) -> dict[str, float]:
+        if self._state(self.ev_switch) == "off":
+            return dict.fromkeys(self.charging_phases, 0.0)
+        currents = {}
+        for phase, entity_id in self.charging_phases.items():
+            value = number(
+                reading(self.hass, entity_id, now, CURRENT_SOURCE_AGE),
+                CURRENT_UNITS,
+                minimum=0,
+                maximum=self.wallbox.get("maximum_a", DEFAULT_CHARGE_MAX),
+            )
+            if value is None:
+                return {}
+            currents[phase] = value
+        return currents
+
+    def _setpoint(self, budget: float) -> tuple[float, float] | None:
+        entity_id = self.wallbox.get("current_number")
+        return self._number_setpoint(
+            entity_id, budget, self.wallbox.get("minimum_a", DEFAULT_CHARGE_MIN)
+        )
+
+    def _number_setpoint(
+        self,
+        entity_id: str | None,
+        budget: float,
+        operating_minimum: float,
+        *,
+        allow_zero: bool = False,
+    ) -> tuple[float, float] | None:
+        state = self.hass.states.get(entity_id) if entity_id else None
+        current = number(state, {"A": 1.0}, minimum=0)
+        if current is None:
+            return None
+        try:
+            minimum, maximum, step = (
+                float(state.attributes[key]) for key in ("min", "max", "step")
+            )
+        except (KeyError, TypeError, ValueError):
+            return None
+        if not (0 <= minimum <= maximum <= 1000 and 0 < step <= 1000):
+            return None
+        if budget < max(minimum, operating_minimum):
+            return (current, 0.0) if allow_zero and minimum == 0 else None
+        target = round(
+            minimum + floor((min(budget, maximum) - minimum) / step) * step, 6
+        )
+        if target < operating_minimum:
+            return (current, 0.0) if allow_zero and minimum == 0 else None
+        return current, target
+
+    async def _wallbox_control(
+        self, now: datetime, amps: dict[str, float], permitted: bool, can_increase: bool
+    ) -> float | None:
+        if not self.ev_switch:
+            return None
+        connected = self._state(self.wallbox.get("request")) == "on"
+        if not permitted or not connected:
+            await self._switch(self.ev_switch, enable=False)
+            return 0.0
+        charging = self._charging_currents(now)
+        budget = (
+            wallbox_budget(
+                self.limit,
+                amps,
+                charging,
+                self.wallbox.get("maximum_a", DEFAULT_CHARGE_MAX),
+            )
+            if charging
+            else 0.0
+        )
+        target = self._setpoint(budget)
+        if target is None:
+            await self._switch(self.ev_switch, enable=False)
+            return 0.0
+        current, requested = target
+        if requested < current:
+            if not await self._command(
+                self.wallbox["current_number"], "set_value", value=requested
+            ):
+                await self._switch(self.ev_switch, enable=False)
+        elif can_increase and self._state(self.ev_switch) in {"on", "off"}:
+            if requested > current:
+                self._last_increase = now
+                await self._command(
+                    self.wallbox["current_number"], "set_value", value=requested
+                )
+            elif self._state(self.ev_switch) == "off":
+                self._last_increase = now
+                await self._switch(self.ev_switch, enable=True)
+        return requested
+
+    async def async_update(self, now: datetime, ew_lock: bool | None) -> dict[str, Any]:
+        async with self._lock:
+            if self._closed:
+                return {}
+            for entity_id, command in self.commands.items():
+                command.observe(self._state(entity_id))
+            amps, oldest = self._read_currents(now)
+            complete = bool(amps) and len(amps) == len(self.phases)
+            highest = max(map(abs, amps.values())) if complete else None
+            price, planned = self._tariff_values(now)
+            self.current_price, self.current_window = price, planned
+            self._alert_grid(highest, amps)
+            notice = bool(
+                self.electrical_lock
+                and self.workspace.get("ew_mode") == "notice"
+                and ew_lock is True
+            )
+            if notice != self._ew_alert:
+                notification_id = f"{self._notification_id}_ew"
+                if notice:
+                    persistent_notification.async_create(
+                        self.hass,
+                        "Das EW-Signal ist aktiv.",
+                        title="Open HEMS – EW-Signal",
+                        notification_id=notification_id,
+                    )
+                else:
+                    persistent_notification.async_dismiss(self.hass, notification_id)
+                self._ew_alert = notice
+            measured_overload = any(
+                abs(current) > self.fuse for current in amps.values()
+            )
+            over_fuse = measured_overload if measured_overload or complete else None
+            import_overload = any(current > self.fuse for current in amps.values())
+            current_target = None
+
+            if self.hass.is_running and self.grid.get("import_positive"):
+                permitted = complete and not utility_blocks(
+                    self.workspace, 0, bool(self.electrical_lock), ew_lock
+                )
+                can_increase = oldest is not None and (
+                    self._last_increase is None
+                    or (
+                        oldest > self._last_increase
+                        and now - self._last_increase >= _RESTART_DELAY
+                    )
+                )
+                if import_overload:
+                    targets = self.tariff_switches + self.shed_switches
+                    if self.ev_switch:
+                        targets = [*targets, self.ev_switch]
+                        current_target = 0.0
+                    await gather(
+                        self._switch_group(targets, enable=False),
+                        self.managed.async_update(
+                            now,
+                            price,
+                            planned,
+                            ew_lock,
+                            amps,
+                            complete,
+                            True,
+                            False,
+                        ),
+                    )
+                else:
+                    await self.managed.async_update(
+                        now,
+                        price,
+                        planned,
+                        ew_lock,
+                        amps,
+                        complete,
+                        False,
+                        can_increase,
+                    )
+                    can_increase = can_increase and self._last_increase != now
+                    tariff_permitted = (
+                        permitted
+                        and planned
+                        and not any(current > self.limit for current in amps.values())
+                    )
+                    previous_increase = self._last_increase
+                    await self._tariff_control(
+                        tariff_permitted, amps, can_increase, now
+                    )
+                    current_target = await self._wallbox_control(
+                        now,
+                        amps,
+                        permitted
+                        and (planned or not self.wallbox.get("follow_tariff")),
+                        can_increase and self._last_increase == previous_increase,
+                    )
+
+            if self.hass.is_running:
+                grid_block = self._device_grid_block(amps, self.phases, self.fuse)
+                self.battery_cycle.update(now, ew_lock=ew_lock, grid_block=grid_block)
+                if self.workspace.get("device_rules"):
+                    self.device_rules.update(
+                        now,
+                        price=price,
+                        window=planned,
+                        ew_lock=ew_lock,
+                        lock_configured=bool(self.electrical_lock),
+                        grid_block=grid_block,
+                        reserved=device_targets(self.hass, self.battery_cycle.outputs),
+                    )
+
+            return {
+                "service_max_current": highest,
+                "service_margin": None if highest is None else self.fuse - highest,
+                "service_overload": over_fuse,
+                "wallbox_current_limit": current_target,
+                "current_tariff": price,
+                "tariff_window_start": self._window[0] if self._window else None,
+                "tariff_window_end": self._window[1] if self._window else None,
+                "tariff_window_active": planned,
+            }
+
+    @staticmethod
+    def _device_grid_block(amps, phases, fuse):
+        if any(
+            current is not None and abs(current) > fuse for current in amps.values()
+        ):
+            return "service_overload"
+        if phases and (
+            len(amps) != len(phases)
+            or any(current is None for current in amps.values())
+        ):
+            return "missing_measurement"
+        return None
+
+    def preview(
+        self, config: dict, core: dict, options: dict, now: datetime
+    ) -> list[dict]:
+        """Calculate rule intent using current inputs without issuing commands."""
+        local = dt_util.as_local(now)
+        source = core.get(CONF_EW_LOCK)
+        state = reading(self.hass, source, now, MAX_SAMPLE_AGE)
+        ew_lock = {"on": True, "off": False}.get(state.state) if state else None
+        grid = options[GRID_LIMITS]
+        amps = {
+            phase: number(
+                reading(self.hass, grid.get(phase), now, CURRENT_SOURCE_AGE),
+                CURRENT_UNITS,
+            )
+            for phase in PHASES
+            if grid.get(phase)
+        }
+        price, window = self.current_price, self.current_window
+        if config["tariff_mode"] == "weekly":
+            slots = weekly_slots(config["weekly"], local.date(), local.tzinfo)
+            price = next(
+                (slot.price for slot in slots if slot.start <= now < slot.end), None
+            )
+            tariff = options[TARIFF]
+            planned = cheapest_window(
+                slots,
+                local.date(),
+                local.tzinfo,
+                timedelta(
+                    minutes=tariff.get("duration_minutes", DEFAULT_TARIFF_MINUTES)
+                ),
+                tariff.get("maximum_price"),
+            )
+            window = planned is not None and planned[0] <= now < planned[1]
+        plan = []
+        for load in config["loads"]:
+            decision = decide(self.hass, config, load, now, local, price, window)
+            action, reason = decision.action, decision.reason
+            if not load["enabled"]:
+                plan.append(
+                    {
+                        "name": load["name"],
+                        "action": "off",
+                        "reason": "load_disabled",
+                        "priority": decision.priority,
+                    }
+                )
+                continue
+            if not amps or any(current is None for current in amps.values()):
+                action, reason = "off", "missing_measurement"
+            elif any(current > grid["fuse_a"] for current in amps.values()):
+                action, reason = "off", "service_overload"
+            elif utility_blocks(config, decision.priority, bool(source), ew_lock):
+                action, reason = "off", "ew_lock"
+            plan.append(
+                {
+                    "name": load["name"],
+                    "action": action,
+                    "reason": reason,
+                    "priority": decision.priority,
+                }
+            )
+        cycle = config.get("battery_cycle", {})
+        plan.extend(
+            {
+                "name": rule["name"],
+                "action": "blocked" if reason else "sequence",
+                "reason": reason or "device_rule_matches",
+                "priority": rule["priority"],
+                "steps": rule["start"],
+                "stop_steps": rule["stop"],
+            }
+            for rule, _, reason in plan_device_rules(
+                self.hass,
+                config,
+                now,
+                price=price,
+                window=window,
+                ew_lock=ew_lock,
+                lock_configured=bool(source),
+                grid_block=self._device_grid_block(amps, amps, grid["fuse_a"]),
+                reserved=device_targets(
+                    self.hass,
+                    (cycle["mode_entity"], cycle["grid_charge_switch"])
+                    if cycle.get("enabled")
+                    else (),
+                ),
+            )
+        )
+        return plan
+
+    async def async_close(self) -> None:
+        """Stop issuing commands and pause managed tariff loads on a normal unload."""
+        async with self._lock:
+            self._closed = True
+            if self.grid.get("import_positive"):
+                targets = (
+                    [*self.tariff_switches, self.ev_switch]
+                    if self.ev_switch
+                    else self.tariff_switches
+                )
+                targets = [*targets, *(load["switch"] for load in self.managed.active)]
+                await self._switch_group(targets, enable=False)
+            await self.device_rules.close()
+            await self.battery_cycle.close()
+            persistent_notification.async_dismiss(self.hass, self._notification_id)
+            persistent_notification.async_dismiss(
+                self.hass, f"{self._notification_id}_ew"
+            )

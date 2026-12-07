@@ -1,0 +1,566 @@
+"""Register the sidebar panel and expose read-only system status."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from homeassistant.components import frontend, panel_custom, websocket_api
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    CONF_BATTERY_POWER,
+    CONF_BATTERY_SOC,
+    CONF_EW_LOCK,
+    CONF_FORECAST_POWER,
+    CONF_FORECAST_REMAINING,
+    CONF_GRID_POWER,
+    CONF_PV_POWER,
+    DOMAIN,
+    MAX_FORECAST_AGE,
+    MAX_SAMPLE_AGE,
+)
+from .coordinator import OpenHemsCoordinator
+from .efficiency_monitor import HEATING_SOURCE_AGE, INVERTER_SOURCE_AGE
+from .load_controller import CURRENT_SOURCE_AGE, CURRENT_UNITS, LoadCommand
+from .load_management import price_slots
+from .readings import ENERGY_TO_KWH, PERCENT, POWER_TO_WATTS, number
+from .settings import async_register_settings
+from .tariff_source import TARIFF_SOURCE_AGE
+from .workspace import FREQUENCY_UNITS, VOLTAGE_UNITS
+
+_PANEL_PATH = "open-hems"
+_MODULE_PATH = "/open_hems_static/overview.js"
+_COMMAND_GRACE = timedelta(seconds=15)
+
+
+async def async_setup_overview(hass: HomeAssistant) -> None:
+    """Set up shared services once for all Open HEMS entries."""
+    await hass.http.async_register_static_paths(
+        [
+            StaticPathConfig(
+                f"/open_hems_static/{file}",
+                str(Path(__file__).parent / "frontend" / file),
+                False,
+            )
+            for file in (
+                "overview.js",
+                "settings.js",
+                "fonts/barlow-semi-condensed-800.woff2",
+                "fonts/dm-sans.woff2",
+            )
+        ]
+    )
+    websocket_api.async_register_command(hass, websocket_overview)
+    async_register_settings(hass)
+
+
+async def async_show_overview(hass: HomeAssistant, version: str) -> None:
+    if _PANEL_PATH in hass.data.get(frontend.DATA_PANELS, {}):
+        return
+    await panel_custom.async_register_panel(
+        hass,
+        frontend_url_path=_PANEL_PATH,
+        webcomponent_name="open-hems-overview",
+        module_url=f"{_MODULE_PATH}?v={version}",
+        sidebar_title="Open HEMS",
+        sidebar_icon="mdi:home-lightning-bolt-outline",
+        require_admin=True,
+    )
+
+
+@callback
+def async_hide_overview(hass: HomeAssistant) -> None:
+    frontend.async_remove_panel(hass, _PANEL_PATH, warn_if_unknown=False)
+
+
+def _command_status(command: LoadCommand, state: str | None, now: datetime) -> str:
+    if command.result == "failed":
+        return "command_failed"
+    if command.result == "sending":
+        return "sending"
+    if command.result == "issued":
+        return "issued"
+    if command.observe(state):
+        return "confirmed"
+    if command.confirmed:
+        return "changed"
+    if now - command.waiting_since >= _COMMAND_GRACE:
+        return "unconfirmed"
+    return "pending"
+
+
+def overview_snapshot(
+    coordinator: OpenHemsCoordinator, now: datetime
+) -> dict[str, Any]:
+    """Report mapped inputs, latest requests and independently reported states."""
+    load = coordinator.load
+    config = coordinator.entry.data
+    efficiency = coordinator.efficiency
+    groups: dict[str, list[dict]] = {}
+    workspace = load.workspace
+    point_meta = {row["entity"]: row for row in workspace.get("points", [])}
+    group_names = {
+        f"group:{row['id']}": row["name"] for row in workspace.get("groups", [])
+    }
+
+    def point(
+        group: str,
+        role: str,
+        entity_id: str | None,
+        *,
+        age: timedelta | None = MAX_SAMPLE_AGE,
+        units: dict[str | None, float] | None = None,
+        minimum: float | None = None,
+        maximum: float | None = None,
+        fuse: float | None = None,
+        binary: bool = False,
+        actuator: bool = False,
+        tariff: bool = False,
+        load_name: str | None = None,
+        load_group: str | None = None,
+        load_id: str | None = None,
+    ) -> None:
+        if not entity_id:
+            return
+        state = coordinator.hass.states.get(entity_id)
+        value = state.state if state is not None else None
+        numeric = (
+            number(state, units, minimum=minimum, maximum=maximum)
+            if units is not None
+            else None
+        )
+        if (
+            state is None
+            or value == "unavailable"
+            or (value == "unknown" and not entity_id.startswith("button."))
+        ):
+            status = "unavailable"
+        elif age is not None and not timedelta() <= now - state.last_reported <= age:
+            status = "stale"
+        elif (
+            (units is not None and numeric is None)
+            or (binary and value not in {"on", "off"})
+            or (tariff and not price_slots(state.attributes.get("prices")))
+        ):
+            status = "invalid"
+        elif fuse is not None and numeric is not None and abs(numeric) > fuse:
+            status = "phase_overload"
+        else:
+            status = "ok"
+        command = load.commands.get(entity_id) if actuator else None
+        custom = point_meta.get(entity_id, {})
+        assigned = custom.get("group") or load_group
+        if assigned:
+            group = f"group:{assigned}"
+        if any(
+            row.get("entity") == entity_id and row.get("role") == role
+            for row in groups.get(group, [])
+        ):
+            return
+        groups.setdefault(group, []).append(
+            {
+                "role": role,
+                "entity": entity_id,
+                "name": custom.get("name")
+                or load_name
+                or (state.name if state else entity_id),
+                "load_status": load.managed.status.get(load_id) if load_id else None,
+                "history": [
+                    row for row in load.managed.history if row["load"] == load_id
+                ][:10]
+                if load_id
+                else [],
+                "unit": state.attributes.get("unit_of_measurement") if state else None,
+                "value": value,
+                "reported_at": state.last_reported.isoformat() if state else None,
+                "status": status,
+                "actuator": actuator,
+                "command": {
+                    "target": command.target,
+                    "sent_at": command.sent_at.isoformat(),
+                    "status": _command_status(command, value, now),
+                }
+                if command
+                else None,
+            }
+        )
+
+    for role, key, minimum in (
+        ("pv_power", CONF_PV_POWER, 0),
+        ("grid_power", CONF_GRID_POWER, None),
+        ("battery_power", CONF_BATTERY_POWER, None),
+    ):
+        point("energy", role, config.get(key), units=POWER_TO_WATTS, minimum=minimum)
+    point(
+        "energy",
+        "battery_soc",
+        config.get(CONF_BATTERY_SOC),
+        units=PERCENT,
+        minimum=0,
+        maximum=100,
+    )
+    point(
+        "energy",
+        "forecast_power",
+        config.get(CONF_FORECAST_POWER),
+        age=MAX_FORECAST_AGE,
+        units=POWER_TO_WATTS,
+        minimum=0,
+    )
+    point(
+        "energy",
+        "forecast_remaining",
+        config.get(CONF_FORECAST_REMAINING),
+        age=MAX_FORECAST_AGE,
+        units=ENERGY_TO_KWH,
+        minimum=0,
+    )
+    point("energy", "utility_lock", config.get(CONF_EW_LOCK), binary=True)
+
+    for phase, entity_id in load.phases.items():
+        point(
+            "mains",
+            phase,
+            entity_id,
+            age=CURRENT_SOURCE_AGE,
+            units=CURRENT_UNITS,
+            fuse=load.fuse,
+        )
+    for entity_id in load.shed_switches:
+        point("mains", "shedding", entity_id, age=None, binary=True, actuator=True)
+
+    point("wallbox", "enable", load.ev_switch, age=None, binary=True, actuator=True)
+    point("wallbox", "request", load.wallbox.get("request"), age=None, binary=True)
+    point(
+        "wallbox",
+        "setpoint",
+        load.wallbox.get("current_number"),
+        age=None,
+        units={"A": 1.0},
+        minimum=0,
+        actuator=True,
+    )
+    for phase, entity_id in load.charging_phases.items():
+        point(
+            "wallbox",
+            phase,
+            entity_id,
+            age=CURRENT_SOURCE_AGE,
+            units=CURRENT_UNITS,
+            minimum=0,
+            maximum=load.wallbox.get("maximum_a"),
+        )
+
+    point(
+        "tariff",
+        "price_sensor",
+        load.tariff_source.entity,
+        age=TARIFF_SOURCE_AGE,
+        tariff=True,
+    )
+    for entity_id in load.tariff_switches:
+        point(
+            "tariff", "tariff_switch", entity_id, age=None, binary=True, actuator=True
+        )
+
+    for key in ("ac_power", "dc_power"):
+        point(
+            "efficiency",
+            key,
+            efficiency.inverter.get(key),
+            age=INVERTER_SOURCE_AGE,
+            units=POWER_TO_WATTS,
+        )
+    for key in ("charge_kwh", "discharge_kwh"):
+        point(
+            "efficiency",
+            key,
+            efficiency.battery.get(key),
+            units=ENERGY_TO_KWH,
+            minimum=0,
+        )
+    point("efficiency", "battery_power", efficiency.power_entity, units=POWER_TO_WATTS)
+    for key in ("electric_kwh", "thermal_kwh", "room_temperature"):
+        is_temperature = key == "room_temperature"
+        point(
+            "efficiency",
+            key,
+            efficiency.heating.get(key),
+            age=HEATING_SOURCE_AGE,
+            units={"°C": 1.0, "°F": 1.0, "K": 1.0} if is_temperature else ENERGY_TO_KWH,
+            minimum=None if is_temperature else 0,
+        )
+
+    for phase, entity in workspace.get("voltage", {}).items():
+        point(
+            "mains",
+            f"voltage_{phase}",
+            entity,
+            age=CURRENT_SOURCE_AGE,
+            units=VOLTAGE_UNITS,
+            minimum=1,
+        )
+    point(
+        "mains",
+        "frequency",
+        workspace.get("frequency"),
+        age=CURRENT_SOURCE_AGE,
+        units=FREQUENCY_UNITS,
+        minimum=1,
+    )
+    for item in load.managed.loads:
+        group = item.get("group")
+        point(
+            "loads",
+            "enable",
+            item["switch"],
+            age=None,
+            binary=True,
+            actuator=True,
+            load_name=item["name"],
+            load_group=group,
+            load_id=item["id"],
+        )
+        point("loads", "request", item.get("request"), age=None, load_group=group)
+        if item["mode"] == "symmetric":
+            point(
+                "loads",
+                "setpoint",
+                item.get("common_output"),
+                age=None,
+                units={"A": 1.0},
+                actuator=True,
+                load_group=group,
+            )
+        for row in item["phases"]:
+            phase = row["phase"]
+            if item["mode"] != "switch":
+                point(
+                    "loads",
+                    phase,
+                    row.get("current"),
+                    age=CURRENT_SOURCE_AGE,
+                    units=CURRENT_UNITS,
+                    minimum=0,
+                    load_group=group,
+                )
+            if item["mode"] == "asymmetric":
+                point(
+                    "loads",
+                    f"setpoint_{phase}",
+                    row.get("output"),
+                    age=None,
+                    units={"A": 1.0},
+                    actuator=True,
+                    load_group=group,
+                )
+    for profile, monitor in coordinator.profiles:
+        group = profile.get("group")
+        for source, units in (
+            ("ac", POWER_TO_WATTS),
+            ("dc", POWER_TO_WATTS),
+            ("power", POWER_TO_WATTS),
+            ("soc", PERCENT),
+            ("charged", ENERGY_TO_KWH),
+            ("discharged", ENERGY_TO_KWH),
+            ("electric", ENERGY_TO_KWH),
+            ("thermal", ENERGY_TO_KWH),
+            ("room", {"°C": 1.0, "°F": 1.0, "K": 1.0}),
+        ):
+            role = (
+                {"ac": "useful_power", "dc": "input_power"}.get(source, source)
+                if profile["kind"] == "power_ratio"
+                else source
+            )
+            point(
+                "efficiency", role, profile.get(source), units=units, load_group=group
+            )
+        results = coordinator.profile_results.get(profile["id"], {})
+        bucket = groups.setdefault(f"group:{group}" if group else "efficiency", [])
+        for key, unit in {
+            "inverter_efficiency": "%",
+            "battery_round_trip": "%",
+            "heating_cop": None,
+            "heating_room_response": "°C/kWh",
+        }.items():
+            if key in results:
+                result = results[key]
+                bucket.append(
+                    {
+                        "name": profile["name"],
+                        "role": "ratio_efficiency"
+                        if key == "inverter_efficiency"
+                        and profile["kind"] == "power_ratio"
+                        else key,
+                        "virtual": True,
+                        "unit": unit,
+                        "value": round(result, 3)
+                        if isinstance(result, (int, float))
+                        else result,
+                        "status": "calculated"
+                        if result is not None
+                        else "awaiting_calculation",
+                    }
+                )
+    cycle = load.battery_cycle
+    if cycle.enabled:
+        groups.setdefault("battery_cycle", []).append(
+            {
+                "name": None,
+                "role": "battery_cycle",
+                "virtual": True,
+                "value": f"battery_phase_{cycle.state.phase}"
+                if cycle.state.phase
+                else None,
+                "status": cycle.status or "battery_applying",
+            }
+        )
+        if "min_surplus_w" in cycle.config:
+            groups["battery_cycle"].append(
+                {
+                    "role": "battery_available_pv",
+                    "virtual": True,
+                    "value": round(cycle.surplus)
+                    if cycle.surplus is not None
+                    else None,
+                    "unit": "W",
+                    "status": "calculated"
+                    if cycle.surplus is not None
+                    else "unavailable",
+                }
+            )
+        for entity in cycle.outputs:
+            point(
+                "battery_cycle",
+                "output",
+                entity,
+                age=None,
+                binary=entity == cycle.grid_charge,
+                actuator=True,
+            )
+    for rule in workspace.get("device_rules", []):
+        for step in (*rule["start"], *rule["stop"]):
+            entity = step["entity"]
+            if not any(
+                row.get("entity") == entity for rows in groups.values() for row in rows
+            ):
+                point(
+                    "output",
+                    "output",
+                    entity,
+                    age=None,
+                    actuator=True,
+                    load_group=rule.get("group"),
+                )
+    for rule in (*workspace.get("rules", []), *workspace.get("device_rules", [])):
+        for condition in rule["conditions"]:
+            if condition["source"] != "entity":
+                continue
+            entity = condition["entity"]
+            if not any(
+                row.get("entity") == entity for rows in groups.values() for row in rows
+            ):
+                point(
+                    "input",
+                    "input",
+                    entity,
+                    age=MAX_SAMPLE_AGE if entity.startswith("sensor.") else None,
+                )
+    for item in point_meta.values():
+        entity = item["entity"]
+        if not any(
+            row.get("entity") == entity for rows in groups.values() for row in rows
+        ):
+            kind = item["kind"]
+            point(
+                kind,
+                kind,
+                entity,
+                age=MAX_SAMPLE_AGE if kind == "measurement" else None,
+                actuator=kind == "output",
+            )
+
+    data = coordinator.data or {}
+    if load.tariff_source.url:
+        last_success = load.tariff_source.last_success
+        fresh = (
+            last_success is not None
+            and timedelta() <= now - last_success <= TARIFF_SOURCE_AGE
+        )
+        if load.tariff_source.last_fetch_failed:
+            api_status = "api_cached" if fresh else "api_failed"
+        elif last_success is None:
+            api_status = "api_waiting"
+        else:
+            api_status = "ok" if fresh else "stale"
+        groups.setdefault("tariff", []).insert(
+            0,
+            {
+                "role": "price_api",
+                "reported_at": last_success.isoformat() if last_success else None,
+                "status": api_status,
+            },
+        )
+    window_start = data.get("tariff_window_start")
+    window_end = data.get("tariff_window_end")
+    tariff = bool(
+        load.tariff_source.entity
+        or load.tariff_source.url
+        or load.tariff_mode == "weekly"
+    )
+    notices = []
+    if not coordinator.last_update_success:
+        notices.append("update_failed")
+    if any(
+        row["status"] == "phase_overload" for rows in groups.values() for row in rows
+    ):
+        notices.append("overload")
+    if tariff and data.get("current_tariff") is None:
+        notices.append("no_current_price")
+    if tariff and data.get("tariff_window_start") is None:
+        notices.append("no_tariff_window")
+
+    return {
+        "entry": coordinator.entry.entry_id,
+        "title": coordinator.entry.title,
+        "group_names": group_names,
+        "groups": groups,
+        "notices": notices,
+        "summary": {
+            "mains": bool(load.phases),
+            "fuse": load.fuse,
+            "margin": data.get("service_margin"),
+            "wallbox": bool(load.ev_switch),
+            "charge_limit": data.get("wallbox_current_limit"),
+            "tariff": tariff,
+            "price": data.get("current_tariff"),
+            "window_start": window_start.isoformat()
+            if isinstance(window_start, datetime)
+            else None,
+            "window_end": window_end.isoformat()
+            if isinstance(window_end, datetime)
+            else None,
+        },
+    }
+
+
+@websocket_api.websocket_command({"type": "open_hems/overview"})
+@websocket_api.require_admin
+@callback
+def websocket_overview(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    now = dt_util.utcnow()
+    connection.send_result(
+        msg["id"],
+        [
+            overview_snapshot(coordinator, now)
+            for coordinator in hass.data.get(DOMAIN, {}).values()
+        ],
+    )

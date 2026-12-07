@@ -1,0 +1,18 @@
+{
+  "domain": "open_hems",
+  "name": "Open HEMS",
+  "categories": [
+    "energy"
+  ],
+  "codeowners": [
+    "@SirTimsler"
+  ],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "websocket_api"],
+  "documentation": "https://github.com/SirTimsler/open-hems#readme",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/SirTimsler/open-hems/issues",
+  "requirements": [],
+  "version": "0.8.0"
+}

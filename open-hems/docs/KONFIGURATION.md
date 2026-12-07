@@ -1,0 +1,79 @@
+# Open HEMS konfigurieren
+
+Öffne **Open HEMS → Konfiguration** in der Home-Assistant-Seitenleiste. Die Konfiguration ist für Administratoren sichtbar. Unter **Start** findest du den Einrichtungsstand und kannst Gruppen wie Wechselrichter, Ladestation oder Heizstab anlegen. Änderungen gelten nach **Änderungen speichern**. Home Assistant lädt dabei die Integration neu. Gesteuerte Verbraucher können kurz pausieren.
+
+| Reiter | Einrichtung |
+| --- | --- |
+| **Start** | Einrichtungsstand und Gerätegruppen. |
+| **Zuleitung** | Hauptsicherung je Aussenleiter, Regelreserve, Netzstrom und Netzspannung für L1–L3, Netzfrequenz und zulässige Schieflast. |
+| **Regeln** | Lasten schalten und Geräteabläufe mit Schaltern, Zahlenwerten, Auswahloptionen und Tasten einrichten. Bedingungen können Entitäten, den aktuellen Preis, das Tariffenster und die lokale Uhrzeit vergleichen. |
+| **Lasten** | Verbraucher benennen, gruppieren und den Freigabeschalter zuordnen. Regelart, Stromgrenzen, Mindestzeiten und vorübergehende Handvorgabe einstellen. |
+| **Messungen** | Sensoren für Energie, Leistung und weitere Messgrössen zuordnen, benennen und gruppieren. |
+| **Wirkungsgrad** | Mehrere Berechnungen für Wechselrichter, Batterien oder Heizgeräte anlegen. |
+| **Batterie** | Lade- und Entladegrenzen, PV-Freigabe und Fronius-Entitäten zuordnen. |
+| **Eingänge** | EW-Signal, Freigaben und weitere Signale zuordnen, benennen und gruppieren. |
+| **Ausgänge** | Schalter und Sollwerte benennen und gruppieren. |
+| **Stromtarife** | HTTPS-API testen, einen vorhandenen Tarifsensor wählen oder einen eigenen Wochentarif erfassen. |
+
+Unter **Messungen**, **Eingänge** und **Ausgänge** kannst du eine bereits verwendete Entität direkt aus der Liste übernehmen und ihr einen Anzeigenamen und eine Gruppe geben. Verwendet eine Last oder Berechnung dieselbe Entität, erscheint sie mit ihrer Funktion in der Gruppe. Die Übersicht zeigt den letzten Befehl, den gemeldeten Zustand und den Grund für die Entscheidung. Die letzten Entscheidungen sind bis zum Neustart oder Neuladen in der Ansicht verfügbar.
+
+## Prioritäten und Vorschau
+
+Open HEMS prüft die Regeln zyklisch. Eine Regel trifft zu, wenn alle eingetragenen Bedingungen erfüllt sind. Pro Last gewinnt die höchste Priorität. Bei Gleichstand gewinnt Ausschalten. Neue Regeln sind zunächst deaktiviert. Eine neue Last wird erst nach **Last aktiv steuern** von Open HEMS geschaltet. **Mit aktuellen Werten prüfen** zeigt die Regelentscheidung und erkannte Sperren für den Entwurf. Der Test sendet keine Schaltbefehle.
+
+Ein optionales EW-Signal kann als Regel mit einstellbarer Priorität, als Meldung oder als verbindliche Freigabe behandelt werden. Beispiel: Bei EW-Priorität 20 gewinnt eine zutreffende Einschaltregel mit Priorität 30 vor dem EW-Signal im Modus **Regel mit einstellbarer Priorität**. Die Anschlussgrenzen und eine verbindliche Freigabe gelten auch für eine vorübergehende Handvorgabe. Die erforderliche Netzbetreibersteuerung ergibt sich aus den Anschlussbedingungen. [WV-CH 2025, Kapitel 1.9](https://www.strom.ch/de/media/13359/download#page=14)
+
+## Fronius direkt aus Open HEMS steuern
+
+Unter **Konfiguration → Regeln → Fronius-Ladevorlage** findest du einen vorbereiteten Geräteablauf. Wähle die Entitäten deiner Fronius-Integration unter **Zielentität**. Die Vorlage verwendet das günstige Tariffenster als Bedingung.
+
+| Zeitpunkt | Fronius-Entität | Wert |
+| --- | --- | --- |
+| Start, optional vor den Zahlenwerten | Netzladen erlauben (Modbus) | Ein, falls Open HEMS die Freigabe erteilen soll |
+| Start, zuerst | Laden bis (%) | 50 % |
+| Start, danach | Leistungsvorgabe (− Laden / + Entladen) | −200 W |
+| Ende | Betriebsart | Automatik |
+
+Die Netzladung muss am Fronius erlaubt und die Modbus-Netzladefreigabe aktiv sein. Falls der Ablauf die Freigabe beim Start einschaltet, kannst du als letzten Endschritt den Schalter wieder ausschalten. Die Betriebsart Automatik hebt die Modbus-Leistungsvorgaben auf. Das Ladeziel überwacht die Fronius-Integration. Open HEMS sendet den Start einmal je erfüllter Bedingung und führt die konfigurierten Ende-Aktionen aus, sobald die Regel endet. Ein Neustart oder Neuladen wertet die Bedingungen neu aus.
+
+Mit **Geräteablauf hinzufügen** kannst du dieselben Aktionen frei kombinieren. Wähle beispielsweise einen Watt- oder Prozentwert für die AC-Grenze, eine Betriebsart für die Batterie oder eine Taste zum Aufheben von Vorgaben. Eigene Aktionen werden über die bereitgestellten Fronius-Entitäten ausgeführt. Eine Automation in Home Assistant ist dafür nicht erforderlich.
+
+Wenn mehrere Geräteabläufe dieselbe Entität oder dasselbe in Home Assistant registrierte Gerät bedienen, gewinnt die höhere Priorität. Die konfigurierte EW-Sperre und vorhandene Netzüberwachung können einen Ablauf blockieren oder beenden. Wähle Ende-Aktionen so, dass sie den Auftrag sicher zurücknehmen. Bei einem fehlerhaften Startschritt stoppt die Startfolge. Ein bereits begonnener Ablauf versucht seine Ende-Aktionen auszuführen.
+
+## Batterie mit PV laden und für den Hausverbrauch entladen
+
+1. Wähle unter **Messungen** die PV-Leistung und den Batterie-Ladezustand. Für die Überschussschwelle wählst du auch die Netzleistung und die vorzeichenbehaftete Batterieleistung. Prüfe die beiden Vorzeicheneinstellungen.
+2. Wähle unter **Batterie** die Fronius-Entitäten **Betriebsart** und **Netzladen erlauben (Modbus)**. Der Betriebsart-Selektor muss Halten, nur Laden und nur Entladen anbieten. Wähle dann **PV-Batteriesteuerung aktiv** und speichere.
+
+| Einstellung | Bedeutung | Beispiel |
+| --- | --- | --- |
+| **Laden bis (%)** | Bei dieser oberen Grenze wechselt die Batterie in die Entladephase. | 80 % |
+| **Entladen bis (%)** | Bei dieser unteren Grenze wechselt die Batterie in die Ladephase. Wähle einen bei deinem Fronius erreichbaren Wert auf oder über der eingestellten Mindest- und Notstromreserve. | 45 % |
+| **Mindest-PV-Überschuss (W)** | Geschätzter Überschuss nach Hausverbrauch. Die laufende Batterieladung wird zurückgerechnet. Batterieeinspeisung zählt nicht als PV-Überschuss. | 300 W |
+| **Mindest-PV-Leistung (W)** | Aktuelle gesamte PV-Produktion. | 1’000 W |
+| **Schwellen verknüpfen** | **UND** verlangt beide eingetragenen Schwellen. **ODER** erlaubt Laden, sobald eine der eingetragenen Schwellen erfüllt ist. Du kannst eines der Felder leer lassen. | UND |
+| **PV-Freigabe stabil für (s)** | So lange muss die PV-Bedingung vor dem Start oder Wiederanlauf durchgehend erfüllt sein. | 30 s |
+
+In der Ladephase sperrt Open HEMS die Entladung und bestätigt vor der Ladefreigabe, dass die Modbus-Netzladefreigabe ausgeschaltet ist. Fällt die PV-Bedingung weg, pausiert die Batterie bis zur erneuten PV-Freigabe. In der Entladephase sperrt Open HEMS die Ladung und der Fronius bestimmt die Entladeleistung entsprechend dem Eigenverbrauch. Die Stabilitätszeit gilt für die Wiederaufnahme der Ladung. Die Leistungswerte für die Freigabe müssen alle 30 Sekunden gemeldet werden, der Ladezustand alle 120 Sekunden. Nach einem Neustart wird die zuletzt gespeicherte Phase für dieselbe Betriebsart-Entität übernommen. Bei der ersten Einrichtung zwischen den beiden Grenzen beginnt Open HEMS mit der Ladephase.
+
+In der Übersicht stehen Phase, Freigabegrund und Fronius-Rückmeldung. Unter **Ausgänge** kannst du die beiden Fronius-Entitäten einer Gerätegruppe zuordnen. Solange dieser Batteriemodus aktiv ist, hat er Vorrang vor konkurrierenden Geräteabläufen aus **Regeln**, auch vor der Tarif-Ladevorlage. Falls du unter **Regeln** eine EW-Regel mit einstellbarer Priorität gewählt hast, kannst du die Batteriepriorität separat einstellen. Beim Deaktivieren fordert Open HEMS **Halten** an. Wähle danach am Fronius **Automatik**, wenn der Wechselrichter die Batterie wieder selbst regeln soll.
+
+## Laststeuerung je Aussenleiter einrichten
+
+- **Ein / Aus.** Gib für jeden benutzten Aussenleiter die Stromaufnahme an, die vor dem Einschalten reserviert werden muss. Verwende dafür den erwarteten Spitzenwert einschliesslich Anlaufstrom.
+- **Symmetrisch.** Wähle den gemeinsamen Sollwert in A und den gemessenen Verbraucherstrom je benutztem Aussenleiter. Der kleinste verfügbare Strom bestimmt den gemeinsamen Sollwert.
+- **Asymmetrisch.** Wähle den gemessenen Verbraucherstrom und einen unabhängigen A-Sollwert pro benutztem Aussenleiter. Unter **Zuleitung** müssen die Netzströme und Spannungen aller drei Aussenleiter und die zulässige Schieflast in VA hinterlegt sein.
+
+Bei asymmetrischer Steuerung zeigt die Konfiguration eine Warnung und verlangt die Bestätigung der physischen Zuordnung. L1 am Netz-Messpunkt, L1 an der Verbrauchermessung und der Sollwert für L1 am Verbraucher müssen denselben Aussenleiter betreffen. Dasselbe gilt für L2 und L3. Bei einer Änderung dieser Zuordnung ist die Bestätigung erneut erforderlich.
+
+Verwende pro Phase einen tatsächlichen, zeitnah aktualisierten Messwert. Open HEMS prüft die Struktur und Aktualität der Zuordnung. Die physische Zuordnung ist an der Anlage zu verifizieren. Der Schieflastvergleich verwendet die aus Netzstrom und Spannung ermittelten Phasenwerte. Werden erforderliche Werte ungültig oder überschreitet der Vorschlag die eingestellten Grenzen, wird der Verbraucher pausiert. Bei Kommunikationsausfall muss die Ladeeinrichtung vor Ort auf einen sicheren Wert begrenzen oder stoppen. [WV-CH 2025, Kapitel 1.6](https://www.strom.ch/de/media/13359/download#page=11) · [Kapitel 12.1](https://www.strom.ch/de/media/13359/download#page=41)
+
+Der bisherige Wallbox-Regler bleibt unter **Lasten → Bestehenden Wallbox-Regler konfigurieren** erreichbar. Zum Wechsel auf ein neues Regelprofil entferne dort zuerst die alten Zuordnungen und verwende die neue Last als einziges Profil für die betroffenen Schalter und Sollwerte.
+
+## Tarif und Wirkungsgrad
+
+Ein Wochentarif kann beispielsweise montags von 00:00 bis 06:00, 06:00 bis 21:00 und 21:00 bis 24:00 unterschiedliche Preise haben. Die Intervalle eines Tages dürfen sich nicht überschneiden. Preisregeln werten das aktuelle Intervall aus. Für die Planung des günstigsten zusammenhängenden Fensters braucht der betreffende Tag eine vollständige Abdeckung. Bei einer API zeigt **API prüfen** die Zahl der eingelesenen Intervalle und den Preis für den aktuellen Zeitpunkt. Das JSON-Format beschreibt die [Lastmanagement-Anleitung](LASTMANAGEMENT.md#preisquelle-anbinden).
+
+Wechselrichterprofile vergleichen AC-Ausgang und DC-Eingang. Andere Geräte können aus Nutzleistung und aufgenommener Leistung berechnet werden. Batterieprofile verwenden zwei Zähler oder die vorzeichenbehaftete Leistung und einen SoC-Sensor. Der Vergleich erfolgt für Lade- und Entladeenergie über dieselben zehn Prozentpunkte. Heizprofile können mit einem Wärmezähler den COP oder mit einem Temperatursensor die Raumtemperaturänderung pro kWh berechnen. Ergebnisse der zusätzlichen Profile erscheinen in der Systemübersicht.
+
+Bestehende Einträge und Optionen aus 0.5.1 werden übernommen. Die Zusammenstellung der Gerätegruppen, neue Regeln und asymmetrische Lastregler richtest du bei Bedarf ein.

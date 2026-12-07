@@ -1,0 +1,117 @@
+"""Calculations for phase-current limits and tariff scheduling."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from itertools import pairwise
+from math import isfinite
+from typing import Any
+
+GRID_LIMITS = "grid_limits"
+WALLBOX = "wallbox"
+TARIFF = "tariff"
+PHASES = ("l1", "l2", "l3")
+
+DEFAULT_FUSE = 25
+DEFAULT_RESERVE = 2
+DEFAULT_CHARGE_MIN = 6
+DEFAULT_CHARGE_MAX = 16
+DEFAULT_TARIFF_MINUTES = 120
+
+
+def wallbox_budget(
+    limit: float,
+    mains: dict[str, float],
+    charging: dict[str, float],
+    maximum: float,
+) -> float:
+    """Compute a shared current limit from the tightest charging phase."""
+    return max(
+        0.0,
+        min(
+            maximum,
+            *(
+                limit - max(0, mains[phase]) + current
+                for phase, current in charging.items()
+            ),
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class PriceSlot:
+    start: datetime
+    end: datetime
+    price: float
+
+
+def price_slots(data: Any) -> tuple[PriceSlot, ...]:
+    """Parse interval prices in CHF/kWh with explicit UTC offsets."""
+    if not isinstance(data, list) or not 0 < len(data) <= 672:
+        return ()
+    slots = []
+    try:
+        for item in data:
+            start = datetime.fromisoformat(item["start"])
+            end = datetime.fromisoformat(item["end"])
+            price = float(item["price"])
+            if start.tzinfo is None or end.tzinfo is None or not isfinite(price):
+                return ()
+            start, end = start.astimezone(UTC), end.astimezone(UTC)
+            if start >= end:
+                return ()
+            slots.append(PriceSlot(start, end, price))
+    except (TypeError, ValueError, KeyError, OverflowError):
+        return ()
+    slots.sort(key=lambda slot: slot.start)
+    if any(a.end > b.start for a, b in pairwise(slots)):
+        return ()
+    return tuple(slots)
+
+
+def cheapest_window(
+    slots: tuple[PriceSlot, ...],
+    day: date,
+    zone: tzinfo,
+    duration: timedelta,
+    max_price: float | None,
+) -> tuple[datetime, datetime] | None:
+    """Find the cheapest continuous window in the specified local day schedule."""
+    start = datetime.combine(day, time.min, zone).astimezone(UTC)
+    end = datetime.combine(day + timedelta(days=1), time.min, zone).astimezone(UTC)
+    # Require a complete day so missing intervals cannot bias the choice.
+    cursor = start
+    day_slots = []
+    for slot in slots:
+        if slot.end <= start or slot.start >= end:
+            continue
+        clipped = PriceSlot(max(start, slot.start), min(end, slot.end), slot.price)
+        if clipped.start != cursor:
+            return None
+        day_slots.append(clipped)
+        cursor = clipped.end
+    if cursor != end:
+        return None
+
+    edges = {start, *(slot.end for slot in day_slots)}
+    candidates = sorted(edges | {edge - duration for edge in edges})
+    best = None
+    best_cost = float("inf")
+    for begin in candidates:
+        finish = begin + duration
+        if begin < start or finish > end:
+            continue
+        cost = 0.0
+        for slot in day_slots:
+            seconds = (min(finish, slot.end) - max(begin, slot.start)).total_seconds()
+            if seconds <= 0:
+                continue
+            if max_price is not None and slot.price > max_price:
+                break
+            cost += slot.price * seconds
+        else:
+            if cost < best_cost - 1e-9:
+                best = (begin, finish)
+                best_cost = cost
+    return best

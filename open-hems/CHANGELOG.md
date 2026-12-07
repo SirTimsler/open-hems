@@ -1,0 +1,81 @@
+# Changelog
+
+## 0.8.0
+
+- Added a Fronius battery profile that alternates PV-only charging and household discharge using two configurable state-of-charge limits.
+- Added PV surplus and production thresholds with AND/OR logic and a configurable stability period.
+- Added battery phase, PV surplus estimate and inverter feedback to the system overview.
+
+[Release notes](docs/releases/v0.8.0.md)
+
+## 0.7.0
+
+- Added native device rules with ordered start and end actions for Home Assistant switches, numbers, selects and buttons.
+- Added a Fronius charging template using the low-cost tariff window and separate target-state-of-charge and wattage actions.
+- Included device actions and their reported result in the Open HEMS overview.
+
+[Release notes](docs/releases/v0.7.0.md)
+
+## 0.6.1
+
+- Applied the blue colour palette and higher-contrast status colours across the overview and configuration tabs.
+- Bundled Barlow Semi Condensed and DM Sans for headings, readings and controls.
+- Added a dark palette that follows Home Assistant's dark mode.
+
+[Release notes](docs/releases/v0.6.1.md)
+
+## 0.6.0
+
+- Added a tabbed configuration panel and user-named equipment groups in the overview.
+- Added priority-based load rules, dry-run preview, time-limited manual settings and recent decision history.
+- Added optional asymmetric control with per-phase current setpoints and explicit phase-mapping confirmation.
+- Added manual weekday tariff schedules, a tariff API test and multiple efficiency profiles.
+
+[Release notes](docs/releases/v0.6.0.md)
+
+## 0.5.1
+
+- Added a live Home Assistant sidebar overview for configured measurement and control points.
+- Shows readings and availability, last control commands and the independently reported state. Highlights stale inputs, failed commands and missing feedback.
+
+[Release notes](docs/releases/v0.5.1.md)
+
+## 0.5.0
+
+- Added per-phase service current monitoring, configurable fuse alerts and optional load shedding.
+- Added dynamic current limiting and start/stop control for one EV charger via Home Assistant entities.
+- Added current tariff reporting and daily planning of a shared low-cost window using a tariff sensor or a JSON API.
+- Added a German setup guide for mains monitoring, EV charging and tariff-controlled loads.
+
+[Release notes](docs/releases/v0.5.0.md)
+
+## 0.4.2
+
+- Select the battery measurement window automatically from the observed charge peak and the ten percentage points below it.
+- Show the SoC boundaries of the last battery measurement alongside its energy totals and timestamp.
+
+[Release notes](docs/releases/v0.4.2.md)
+
+## 0.4.1
+
+- Battery efficiency supports two energy counters or a single signed power sensor.
+- The power option can reuse the existing battery sensor and its sign convention.
+
+[Release notes](docs/releases/v0.4.1.md)
+
+## 0.4.0
+
+- Added optional inverter efficiency, battery round-trip measurements and heating performance sensors.
+- Added configurable SoC boundaries with persistent battery results and rolling heating measurement windows.
+- Added an efficiency options screen and a guide to selecting measurement inputs.
+
+[Release notes](docs/releases/v0.4.0.md)
+
+## 0.3.0
+
+- Added measured PV surplus with battery-discharge deduction, input freshness checks and elapsed-time tracking for recommendation windows.
+- Retired automatic writes for the utility lockout and added read-only surplus diagnostics for the lockout.
+- Added configuration updates in the Home Assistant UI and migration of older entries.
+- Prepared HACS metadata, brand images, documentation and GitHub validation.
+
+[Release notes and upgrade details](docs/releases/v0.3.0.md)
