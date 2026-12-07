@@ -17,8 +17,6 @@ from homeassistant.helpers import config_validation as cv
 from .const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
-    CONF_EW_ACTIVE_ON,
-    CONF_EW_LOCK,
     CONF_GRID_POWER,
     CONF_PV_POWER,
     MAX_SAMPLE_AGE,
@@ -97,6 +95,16 @@ _POINT = vol.Schema(
         vol.Required("kind"): vol.In(("measurement", "input", "output")),
         vol.Optional("active_on"): bool,
         vol.Optional("group"): _ID,
+    }
+)
+_PERMISSION = vol.Schema(
+    {
+        **_META,
+        vol.Required("entity"): domain(*BINARY_DOMAINS),
+        vol.Optional("state", default="on"): vol.In(("on", "off")),
+        vol.Optional("enabled", default=True): bool,
+        vol.Optional("priority", default=10000): _PRIORITY,
+        vol.Optional("max_age"): bounded(1, 86400),
     }
 )
 _FORECAST = vol.Schema(
@@ -247,6 +255,9 @@ _SCHEMA = vol.Schema(
         vol.Optional("device_rules", default=list): vol.All(
             [_DEVICE_RULE], vol.Length(max=40)
         ),
+        vol.Optional("permissions", default=list): vol.All(
+            [_PERMISSION], vol.Length(max=40)
+        ),
         vol.Optional("battery_cycle", default=dict): _BATTERY_CYCLE,
         vol.Optional("forecasts", default=list): vol.All(
             [_FORECAST], vol.Length(max=12)
@@ -256,10 +267,6 @@ _SCHEMA = vol.Schema(
         vol.Optional("voltage", default=dict): {vol.In(PHASES): _SENSOR},
         vol.Optional("frequency"): _SENSOR,
         vol.Optional("imbalance_va"): bounded(1, 100000),
-        vol.Optional("ew_mode", default="priority"): vol.In(
-            ("priority", "notice", "mandatory")
-        ),
-        vol.Optional("ew_priority", default=1000): _PRIORITY,
         vol.Optional("tariff_mode", default="legacy"): vol.In(
             ("legacy", "weekly", "api", "sensor", "off")
         ),
@@ -292,6 +299,7 @@ def validate_workspace(raw: dict, options: dict) -> dict:
         "loads",
         "rules",
         "device_rules",
+        "permissions",
         "profiles",
         "forecasts",
     ):
@@ -629,26 +637,33 @@ class Decision:
     reason: str
 
 
-def with_input_polarities(workspace: dict, core: dict) -> dict:
+def with_input_polarities(workspace: dict) -> dict:
     polarities = {
         row["entity"]: row["active_on"]
         for row in workspace.get("points", ())
         if row["kind"] == "input" and "active_on" in row
     }
-    if entity := core.get(CONF_EW_LOCK):
-        polarities[entity] = core.get(CONF_EW_ACTIVE_ON, True)
     return {**workspace, "input_polarities": polarities}
 
 
-def utility_blocks(
-    config: dict, priority: int, signal_present: bool, ew_lock: bool | None
-) -> bool:
-    if not signal_present or ew_lock is False:
-        return False
-    mode = config.get("ew_mode", "priority")
-    return mode == "mandatory" or (
-        mode == "priority" and config.get("ew_priority", 1000) >= priority
-    )
+def blocked_priority(hass: HomeAssistant, config: dict, now: datetime) -> int:
+    """Find the highest priority blocked by a configured input requirement."""
+    limit = -10002
+    polarities = config.get("input_polarities", {})
+    for rule in config.get("permissions", ()):
+        if not rule["enabled"]:
+            continue
+        entity = rule["entity"]
+        if max_age := rule.get("max_age"):
+            state = reading(hass, entity, now, timedelta(seconds=max_age))
+        else:
+            state = hass.states.get(entity)
+        if (
+            state is None
+            or input_state(state.state, polarities.get(entity, True)) != rule["state"]
+        ):
+            limit = max(limit, rule["priority"])
+    return limit
 
 
 def decide(

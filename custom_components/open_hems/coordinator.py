@@ -1,4 +1,4 @@
-"""Read Home Assistant entities and publish energy and EW diagnostics."""
+"""Read Home Assistant entities and publish energy measurements."""
 
 from __future__ import annotations
 
@@ -16,9 +16,6 @@ from .const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SIGN,
     CONF_BATTERY_SOC,
-    CONF_EW_LOAD_POWER,
-    CONF_EW_MIN_SOC,
-    CONF_EW_MIN_WINDOW,
     CONF_EXPORT_LIMIT,
     CONF_GRID_POWER,
     CONF_GRID_SIGN,
@@ -26,9 +23,6 @@ from .const import (
     CONF_PV_POWER,
     CONF_WASHER_MIN_WINDOW,
     CONF_WASHER_POWER,
-    DEFAULT_EW_LOAD_POWER,
-    DEFAULT_EW_MIN_SOC,
-    DEFAULT_EW_MIN_WINDOW,
     DEFAULT_EXPORT_LIMIT,
     DEFAULT_UPDATE_INTERVAL,
     DEFAULT_WASHER_MIN_WINDOW,
@@ -39,7 +33,7 @@ from .const import (
 from .efficiency_monitor import EfficiencyMonitor, EfficiencyValue
 from .energy import SustainedCondition, energy_balance
 from .load_controller import LoadController
-from .readings import PERCENT, POWER_TO_WATTS, ew_status, number, reading
+from .readings import PERCENT, POWER_TO_WATTS, number, reading
 from .solar_forecast import SolarForecast
 from .workspace import WORKSPACE, profile_options
 
@@ -78,7 +72,6 @@ class OpenHemsCoordinator(DataUpdateCoordinator[dict[str, EfficiencyValue | bool
         ]
         self.profile_results: dict[str, dict[str, EfficiencyValue]] = {}
         self._washer_window = SustainedCondition()
-        self._ew_window = SustainedCondition()
         self._washer_recommended = False
         self._notification_initialized = False
         self._notification_id = f"{DOMAIN}_washing_machine_{entry.entry_id}"
@@ -178,19 +171,6 @@ class OpenHemsCoordinator(DataUpdateCoordinator[dict[str, EfficiencyValue | bool
         )
         recommended = washer_progress >= 1.0
 
-        ew_lock = ew_status(self.hass, config, now)
-        soc_ok = not config.get(CONF_BATTERY_SOC) or (
-            soc is not None and soc >= config.get(CONF_EW_MIN_SOC, DEFAULT_EW_MIN_SOC)
-        )
-        ew_progress = self._ew_window.progress(
-            ew_lock is True
-            and soc_ok
-            and surplus is not None
-            and surplus >= config.get(CONF_EW_LOAD_POWER, DEFAULT_EW_LOAD_POWER),
-            sample_time,
-            config.get(CONF_EW_MIN_WINDOW, DEFAULT_EW_MIN_WINDOW),
-            max_gap,
-        )
         self._update_advisory(recommended, surplus, forecast["power"])
         for profile, monitor in self.profiles:
             profile_soc = number(
@@ -205,7 +185,7 @@ class OpenHemsCoordinator(DataUpdateCoordinator[dict[str, EfficiencyValue | bool
 
         return {
             **balance,
-            **await self.load.async_update(now, ew_lock),
+            **await self.load.async_update(now),
             **await self.efficiency.async_update(now, sample_time, soc),
             "pv_power": pv,
             "grid_power": grid,
@@ -216,10 +196,4 @@ class OpenHemsCoordinator(DataUpdateCoordinator[dict[str, EfficiencyValue | bool
             "forecast_tomorrow": forecast["tomorrow"],
             "washing_machine_recommended": recommended,
             "washing_machine_window_progress": washer_progress,
-            "ew_lock_active": ew_lock,
-            "ew_override_window_progress": ew_progress if ew_lock is not None else None,
-            # Retain registered entities for installations upgrading from v0.2.
-            "ew_override_allowed": False,
-            "ew_override_active": None,
-            "ew_release_progress": None,
         }

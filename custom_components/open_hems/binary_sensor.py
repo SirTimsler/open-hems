@@ -1,4 +1,4 @@
-"""Expose EW and recommendation states."""
+"""Expose recommendation and load-management states."""
 
 from __future__ import annotations
 
@@ -15,9 +15,6 @@ from .coordinator import OpenHemsCoordinator
 _SENSORS = {
     "at_export_limit": "At export limit",
     "washing_machine_recommended": "Washing machine recommended",
-    "ew_lock_active": "EW lock active",
-    "ew_override_allowed": "EW local-PV override allowed",
-    "ew_override_active": "EW local-PV override active",
 }
 
 

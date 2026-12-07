@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import logging
-
-from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
@@ -12,13 +9,13 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_loaded_integration
 
 from .battery_cycle import cycle_store
-from .const import DOMAIN, LEGACY_EW_CONTROL_KEYS, PLATFORMS
+from .const import DOMAIN, PLATFORMS
 from .coordinator import OpenHemsCoordinator
 from .efficiency_monitor import battery_store
+from .migration import migrate_input_rules
 from .overview import async_hide_overview, async_setup_overview, async_show_overview
 from .workspace import WORKSPACE
 
-_LOGGER = logging.getLogger(__name__)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
@@ -28,26 +25,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Retire EW actuator settings while keeping existing entity mappings."""
-    if entry.version > 2:
+    """Move old input gates into the configured rule workspace."""
+    if entry.version > 3:
         return False
-    if entry.version == 1:
-        config = entry.data
-        if config.get("ew_auto_override") or config.get("ew_override_actuator_entity"):
-            _LOGGER.warning(
-                "EW switching from Open HEMS v0.2 has been retired. Verify the "
-                "former PV request is cleared at the installation and review legacy automations."
-            )
-        hass.config_entries.async_update_entry(
-            entry,
-            data={
-                key: value
-                for key, value in config.items()
-                if key not in LEGACY_EW_CONTROL_KEYS
-            },
-            version=2,
-        )
-        persistent_notification.async_dismiss(hass, f"{DOMAIN}_washing_machine")
+    if entry.version < 3:
+        migrate_input_rules(hass, entry)
     return True
 
 

@@ -15,11 +15,6 @@ from .const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SIGN,
     CONF_BATTERY_SOC,
-    CONF_EW_ACTIVE_ON,
-    CONF_EW_LOAD_POWER,
-    CONF_EW_LOCK,
-    CONF_EW_MIN_SOC,
-    CONF_EW_MIN_WINDOW,
     CONF_EXPORT_LIMIT,
     CONF_FORECAST_POWER,
     CONF_FORECAST_REMAINING,
@@ -29,9 +24,6 @@ from .const import (
     CONF_PV_POWER,
     CONF_WASHER_MIN_WINDOW,
     CONF_WASHER_POWER,
-    DEFAULT_EW_LOAD_POWER,
-    DEFAULT_EW_MIN_SOC,
-    DEFAULT_EW_MIN_WINDOW,
     DEFAULT_EXPORT_LIMIT,
     DEFAULT_WASHER_MIN_WINDOW,
     DEFAULT_WASHER_POWER,
@@ -66,11 +58,6 @@ from .load_management import (
 from .workspace import WORKSPACE, valid_tariff_url, validate_workspace
 
 _SENSOR = selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor"))
-_BINARY_SENSOR = selector.EntitySelector(
-    selector.EntitySelectorConfig(domain="binary_sensor")
-)
-
-
 _SWITCH = selector.EntitySelector(selector.EntitySelectorConfig(domain="switch"))
 _SWITCHES = selector.EntitySelector(
     selector.EntitySelectorConfig(domain="switch", multiple=True)
@@ -115,17 +102,6 @@ _SCHEMA = vol.Schema(
             CONF_WASHER_MIN_WINDOW, default=DEFAULT_WASHER_MIN_WINDOW
         ): _number_selector(5, 240, 5, "min"),
         vol.Required(CONF_NOTIFY_ENABLED, default=True): bool,
-        vol.Optional(CONF_EW_LOCK): _BINARY_SENSOR,
-        vol.Optional(CONF_EW_ACTIVE_ON, default=True): bool,
-        vol.Required(
-            CONF_EW_LOAD_POWER, default=DEFAULT_EW_LOAD_POWER
-        ): _number_selector(100, 30000, 100, "W"),
-        vol.Required(
-            CONF_EW_MIN_WINDOW, default=DEFAULT_EW_MIN_WINDOW
-        ): _number_selector(5, 1800, 5, "s"),
-        vol.Required(CONF_EW_MIN_SOC, default=DEFAULT_EW_MIN_SOC): _number_selector(
-            0, 100, 1, "%"
-        ),
     }
 )
 
@@ -255,7 +231,7 @@ _EFFICIENCY_SCHEMA = vol.Schema(
 class OpenHemsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Configure an Open HEMS installation."""
 
-    VERSION = 2
+    VERSION = 3
 
     @staticmethod
     @callback

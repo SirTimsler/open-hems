@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Set up Open HEMS",
-        "description": "Select existing Home Assistant entities for energy and lockout signals. Add more forecast sources under Open HEMS → Configuration → PV forecasts.",
+        "description": "Select existing Home Assistant entities for energy and forecasts. Add more forecast sources under Open HEMS → Configuration → PV forecasts.",
         "data": {
           "pv_power_entity": "PV power",
           "grid_power_entity": "Grid power",
@@ -17,17 +17,12 @@
           "export_limit_w": "Export limit (0 if unused)",
           "washer_power_w": "Washing machine power",
           "washer_min_window_min": "Minimum measured PV surplus duration for washing machine",
-          "notify_enabled": "Home Assistant notification for washing machine",
-          "ew_lock_entity": "Utility lockout signal (optional)",
-          "ew_active_on": "Normally open utility contact (on = locked, clear for normally closed)",
-          "ew_load_power_w": "Power of the EW-controlled load for diagnostics",
-          "ew_min_window_s": "Minimum measured PV surplus duration for EW diagnostics",
-          "ew_min_soc": "Minimum battery state of charge for EW diagnostics, if configured"
+          "notify_enabled": "Home Assistant notification for washing machine"
         }
       },
       "reconfigure": {
         "title": "Configure Open HEMS",
-        "description": "Select existing Home Assistant entities for energy and lockout signals. Add more forecast sources under Open HEMS → Configuration → PV forecasts.",
+        "description": "Select existing Home Assistant entities for energy and forecasts. Add more forecast sources under Open HEMS → Configuration → PV forecasts.",
         "data": {
           "pv_power_entity": "PV power",
           "grid_power_entity": "Grid power",
@@ -40,12 +35,7 @@
           "export_limit_w": "Export limit (0 if unused)",
           "washer_power_w": "Washing machine power",
           "washer_min_window_min": "Minimum measured PV surplus duration for washing machine",
-          "notify_enabled": "Home Assistant notification for washing machine",
-          "ew_lock_entity": "Utility lockout signal (optional)",
-          "ew_active_on": "Normally open utility contact (on = locked, clear for normally closed)",
-          "ew_load_power_w": "Power of the EW-controlled load for diagnostics",
-          "ew_min_window_s": "Minimum measured PV surplus duration for EW diagnostics",
-          "ew_min_soc": "Minimum battery state of charge for EW diagnostics, if configured"
+          "notify_enabled": "Home Assistant notification for washing machine"
         }
       }
     },

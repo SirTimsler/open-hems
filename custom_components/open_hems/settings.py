@@ -246,7 +246,7 @@ def websocket_preview(
     if coordinator is None:
         return
     try:
-        _core, options = _validated(
+        _, options = _validated(
             coordinator.entry, msg["configuration"], msg["confirmations"], hass
         )
     except (ValueError, TypeError, KeyError, vol.Invalid) as exc:
@@ -254,7 +254,7 @@ def websocket_preview(
         return
     connection.send_result(
         msg["id"],
-        coordinator.load.preview(options[WORKSPACE], _core, options, dt_util.utcnow()),
+        coordinator.load.preview(options[WORKSPACE], options, dt_util.utcnow()),
     )
 
 

@@ -77,18 +77,6 @@ SENSORS = (
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
     ),
-    SensorEntityDescription(
-        key="ew_override_window_progress",
-        name="EW PV surplus window progress",
-        native_unit_of_measurement=PERCENTAGE,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
-    SensorEntityDescription(
-        key="ew_release_progress",
-        name="EW override release progress",
-        native_unit_of_measurement=PERCENTAGE,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
 )
 _INVERTER_SENSORS = (
     SensorEntityDescription(
@@ -195,8 +183,6 @@ _TARIFF_SENSORS = (
 
 _PROGRESS_KEYS = {
     "washing_machine_window_progress",
-    "ew_override_window_progress",
-    "ew_release_progress",
 }
 
 

@@ -14,7 +14,6 @@ from homeassistant.util import dt as dt_util
 from .const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
-    CONF_EW_LOCK,
     CONF_GRID_POWER,
     CONF_PV_POWER,
     DOMAIN,
@@ -127,7 +126,7 @@ def overview_snapshot(
             return
         state = coordinator.hass.states.get(entity_id)
         value = state.state if state is not None else None
-        if role in {"utility_lock", "request", "input"}:
+        if role in {"request", "input"}:
             value = input_state(
                 value, workspace["input_polarities"].get(entity_id, True)
             )
@@ -232,7 +231,6 @@ def overview_snapshot(
                 "status": "calculated" if tomorrow is not None else "unavailable",
             }
         )
-    point("energy", "utility_lock", config.get(CONF_EW_LOCK), binary=True)
 
     for phase, entity_id in load.phases.items():
         point(
@@ -483,6 +481,12 @@ def overview_snapshot(
                     entity,
                     age=MAX_SAMPLE_AGE if entity.startswith("sensor.") else None,
                 )
+    for rule in workspace.get("permissions", ()):
+        entity = rule["entity"]
+        if any(row.get("entity") == entity for rows in groups.values() for row in rows):
+            continue
+        age = timedelta(seconds=rule["max_age"]) if "max_age" in rule else None
+        point("input", "input", entity, age=age, binary=True)
     for item in point_meta.values():
         entity = item["entity"]
         if not any(

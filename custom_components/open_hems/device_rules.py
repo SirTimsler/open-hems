@@ -13,7 +13,7 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.helpers import entity_registry
 from homeassistant.util import dt as dt_util
 
-from .workspace import matches_conditions, utility_blocks
+from .workspace import matches_conditions
 
 if TYPE_CHECKING:
     from .load_controller import LoadController
@@ -40,8 +40,7 @@ def plan_device_rules(
     *,
     price,
     window,
-    ew_lock,
-    lock_configured,
+    block_priority,
     grid_block,
     reserved=(),
 ):
@@ -59,8 +58,8 @@ def plan_device_rules(
             reason = "device_rule_no_match"
         elif grid_block:
             reason = grid_block
-        elif utility_blocks(config, rule["priority"], lock_configured, ew_lock):
-            reason = "ew_lock"
+        elif rule["priority"] <= block_priority:
+            reason = "input_permission"
         elif targets.intersection(reserved):
             reason = "battery_cycle_priority"
         elif occupied.intersection(targets):

@@ -2,7 +2,7 @@
 
 <img src="custom_components/open_hems/brand/icon.png" width="96" height="96" alt="Open HEMS icon">
 
-Open HEMS is a Home Assistant integration for monitoring solar generation, battery power and grid flow. It recommends when to start a washing machine based on measured PV surplus and can display a utility lockout signal from a binary Home Assistant entity. It also monitors per-phase current at the service entrance and controls flexible loads and EV charging based on available current and electricity prices.
+Open HEMS is a Home Assistant integration for monitoring solar generation, battery power and grid flow. It recommends when to start a washing machine based on measured PV surplus. It also monitors per-phase current at the service entrance and controls flexible loads and EV charging based on available current and electricity prices.
 
 [Deutsche Anleitung](docs/ANLEITUNG.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
@@ -33,17 +33,15 @@ Open **Open HEMS → Configuration** to set up the service entrance, rules, load
 | PV power | Instantaneous PV generation in W or kW. |
 | Grid power | Signed net power at the grid connection point in W or kW. Set the sign option so that positive means import. |
 | Battery power | For installations with a battery, select signed battery power in W or kW. Set the sign option so that positive means discharge. |
-| Battery state of charge | Percentage for battery charging control and optional utility lockout diagnostics. |
+| Battery state of charge | Percentage for battery charging control and efficiency measurements. |
 | PV forecast | Optional forecast power for the current interval in W or kW and forecast energy remaining today in Wh or kWh. |
-| Utility lockout | Optional binary sensor. A normally open contact reports `on` when locked, and a normally closed contact reports `off` when locked. |
+| Binary inputs | Optional binary Home Assistant entities for rule conditions. Configure each contact as normally open or normally closed. |
 
 A source integration supplies the entities. Open HEMS uses their most recently reported state. The live sensors and lockout input must report at least every 120 seconds, including when their value stays constant. The forecast has a two-hour freshness limit. With neither battery sensor configured, Open HEMS assumes the installation has no battery. To change inputs, use **Reconfigure** in the integration menu.
 
 **Measured PV surplus** is the measured export minus any positive battery discharge, bounded between zero and the measured PV generation. **Available flexible power** can also include an estimate based on the PV forecast near the configured export limit. The limit is used for this estimate. Set it to `0` if unused.
 
 The washing machine recommendation turns on after the configured continuous period with sufficient **measured** surplus. Open HEMS creates the optional notification in Home Assistant and dismisses it when the window closes. Both transitions emit `open_hems_advisory` for automations. Events include the entry ID, the load `washing_machine` and the boolean `recommended`.
-
-The utility lockout input and surplus window are read-only diagnostics. The displayed progress describes the measurement window. Any decision about how to use or modify the load release belongs with the grid operator and the installation owner. See the [German guide](docs/ANLEITUNG.md) for the Swiss references.
 
 ## PV forecasts
 
@@ -61,11 +59,11 @@ The **Batterie** configuration tab lets you set an upper state of charge for PV 
 
 Open **Configure** on the integration to enter the main fuse rating and select the current sensors at the service entrance. Start with a Home Assistant alert and optionally select loads to shed. Use a Home Assistant charge-enable switch, current setpoint and measured charging currents for dynamic wallbox control. Manufacturer integrations and Home Assistant Modbus can supply these entities.
 
-Select a tariff sensor or a JSON tariff API to see the current price and plan a shared daily window for flexible loads. The integration checks the phase currents and the utility lockout before enabling loads. See the [German setup guide](docs/LASTMANAGEMENT.md) for prerequisites, wiring-independent configuration and the price format.
+Select a tariff sensor or a JSON tariff API to see the current price and plan a shared daily window for flexible loads. The integration checks the phase currents and applies the configured input permission rules before enabling loads. See the [German setup guide](docs/LASTMANAGEMENT.md) for prerequisites, wiring-independent configuration and the price format.
 
 ## Upgrade from 0.2
 
-The integration migrates existing entries and keeps registered entity IDs. If version 0.2 was connected to an external switching path, check the former request bit and related automations at the installation before upgrading. The old override permission reads `off` and the old active and release-progress indicators read `unavailable`.
+The integration migrates existing entries and keeps registered entity IDs. If version 0.2 was connected to an external switching path, check the former request bit and related automations at the installation before upgrading. Version 0.9.1 converts configured input restrictions into ordinary permission rules and retires the old diagnostic entities.
 
 ## Roadmap
 

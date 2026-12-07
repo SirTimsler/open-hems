@@ -1,6 +1,6 @@
 # Open HEMS in Home Assistant
 
-Open HEMS liest die bestehende PV-, Netz- und Batterietelemetrie. Die Integration zeigt den gemessenen PV-Überschuss, empfiehlt ein Zeitfenster für die Waschmaschine und kann den Zustand einer EW-Sperre anzeigen.
+Open HEMS liest die bestehende PV-, Netz- und Batterietelemetrie. Die Integration zeigt den gemessenen PV-Überschuss, empfiehlt ein Zeitfenster für die Waschmaschine.
 
 ## Installation und Update
 
@@ -40,9 +40,8 @@ Die Rückmeldung beruht auf dem Zustand der zugeordneten Home-Assistant-Entität
 | PV-Leistung | Momentane PV-Erzeugung in W oder kW. |
 | Netzleistung | Saldierte Leistung am Netzanschlusspunkt in W oder kW. Vorzeichen so einstellen, dass Netzbezug in Open HEMS positiv erscheint. |
 | Batterieleistung | Bei Anlagen mit Speicher die momentane Batterieleistung in W oder kW zuordnen. Vorzeichen so einstellen, dass Entladung positiv erscheint. |
-| Batterie-Ladezustand | Optional in Prozent. Wird bei der EW-Diagnose berücksichtigt, wenn ausgewählt. |
+| Batterie-Ladezustand | Optional in Prozent. Wird bei der Batteriesteuerung und der Wirkungsgradmessung verwendet. |
 | PV-Prognose | Optional. Momentane prognostizierte Leistung in W oder kW und erwarteter Ertrag für den Rest des Tages in Wh oder kWh. |
-| EW-Sperre | Optionaler Home-Assistant-`binary_sensor`. Bei **Schliesser** ist die Sperre mit `on` aktiv, bei **Öffner** mit `off`. |
 
 Ohne zugeordnete Batterie-Entitäten geht Open HEMS von einer Anlage ohne Speicher aus. Für Quellen ohne Einheit nimmt die Integration je nach Feld W, Prozent oder kWh an. Die Live-Quellen müssen spätestens alle 120 Sekunden erneut an Home Assistant melden, auch wenn der Wert gleich bleibt. Prognosewerte gelten bis zu zwei Stunden. Fehlen aktuelle oder plausible Werte, zeigt Home Assistant bei den abhängigen Messentitäten `unavailable` an.
 
@@ -80,17 +79,10 @@ mode: single
 
 Das Ereignis enthält bei mehreren Open-HEMS-Instanzen zusätzlich `entry_id` zur Zuordnung. Beim Schliessen des Fensters wird `recommended: false` gemeldet. [Home-Assistant-Ereignistrigger](https://www.home-assistant.io/docs/automation/trigger/#event-trigger)
 
-## EW-Sperre in der Schweiz
-
-Das EW-Signal und **EW PV surplus window progress** dienen der Diagnose. Bei 100 % hat der gemessene PV-Überschuss während der ganzen konfigurierten Dauer zur eingestellten Last gepasst. Die Freigabe einer gesperrten Last richtet sich nach der konkreten Vereinbarung und dem Sperrsignal des Netzbetreibers.
-
-Die WV-CH 2025, Ziff. 1.9.4 Abs. 3, gibt der garantierten Netzbetreibersteuerung Vorrang. Für Technische Betriebe Wil sind der lokale Anhang und die Bedingungen für den jeweiligen Anschluss oder Tarif relevant. [WV-CH 2025, Kap. 1.9](https://www.aew.ch/sites/default/files/2025-12/Werkvorschriften-Deutschschweiz.pdf#page=13) · [TBW-Anhang](https://www.tb-wil.ch/wp-content/uploads/Downloads/Strom/Hausinstallationen/Vorschriften-TBW/Anhang-zu-den-WV-CH-2025.pdf)
-
 ## Fehlersuche
 
 - **Einspeisung wird als Bezug angezeigt.** Prüfe das Vorzeichen der Netzleistung bei einem bekannten Bezug und bei einer bekannten Einspeisung. Korrigiere es mit **Neu konfigurieren**.
 - **Fehlender PV-Überschuss trotz Sonne.** Vergleiche PV-Erzeugung, Einspeisung und Batterieentladung zur gleichen Zeit. Eine PV-Prognose ersetzt die gemessene Einspeisung für die Empfehlung nicht.
-- **EW-Signal ist nicht verfügbar.** Prüfe in Home Assistant, ob der Binärsensor existiert, sich bei einem bekannten Statuswechsel korrekt verhält und bei gleichbleibendem Zustand regelmässig meldet.
 - **Keine Handy-Mitteilung.** Prüfe, ob das Ereignis in **Entwicklerwerkzeuge → Ereignisse** eintrifft und die Companion-App-Aktion auf dem gewünschten Gerät funktioniert.
 
 Bei einem [Issue auf GitHub](https://github.com/SirTimsler/open-hems/issues/new/choose) helfen die Versionen, betroffenen Entitäten, Einheiten und anonymisierte Beispielwerte.

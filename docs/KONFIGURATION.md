@@ -12,7 +12,7 @@
 | **PV-Prognosen** | Forecast.Solar-Einträge oder einzelne Prognosesensoren zuordnen und kombinieren. |
 | **Wirkungsgrad** | Mehrere Berechnungen für Wechselrichter, Batterien oder Heizgeräte anlegen. |
 | **Batterie** | Lade- und Entladegrenzen, PV-Freigabe und Fronius-Entitäten zuordnen. |
-| **Eingänge** | EW-Signal, Freigaben und weitere Signale zuordnen, benennen und gruppieren. |
+| **Eingänge** | Binäre Eingänge und Freigaben zuordnen, benennen und gruppieren. |
 | **Ausgänge** | Schalter und Sollwerte benennen und gruppieren. |
 | **Stromtarife** | HTTPS-API testen, einen vorhandenen Tarifsensor wählen oder einen eigenen Wochentarif erfassen. |
 
@@ -20,7 +20,7 @@ Unter **Messungen**, **Eingänge** und **Ausgänge** kannst du eine bereits verw
 
 ## Kontaktart der Eingänge
 
-Wähle unter **Eingänge** beim EW-Signal und bei weiteren binären Eingängen **Schliesser (aktiv bei Ein)** oder **Öffner (aktiv bei Aus)**. In der Übersicht steht der ausgewertete Zustand. Regeln mit dem Zielwert `on` und Freigabeanforderungen beziehen sich auf diesen aktiven Zustand. Zahlenwerte und Ausgänge behalten ihren gemeldeten Wert. Bestehende Eingänge verwenden standardmässig die bisherige Schliesser-Logik.
+Wähle unter **Eingänge** bei binären Eingängen **Schliesser (aktiv bei Ein)** oder **Öffner (aktiv bei Aus)**. In der Übersicht steht der ausgewertete Zustand. Regeln mit dem Zielwert `on` und Freigabeanforderungen beziehen sich auf diesen aktiven Zustand. Zahlenwerte und Ausgänge behalten ihren gemeldeten Wert. Bestehende Eingänge verwenden standardmässig die bisherige Schliesser-Logik.
 
 ## PV-Prognosen
 
@@ -34,7 +34,9 @@ Unterstützt die Forecast.Solar-Integration die Aktion `forecast_solar.get_forec
 
 Open HEMS prüft die Regeln zyklisch. Eine Regel trifft zu, wenn alle eingetragenen Bedingungen erfüllt sind. Pro Last gewinnt die höchste Priorität. Bei Gleichstand gewinnt Ausschalten. Neue Regeln sind zunächst deaktiviert. Eine neue Last wird erst nach **Last aktiv steuern** von Open HEMS geschaltet. **Mit aktuellen Werten prüfen** zeigt die Regelentscheidung und erkannte Sperren für den Entwurf. Der Test sendet keine Schaltbefehle.
 
-Ein optionales EW-Signal kann als Regel mit einstellbarer Priorität, als Meldung oder als verbindliche Freigabe behandelt werden. Beispiel: Bei EW-Priorität 20 gewinnt eine zutreffende Einschaltregel mit Priorität 30 vor dem EW-Signal im Modus **Regel mit einstellbarer Priorität**. Die Anschlussgrenzen und eine verbindliche Freigabe gelten auch für eine vorübergehende Handvorgabe. Die erforderliche Netzbetreibersteuerung ergibt sich aus den Anschlussbedingungen. [WV-CH 2025, Kapitel 1.9](https://www.strom.ch/de/media/13359/download#page=14)
+Unter **Regeln → Eingangsfreigaben** kannst du einen Eingang und den erforderlichen Zustand wählen. Meldet der Eingang einen anderen Zustand oder ist er nicht verfügbar, pausieren die von Open HEMS gesteuerten Lasten, Geräteabläufe und die Batteriesteuerung bis zur eingestellten Priorität. Die Standardpriorität 10’000 gilt auch für vorübergehende Handvorgaben. Eine Freigabe mit Priorität 20 lässt eine zutreffende Einschaltregel mit Priorität 30 weiterhin zu. Ein optionales maximales Meldealter gilt für Quellen, die sich regelmässig melden.
+
+Beim Update werden bereits eingerichtete Eingangsbeschränkungen als Freigaberegel mit bisheriger Polarität und Priorität übernommen. Alte Diagnosewerte und der bisherige Meldungsmodus entfallen.
 
 ## Fronius direkt aus Open HEMS steuern
 
@@ -51,7 +53,7 @@ Die Netzladung muss am Fronius erlaubt und die Modbus-Netzladefreigabe aktiv sei
 
 Mit **Geräteablauf hinzufügen** kannst du dieselben Aktionen frei kombinieren. Wähle beispielsweise einen Watt- oder Prozentwert für die AC-Grenze, eine Betriebsart für die Batterie oder eine Taste zum Aufheben von Vorgaben. Eigene Aktionen werden über die bereitgestellten Fronius-Entitäten ausgeführt. Eine Automation in Home Assistant ist dafür nicht erforderlich.
 
-Wenn mehrere Geräteabläufe dieselbe Entität oder dasselbe in Home Assistant registrierte Gerät bedienen, gewinnt die höhere Priorität. Die konfigurierte EW-Sperre und vorhandene Netzüberwachung können einen Ablauf blockieren oder beenden. Wähle Ende-Aktionen so, dass sie den Auftrag sicher zurücknehmen. Bei einem fehlerhaften Startschritt stoppt die Startfolge. Ein bereits begonnener Ablauf versucht seine Ende-Aktionen auszuführen.
+Wenn mehrere Geräteabläufe dieselbe Entität oder dasselbe in Home Assistant registrierte Gerät bedienen, gewinnt die höhere Priorität. Konfigurierte Eingangsfreigaben und die vorhandene Netzüberwachung können einen Ablauf blockieren oder beenden. Wähle Ende-Aktionen so, dass sie den Auftrag sicher zurücknehmen. Bei einem fehlerhaften Startschritt stoppt die Startfolge. Ein bereits begonnener Ablauf versucht seine Ende-Aktionen auszuführen.
 
 ## Batterie mit PV laden und für den Hausverbrauch entladen
 
@@ -69,7 +71,7 @@ Wenn mehrere Geräteabläufe dieselbe Entität oder dasselbe in Home Assistant r
 
 In der Ladephase sperrt Open HEMS die Entladung und bestätigt vor der Ladefreigabe, dass die Modbus-Netzladefreigabe ausgeschaltet ist. Fällt die PV-Bedingung weg, pausiert die Batterie bis zur erneuten PV-Freigabe. In der Entladephase sperrt Open HEMS die Ladung und der Fronius bestimmt die Entladeleistung entsprechend dem Eigenverbrauch. Die Stabilitätszeit gilt für die Wiederaufnahme der Ladung. Die Leistungswerte für die Freigabe müssen alle 30 Sekunden gemeldet werden, der Ladezustand alle 120 Sekunden. Nach einem Neustart wird die zuletzt gespeicherte Phase für dieselbe Betriebsart-Entität übernommen. Bei der ersten Einrichtung zwischen den beiden Grenzen beginnt Open HEMS mit der Ladephase.
 
-In der Übersicht stehen Phase, Freigabegrund und Fronius-Rückmeldung. Unter **Ausgänge** kannst du die beiden Fronius-Entitäten einer Gerätegruppe zuordnen. Solange dieser Batteriemodus aktiv ist, hat er Vorrang vor konkurrierenden Geräteabläufen aus **Regeln**, auch vor der Tarif-Ladevorlage. Falls du unter **Regeln** eine EW-Regel mit einstellbarer Priorität gewählt hast, kannst du die Batteriepriorität separat einstellen. Beim Deaktivieren fordert Open HEMS **Halten** an. Wähle danach am Fronius **Automatik**, wenn der Wechselrichter die Batterie wieder selbst regeln soll.
+In der Übersicht stehen Phase, Freigabegrund und Fronius-Rückmeldung. Unter **Ausgänge** kannst du die beiden Fronius-Entitäten einer Gerätegruppe zuordnen. Solange dieser Batteriemodus aktiv ist, hat er Vorrang vor konkurrierenden Geräteabläufen aus **Regeln**, auch vor der Tarif-Ladevorlage. Unter **Batterie → Priorität** stellst du ein, welche Eingangsfreigaben für die Batteriesteuerung gelten. Beim Deaktivieren fordert Open HEMS **Halten** an. Wähle danach am Fronius **Automatik**, wenn der Wechselrichter die Batterie wieder selbst regeln soll.
 
 ## Laststeuerung je Aussenleiter einrichten
 

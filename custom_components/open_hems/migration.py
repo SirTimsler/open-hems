@@ -1,0 +1,96 @@
+"""Upgrade legacy settings to ordinary inputs and permission rules."""
+
+from __future__ import annotations
+
+import logging
+from uuid import uuid4
+
+from homeassistant.components import persistent_notification
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+
+from .const import DOMAIN
+from .workspace import WORKSPACE
+
+_LOGGER = logging.getLogger(__name__)
+_RETIRED_FIELDS = {
+    "ew_lock_entity",
+    "ew_active_on",
+    "ew_load_power_w",
+    "ew_min_window_s",
+    "ew_min_soc",
+    "ew_auto_override",
+    "ew_override_actuator_entity",
+    "ew_release_grace_s",
+    "ew_max_grid_import_w",
+    "ew_max_battery_discharge_w",
+}
+_RETIRED_ENTITIES = {
+    "binary_sensor": ("ew_lock_active", "ew_override_allowed", "ew_override_active"),
+    "sensor": ("ew_override_window_progress", "ew_release_progress"),
+}
+
+
+def migrate_input_rules(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Retain configured input polarity and prevent enabling formerly gated loads."""
+    core = entry.data
+    workspace = dict(entry.options.get(WORKSPACE, {}))
+    mode = workspace.pop("ew_mode", "priority")
+    priority = workspace.pop("ew_priority", 1000)
+
+    if entity := core.get("ew_lock_entity"):
+        points = [dict(row) for row in workspace.get("points", ())]
+        active_on = core.get("ew_active_on", True)
+        point = next((row for row in points if row["entity"] == entity), None)
+        if point is None:
+            points.append(
+                {
+                    "id": uuid4().hex,
+                    "name": "Übernommener Eingang",
+                    "kind": "input",
+                    "entity": entity,
+                    "active_on": active_on,
+                }
+            )
+        else:
+            point["active_on"] = active_on
+        workspace["points"] = points
+
+        if mode in {"priority", "mandatory"}:
+            workspace["permissions"] = [
+                *workspace.get("permissions", ()),
+                {
+                    "id": uuid4().hex,
+                    "name": "Übernommene Freigabe",
+                    "entity": entity,
+                    "state": "off",
+                    "enabled": True,
+                    "priority": 10000 if mode == "mandatory" else priority,
+                    "max_age": 120,
+                },
+            ]
+
+    if core.get("ew_auto_override") or core.get("ew_override_actuator_entity"):
+        _LOGGER.warning(
+            "Legacy external switching has been retired. Verify the former PV "
+            "request is cleared at the installation and review legacy automations."
+        )
+    if entry.version == 1:
+        persistent_notification.async_dismiss(hass, f"{DOMAIN}_washing_machine")
+    persistent_notification.async_dismiss(hass, f"{DOMAIN}_load_{entry.entry_id}_ew")
+
+    registry = er.async_get(hass)
+    for domain, keys in _RETIRED_ENTITIES.items():
+        for key in keys:
+            if entity_id := registry.async_get_entity_id(
+                domain, DOMAIN, f"{entry.entry_id}_{key}"
+            ):
+                registry.async_remove(entity_id)
+
+    hass.config_entries.async_update_entry(
+        entry,
+        data={key: value for key, value in core.items() if key not in _RETIRED_FIELDS},
+        options={**entry.options, WORKSPACE: workspace},
+        version=3,
+    )

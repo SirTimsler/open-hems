@@ -14,7 +14,7 @@
 
 Für den Hausanschluss eignen sich vorhandene Messwerte, etwa vom Fronius Smart Meter oder Shelly Pro 3EM, sofern Messpunkt, Phase, Vorzeichen und Aktualisierung passen. Für die reine Meldung verwendet Open HEMS den Betrag. Die Messentitäten müssen auch bei gleichbleibendem Strom mindestens alle 15 Sekunden gültige Werte melden. Open HEMS meldet die Überschreitung einer beliebigen Phase in Home Assistant. Fehlen Messwerte, pausieren die gesteuerte Ladestation und die Tarifverbraucher.
 
-Ein eingetragenes EW-Signal sperrt Ladestation und Tarifverbraucher auch bei günstigen Preisen. Ist der Zustand des eingetragenen Signals unbekannt, pausieren sie ebenfalls. Die Sicherung und die für den Anschluss zulässige Schutz- und Steuereinrichtung übernehmen die elektrische Absicherung. Bei Kommunikationsausfall muss die Ladestation vor Ort auf einen sicheren Wert begrenzen oder die Ladung unterbrechen können. Prüfe auch die Anschlussbedingungen deines Netzbetreibers. [WV-CH 2025, Kap. 12.1](https://www.strom.ch/de/media/13359/download#page=41) · [Anhang der Technischen Betriebe Wil](https://www.tb-wil.ch/wp-content/uploads/Downloads/Strom/Hausinstallationen/Vorschriften-TBW/Anhang-zu-den-WV-CH-2025.pdf)
+Eine eingerichtete Eingangsfreigabe kann Ladestation und Tarifverbraucher auch bei günstigen Preisen pausieren. Dies gilt auch, wenn der erforderliche Eingangszustand fehlt. Die Sicherung und die für den Anschluss zulässige Schutz- und Steuereinrichtung übernehmen die elektrische Absicherung. Bei Kommunikationsausfall muss die Ladestation vor Ort auf einen sicheren Wert begrenzen oder die Ladung unterbrechen können. [WV-CH 2025, Kap. 12.1](https://www.strom.ch/de/media/13359/download#page=41)
 
 ## Ladestation
 
@@ -35,7 +35,7 @@ Bei Modbus TCP legst du den Freigabeschalter und die Stromsensoren in der Home-A
 
 1. Wähle eine HTTPS-Tarif-API oder einen bestehenden Home-Assistant-Sensor mit Tarifintervallen. Open HEMS zeigt den Preis des aktuellen Intervalls und berechnet aus dem lückenlosen Tagesprofil das günstigste zusammenhängende Fenster. Die Home-Assistant-Zeitzone bestimmt den Kalendertag.
 2. Gib die Dauer in Minuten ein. Optional begrenzt du den Preis jedes verwendeten Intervalls. Zum Beispiel plant Open HEMS für 120 Minuten und höchstens 0.25 CHF/kWh nur Stunden oder Teilstunden ein, die unter oder auf der Grenze liegen.
-3. Wähle die Schalter, die im selben Fenster laufen sollen. Gib die höchste Summe ihrer Anlaufströme auf einer Phase an. Open HEMS reserviert diesen Betrag auf allen gemessenen Phasen vor dem Einschalten. Verwende Verbraucher, bei denen ein automatischer Start und Stopp zulässig ist. Bei knapper Reserve, EW-Sperre oder fehlenden gültigen Preisen pausieren sie. Die Laufzeit wird an diesem Tag nicht nachgeholt.
+3. Wähle die Schalter, die im selben Fenster laufen sollen. Gib die höchste Summe ihrer Anlaufströme auf einer Phase an. Open HEMS reserviert diesen Betrag auf allen gemessenen Phasen vor dem Einschalten. Verwende Verbraucher, bei denen ein automatischer Start und Stopp zulässig ist. Bei knapper Reserve, fehlender Eingangsfreigabe oder fehlenden gültigen Preisen pausieren sie. Die Laufzeit wird an diesem Tag nicht nachgeholt.
 
 Das Fenster gilt für die ganze Gruppe. Wähle einen den effektiven Bezugskosten entsprechenden Preis in CHF/kWh, soweit die Quelle variable Energie- und Netzkosten sowie variable Abgaben liefert. Preise dürfen negativ sein. Ein Tarif, der nur den Momentanpreis liefert, kann diesen anzeigen. Für die Planung braucht es zudem alle Intervalle des laufenden Tages, einschliesslich der bereits vergangenen. Das funktioniert für feste Hoch-/Niedertarife ebenso wie für dynamische Preise mit Stunden- oder Viertelstundenintervallen, sofern die Quelle diese liefert.
 
@@ -78,4 +78,4 @@ Wähle anschliessend diesen Sensor in Open HEMS. Bei der direkten API verwendet 
 | Hauptsicherung überschritten | Wird aktiv, sobald eine gemessene Phase über dem eingestellten Nennstrom liegt. |
 | Berechneter Ladestrom | Berechneter Sollwert pro Phase. Den tatsächlichen Ladestrom zeigen die Eingänge der Station. |
 | Aktueller Stromtarif | Preis des aktuellen Preisintervalls in CHF/kWh. |
-| Start, Ende und Status des günstigen Tariffensters | Planungswerte. Die tatsächliche Freigabe berücksichtigt zusätzlich Anschlussreserve, aktuelle Messung und EW-Signal. |
+| Start, Ende und Status des günstigen Tariffensters | Planungswerte. Die tatsächliche Freigabe berücksichtigt zusätzlich Anschlussreserve, aktuelle Messung und konfigurierte Eingangsfreigaben. |

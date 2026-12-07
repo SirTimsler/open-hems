@@ -32,7 +32,7 @@ from custom_components.open_hems.overview import (
 )
 from custom_components.open_hems.settings import _snapshot, _validated, websocket_save
 from custom_components.open_hems.tariff_source import TariffSource
-from custom_components.open_hems.workspace import decide, utility_blocks, weekly_slots
+from custom_components.open_hems.workspace import blocked_priority, decide, weekly_slots
 
 _BASE_DATA = {
     "pv_power_entity": "sensor.test_pv",
@@ -42,9 +42,6 @@ _BASE_DATA = {
     "forecast_remaining_entity": "sensor.test_remaining",
     "grid_positive_is_import": False,
     "battery_positive_is_discharge": False,
-    "ew_lock_entity": "binary_sensor.test_lock",
-    "ew_load_power_w": 2100,
-    "ew_min_window_s": 10,
     "export_limit_w": 2000,
     "washer_power_w": 2100,
     "washer_min_window_min": 5,
@@ -160,19 +157,21 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
     async def add_open_hems(self):
         flow = self.hass.config_entries.flow
         form = await flow.async_init(DOMAIN, context={"source": "user"})
+        self.assertFalse(
+            any(key.schema.startswith("ew_") for key in form["data_schema"].schema)
+        )
         result = await flow.async_configure(form["flow_id"], _BASE_DATA)
         self.assertEqual(result["type"], "create_entry")
         entry = result["result"]
         self.assertEqual(entry.state, ConfigEntryState.LOADED)
         return entry
 
-    async def test_contact_polarity_applies_to_ew_rules_and_load_requests(self):
+    async def test_contact_polarity_applies_to_input_rules_and_load_requests(self):
         self.set_measurements()
         entry = await self.add_open_hems()
         request = "binary_sensor.test_request"
         self.hass.states.async_set(request, "off")
         draft = _snapshot(entry)
-        draft["data"]["ew_active_on"] = False
         draft["options"]["workspace"] = {
             "points": [
                 {
@@ -183,21 +182,28 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
                     "active_on": False,
                 },
             ],
-            "ew_mode": "mandatory",
+            "permissions": [
+                {
+                    "id": "allow",
+                    "name": "Enable",
+                    "entity": request,
+                    "state": "on",
+                    "max_age": 120,
+                },
+            ],
         }
         core, options = _validated(entry, draft, [])
         self.hass.config_entries.async_update_entry(entry, data=core, options=options)
         self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
         coordinator = self.hass.data[DOMAIN][entry.entry_id]
-        self.assertFalse(coordinator.data["ew_lock_active"])
-        self.hass.states.async_set("binary_sensor.test_lock", "off")
-        await coordinator.async_refresh()
-        self.assertTrue(coordinator.data["ew_lock_active"])
-        self.hass.states.async_set("binary_sensor.test_lock", "unavailable")
-        await coordinator.async_refresh()
-        self.assertIsNone(coordinator.data["ew_lock_active"])
-        self.assertTrue(utility_blocks(coordinator.load.workspace, 0, True, None))
-
+        now = dt_util.utcnow()
+        self.assertLess(blocked_priority(self.hass, coordinator.load.workspace, now), 0)
+        self.assertEqual(
+            blocked_priority(
+                self.hass, coordinator.load.workspace, now + timedelta(minutes=3)
+            ),
+            10000,
+        )
         workspace = {
             **coordinator.load.workspace,
             "rules": [
@@ -230,10 +236,16 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         )
         self.hass.states.async_set(request, "on")
         self.assertEqual(
+            blocked_priority(self.hass, workspace, dt_util.utcnow()), 10000
+        )
+        self.assertEqual(
             decide(self.hass, workspace, load, now, now, None, False).reason,
             "missing_request",
         )
         self.hass.states.async_set(request, "unavailable")
+        self.assertEqual(
+            blocked_priority(self.hass, workspace, dt_util.utcnow()), 10000
+        )
         self.assertEqual(
             decide(self.hass, workspace, load, now, now, None, False).reason,
             "missing_request",
@@ -332,7 +344,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             await self.hass.data[DOMAIN][entry.entry_id].async_refresh()
         await self.hass.async_block_till_done()
 
-    async def test_advisory_transitions_and_stale_lock(self):
+    async def test_advisory_transitions(self):
         self.set_measurements(grid=2)
         events = []
 
@@ -346,7 +358,6 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             self.get_state(entry, "sensor", "forecast_remaining_today"), "12.5"
         )
-        self.assertEqual(self.get_state(entry, "binary_sensor", "ew_lock_active"), "on")
 
         for seconds in range(0, 301, 5):
             await self.refresh_at(entry, seconds)
@@ -372,15 +383,6 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             self.get_state(entry, "sensor", "measured_pv_surplus"), "2200.0"
         )
         self.assertEqual(
-            self.get_state(entry, "sensor", "ew_override_window_progress"), "100.0"
-        )
-        self.assertEqual(
-            self.get_state(entry, "binary_sensor", "ew_override_allowed"), "off"
-        )
-        self.assertEqual(
-            self.get_state(entry, "binary_sensor", "ew_override_active"), "unavailable"
-        )
-        self.assertEqual(
             self.get_state(entry, "binary_sensor", "washing_machine_recommended"), "on"
         )
         self.assertEqual([event["recommended"] for event in events], [True])
@@ -402,13 +404,6 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual([event["recommended"] for event in events], [True, False])
 
-        with patch.object(coordinator_module, "dt_util") as local_clock:
-            local_clock.utcnow.return_value = dt_util.utcnow() + timedelta(minutes=3)
-            await self.refresh_at(entry, 615)
-        self.assertEqual(
-            self.get_state(entry, "binary_sensor", "ew_lock_active"), "unavailable"
-        )
-
     async def test_reconfigure_removes_optional_mapping_and_keeps_entity_ids(self):
         self.set_measurements()
         entry = await self.add_open_hems()
@@ -417,15 +412,17 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
         )
         updated_data = {
-            key: value for key, value in _BASE_DATA.items() if key != "ew_lock_entity"
+            key: value
+            for key, value in _BASE_DATA.items()
+            if key != "forecast_remaining_entity"
         }
         result = await flow.async_configure(form["flow_id"], updated_data)
         await self.hass.async_block_till_done()
         self.assertEqual(result["reason"], "reconfigure_successful")
-        self.assertNotIn("ew_lock_entity", entry.data)
+        self.assertNotIn("forecast_remaining_entity", entry.data)
         self.assertEqual(entry.state, ConfigEntryState.LOADED)
         self.assertEqual(
-            self.get_state(entry, "binary_sensor", "ew_lock_active"), "unavailable"
+            self.get_state(entry, "sensor", "forecast_remaining_today"), "unavailable"
         )
 
     async def test_upgrade_removes_legacy_switch_and_retires_old_notification(self):
@@ -434,6 +431,9 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.hass.states.async_set(actuator, "on")
         legacy_data = {
             **_BASE_DATA,
+            "ew_lock_entity": "binary_sensor.test_lock",
+            "ew_active_on": False,
+            "ew_load_power_w": 2000,
             "ew_auto_override": True,
             "ew_override_actuator_entity": actuator,
             "ew_release_grace_s": 20,
@@ -452,16 +452,26 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             discovery_keys=MappingProxyType({}),
             subentries_data=None,
         )
+        registry = entity_registry.async_get(self.hass)
+        diagnostic = registry.async_get_or_create(
+            "sensor", DOMAIN, f"{entry.entry_id}_ew_override_window_progress"
+        ).entity_id
         with patch.object(persistent_notification, "async_dismiss") as dismiss:
             await self.hass.config_entries.async_add(entry)
         dismiss.assert_any_call(self.hass, "open_hems_washing_machine")
         self.assertEqual(entry.state, ConfigEntryState.LOADED)
-        self.assertEqual(entry.version, 2)
+        self.assertEqual(entry.version, 3)
         self.assertEqual(entry.data, _BASE_DATA)
         self.assertEqual(self.hass.states.get(actuator).state, "on")
+        self.assertIsNone(registry.async_get(diagnostic))
+        workspace = self.hass.data[DOMAIN][entry.entry_id].load.workspace
         self.assertEqual(
-            self.get_state(entry, "binary_sensor", "ew_override_allowed"), "off"
+            workspace["input_polarities"]["binary_sensor.test_lock"], False
         )
+        self.assertEqual(workspace["permissions"][0]["state"], "off")
+        self.assertLess(blocked_priority(self.hass, workspace, dt_util.utcnow()), 0)
+        self.hass.states.async_set("binary_sensor.test_lock", "off")
+        self.assertEqual(blocked_priority(self.hass, workspace, dt_util.utcnow()), 1000)
 
     async def test_efficiency_options_sensor_setup_and_battery_result_persistence(self):
         self.set_measurements()
@@ -953,7 +963,15 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 },
                 "frequency": "sensor.frequency",
                 "imbalance_va": 3700,
-                "ew_priority": -2,
+                "permissions": [
+                    {
+                        "id": "permission",
+                        "name": "Permit",
+                        "entity": "binary_sensor.test_lock",
+                        "state": "off",
+                        "priority": -2,
+                    }
+                ],
                 "loads": [
                     {
                         "id": "charger",
@@ -1041,8 +1059,9 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             )
         )
         self.assertEqual(result["summary"]["price"], 0.2)
-        self.assertFalse(utility_blocks(active.load.workspace, 7, True, True))
-        self.assertTrue(utility_blocks(active.load.workspace, -3, True, True))
+        self.assertEqual(
+            blocked_priority(self.hass, active.load.workspace, dt_util.utcnow()), -2
+        )
 
         new = _snapshot(entry)
         new["options"]["workspace"]["loads"][0]["phases"][0]["output"] = (
@@ -1069,7 +1088,15 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             "workspace": {
                 "voltage": {p: f"sensor.voltage_{p}" for p in phases},
                 "imbalance_va": 3700,
-                "ew_priority": -1,
+                "permissions": [
+                    {
+                        "id": "permission",
+                        "name": "Permit",
+                        "entity": "binary_sensor.test_lock",
+                        "state": "off",
+                        "priority": -1,
+                    }
+                ],
                 "loads": [
                     {
                         "id": "car",
@@ -1151,16 +1178,16 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         ):
             start = dt_util.utcnow()
             publish(start)
-            await coordinator.load.async_update(start, True)
+            await coordinator.load.async_update(start)
             self.assertEqual(
                 values,
                 [("number.ev_l1", 6), ("number.ev_l2", 14), ("number.ev_l3", 10)],
             )
             later = start + timedelta(seconds=16)
             publish(later)
-            await coordinator.load.async_update(later, True)
+            await coordinator.load.async_update(later)
             self.assertEqual(values[-1], ("switch.ev", "on"))
-            await coordinator.load.async_update(later + timedelta(seconds=16), True)
+            await coordinator.load.async_update(later + timedelta(seconds=16))
             self.assertEqual(values[-1], ("switch.ev", "off"))
 
     async def test_fronius_style_device_sequence_starts_once_and_ends(self):
@@ -1263,21 +1290,21 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             ),
             patch.object(load, "_tariff_values", return_value=(0.15, True)) as tariff,
         ):
-            await load.async_update(now, False)
+            await load.async_update(now)
             await load.device_rules._runs["fronius"].task
-            await load.async_update(now + timedelta(seconds=5), False)
+            await load.async_update(now + timedelta(seconds=5))
             self.assertEqual(calls, [(switch, "turn_on"), (target, 50), (power, -200)])
             self.assertTrue(load.commands[power].confirmed)
 
             tariff.return_value = (0.30, False)
-            await load.async_update(now + timedelta(seconds=10), False)
+            await load.async_update(now + timedelta(seconds=10))
             await load.device_rules._runs["fronius"].task
             self.assertEqual(
                 calls[3:],
                 [(mode, "automatic"), (switch, "turn_off"), (button, "press")],
             )
             self.assertEqual(load.commands[button].result, "issued")
-            await load.async_update(now + timedelta(seconds=15), False)
+            await load.async_update(now + timedelta(seconds=15))
             self.assertEqual(len(calls), 6)
 
     async def test_battery_cycle_confirms_grid_off_and_resumes_saved_direction(self):
@@ -1337,7 +1364,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             self.hass.states.async_set(
                 "sensor.test_soc", soc, {"unit_of_measurement": "%"}
             )
-            await load.async_update(dt_util.utcnow(), False)
+            await load.async_update(dt_util.utcnow())
             if task := load.battery_cycle._task:
                 await task
 
@@ -1427,26 +1454,26 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             ),
             patch.object(load, "_tariff_values", return_value=(0.15, True)) as tariff,
         ):
-            await load.async_update(now, False)
+            await load.async_update(now)
             await load.device_rules._runs["run"].task
             self.assertEqual(load.commands[mode].result, "failed")
             self.assertEqual(calls, [])
             tariff.return_value = (0.30, False)
-            await load.async_update(now, False)
-            await load.async_update(now, False)
+            await load.async_update(now)
+            await load.async_update(now)
             tariff.return_value = (0.15, True)
             self.hass.states.async_set(
                 mode, "automatic", {"options": ["automatic", "hold"]}
             )
-            await load.async_update(now, False)
+            await load.async_update(now)
             await entered.wait()
             tariff.return_value = (0.30, False)
             try:
-                await load.async_update(now, False)
+                await load.async_update(now)
             finally:
                 complete.set()
             await load.device_rules._runs["run"].task
-            await load.async_update(now, False)
+            await load.async_update(now)
             await load.device_rules._runs["run"].task
             self.assertEqual(calls, [-200, "automatic"])
 

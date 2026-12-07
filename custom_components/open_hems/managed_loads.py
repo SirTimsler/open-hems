@@ -10,7 +10,7 @@ from homeassistant.util import dt as dt_util
 
 from .load_management import PHASES
 from .readings import number, reading
-from .workspace import VOLTAGE_UNITS, decide, utility_blocks
+from .workspace import VOLTAGE_UNITS, decide
 
 if TYPE_CHECKING:
     from .load_controller import LoadController
@@ -72,20 +72,15 @@ class ManagedLoads:
         self.status: dict[str, dict] = {}
 
     def plan(
-        self, now: datetime, price: float | None, window: bool, ew_lock: bool | None
+        self, now: datetime, price: float | None, window: bool, block_priority: int
     ) -> list[tuple[dict, str, int, str]]:
         local = dt_util.as_local(now)
         plan = []
         for load in self.active:
             decision = decide(self.hass, self.config, load, now, local, price, window)
-            blocked = utility_blocks(
-                self.config,
-                decision.priority,
-                bool(self.controller.electrical_lock),
-                ew_lock,
-            )
+            blocked = decision.priority <= block_priority
             action = "off" if blocked else decision.action
-            reason = "ew_lock" if blocked else decision.reason
+            reason = "input_permission" if blocked else decision.reason
             plan.append((load, action, decision.priority, reason))
         return sorted(plan, key=lambda row: (row[1] == "on", -row[2]))
 
@@ -238,7 +233,7 @@ class ManagedLoads:
         now: datetime,
         price: float | None,
         window: bool,
-        ew_lock: bool | None,
+        block_priority: int,
         amps: dict,
         complete: bool,
         service_overload: bool,
@@ -257,11 +252,13 @@ class ManagedLoads:
                     now,
                 )
             return
-        for load, action, _priority, reason in self.plan(now, price, window, ew_lock):
+        for load, action, _priority, reason in self.plan(
+            now, price, window, block_priority
+        ):
             switch = load["switch"]
             state = self.hass.states.get(switch)
             on = state is not None and state.state == "on"
-            if reason == "ew_lock":
+            if reason == "input_permission":
                 await controller._switch(switch, enable=False)
                 self._report(load, "off", reason, now)
                 continue

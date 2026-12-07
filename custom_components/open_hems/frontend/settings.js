@@ -20,16 +20,15 @@ const fallbackWarning = "Die Aussenleiter von Netz-Messpunkten, Verbraucher-Mess
 const labels = {
   pv_power_entity: "PV-Leistung", grid_power_entity: "Netzleistung",
   battery_power_entity: "Batterieleistung", battery_soc_entity: "Batterie-Ladezustand",
-  ew_lock_entity: "EW-Sperre", grid_positive_is_import: "Positive Netzleistung bedeutet Bezug",
+  grid_positive_is_import: "Positive Netzleistung bedeutet Bezug",
   battery_positive_is_discharge: "Positive Batterieleistung bedeutet Entladen",
   export_limit_w: "Einspeiselimit (W)", washer_power_w: "Waschmaschine (W)",
   washer_min_window_min: "Waschmaschine – Überschussdauer (min)",
-  notify_enabled: "Waschmaschinen-Hinweis aktivieren", ew_load_power_w: "EW-Diagnose – Lastleistung (W)",
-  ew_min_window_s: "EW-Diagnose – Überschussdauer (s)", ew_min_soc: "EW-Diagnose – Mindest-SoC (%)",
+  notify_enabled: "Waschmaschinen-Hinweis aktivieren",
 };
 const reasonLabels = {
   load_disabled: "Laststeuerung deaktiviert", no_rule: "Keine aktive Regel trifft zu", override: "Vorübergehende Handvorgabe",
-  missing_request: "Keine Ladeanforderung", ew_lock: "EW-Sperre hat Vorrang",
+  missing_request: "Keine Ladeanforderung", input_permission: "Eingangsfreigabe fehlt",
   service_overload: "Hauptsicherung überschritten", missing_measurement: "Strommessung fehlt oder ist veraltet",
   device_rule_disabled: "Regel deaktiviert", device_rule_no_match: "Bedingungen nicht erfüllt",
   device_rule_priority: "Eine andere Regel hat Vorrang", device_rule_matches: "Bedingungen erfüllt",
@@ -141,7 +140,7 @@ export class OpenHemsSettings extends HTMLElement {
     this.config.options.wallbox ||= {};
     this.config.options.tariff ||= {};
     const work = this.config.options.workspace;
-    for (const key of ["groups", "points", "loads", "rules", "device_rules", "profiles", "weekly"]) work[key] ||= [];
+    for (const key of ["groups", "points", "loads", "rules", "device_rules", "permissions", "profiles", "weekly"]) work[key] ||= [];
     work.battery_cycle ||= {};
     work.forecasts ||= [];
     const data = this.config.data;
@@ -434,17 +433,10 @@ export class OpenHemsSettings extends HTMLElement {
     ), this.advanced("PV- und Waschmaschinen-Einstellungen", this.fields(
       ...["export_limit_w", "washer_power_w", "washer_min_window_min"].map(key => this.field(labels[key], core, key, "number")),
       this.field(labels.notify_enabled, core, "notify_enabled", "checkbox", {default: true}),
-    ))) : kind === "input" ? this.box("EW-Signal",
-      this.fields(
-        this.field("EW-Sperre", core, "ew_lock_entity", "entity", {domains: ["binary_sensor"], render: true, event: "change"}),
-        this.field("Kontaktart der EW-Sperre", core, "ew_active_on", contactTypes, {default: true, boolean: true}),
-      ),
-      this.advanced("EW-Diagnose", this.fields(
-        ...["ew_load_power_w", "ew_min_window_s", "ew_min_soc"].map(key => this.field(labels[key], core, key, "number")),
-      ))) : el("p", "Ordne Schaltern, Sollwerten, Betriebsarten und Tasten Namen und Gerätegruppen zu. Unter Regeln kannst du diese Entitäten direkt ansteuern.");
+    ))) : kind === "input" ? el("p", "Ordne Eingänge zu und wähle bei binären Signalen die Kontaktart.") : el("p", "Ordne Schaltern, Sollwerten, Betriebsarten und Tasten Namen und Gerätegruppen zu. Unter Regeln kannst du diese Entitäten direkt ansteuern.");
     const extras = [];
     for (const item of this.work.points.filter(item => item.kind === kind)) {
-      const contact = kind === "input" && item.entity !== core.ew_lock_entity &&
+      const contact = kind === "input" &&
         binaryDomains.includes(item.entity?.split(".")[0]);
       extras.push(this.box(item.name || "Entität", this.fields(
         this.field("Home-Assistant-Entität", item, "entity", "entity", {
@@ -479,7 +471,7 @@ export class OpenHemsSettings extends HTMLElement {
       ...Object.values(options.inverter || {}), ...Object.values(options.battery || {}), ...Object.values(options.heating || {}),
       ...[...this.work.rules, ...this.work.device_rules].flatMap(rule => rule.conditions.map(condition => condition.entity)),
     ].filter(value => typeof value === "string" && value.startsWith("sensor.")))];
-    if (kind === "input") return [...new Set([data.ew_lock_entity, wallbox.request, ...this.work.loads.map(row => row.request),
+    if (kind === "input") return [...new Set([wallbox.request, ...this.work.permissions.map(rule => rule.entity), ...this.work.loads.map(row => row.request),
       ...[...this.work.rules, ...this.work.device_rules].flatMap(rule => rule.conditions.map(condition => condition.entity))].filter(Boolean))];
     return [...new Set([
       ...this.work.device_rules.flatMap(rule => [...rule.start, ...rule.stop].map(step => step.entity)),
@@ -624,10 +616,18 @@ export class OpenHemsSettings extends HTMLElement {
     });
     return [
       el("p", "Eine Regel greift, wenn alle Bedingungen erfüllt sind. Höhere Zahlen haben Vorrang. Bei Lastregeln geht bei gleicher Priorität Ausschalten vor."),
-      this.box("EW-Signal", this.fields(
-        this.field("EW-Signal verwenden", this.work, "ew_mode", [["priority", "Regel mit einstellbarer Priorität"], ["notice", "Status und Meldung"], ["mandatory", "Verbindliche Freigabe"]], {default: "priority"}),
-        this.field("EW-Priorität", this.work, "ew_priority", "number", {step: 1, default: 1000}),
-      )),
+      this.box("Eingangsfreigaben",
+        el("p", "Eine aktive Freigaberegel pausiert die Steuerung bis zu ihrer Priorität, sobald der Eingang fehlt oder den erforderlichen Zustand nicht meldet."),
+        ...this.work.permissions.map(rule => this.box(rule.name || "Freigaberegel", this.fields(
+          this.field("Name", rule, "name"),
+          this.field("Eingang", rule, "entity", "entity", {domains: binaryDomains}),
+          this.field("Erforderlicher Zustand", rule, "state", [["on", "Aktiv"], ["off", "Inaktiv"]], {default: "on"}),
+          this.field("Priorität", rule, "priority", "number", {step: 1, min: -10000, max: 10000, default: 10000}),
+          this.field("Maximales Meldealter (s, optional)", rule, "max_age", "number", {min: 1, max: 86400}),
+          this.field("Regel aktiv", rule, "enabled", "checkbox", {default: true}),
+        ), this.removeButton(this.work.permissions, rule, "Freigaberegel entfernen"))),
+        this.button("Freigaberegel hinzufügen", () => this.add(this.work.permissions, {name: "", enabled: true})),
+      ),
       ...cards,
       this.button("Regel für Last hinzufügen", () => this.add(this.work.rules, {name: "", action: "on", priority: 0, enabled: false, conditions: []})),
       ...this.work.device_rules.map(rule => this.deviceRule(rule)),
@@ -752,9 +752,8 @@ export class OpenHemsSettings extends HTMLElement {
         this.field("Schwellen verknüpfen", cycle, "combination", [["all", "Beide (UND)"], ["any", "Mindestens eine (ODER)"]], {default: "all"}),
         this.field("PV-Freigabe stabil für (s)", cycle, "stability_seconds", "number", {default: 30, min: 0, max: 3600}),
       ), el("p", "Ein leeres Schwellenfeld wird übersprungen. Bei zu wenig PV pausiert die Batterie in der Ladephase.")),
-      this.box("EW-Signal",
-        this.field("Priorität gegenüber EW-Regel", cycle, "priority", "number", {default: 0, min: -10000, max: 10000, step: 1}),
-        el("p", "Die Priorität gilt, wenn unter Regeln eine EW-Regel mit einstellbarer Priorität ausgewählt ist."),
+      this.advanced("Priorität",
+        this.field("Priorität der Batteriesteuerung", cycle, "priority", "number", {default: 0, min: -10000, max: 10000, step: 1}),
       ),
     ];
   }

@@ -1,8 +1,15 @@
 # Changelog
 
+## 0.9.1
+
+- Simplified input handling with ordinary configurable permission rules.
+- Retired the old dedicated input diagnostics and migrated existing input restrictions.
+
+[Release notes](docs/releases/v0.9.1.md)
+
 ## 0.9.0
 
-- Added normally open and normally closed polarity for utility lockout and binary inputs.
+- Added normally open and normally closed polarity for binary inputs.
 - Added multiple PV forecast sources, automatic Forecast.Solar mapping and tomorrow's forecast.
 - Added tomorrow's hourly power forecast when the Forecast.Solar action is available.
 
@@ -80,7 +87,6 @@
 ## 0.3.0
 
 - Added measured PV surplus with battery-discharge deduction, input freshness checks and elapsed-time tracking for recommendation windows.
-- Retired automatic writes for the utility lockout and added read-only surplus diagnostics for the lockout.
 - Added configuration updates in the Home Assistant UI and migration of older entries.
 - Prepared HACS metadata, brand images, documentation and GitHub validation.
 

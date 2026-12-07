@@ -16,7 +16,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from .battery_cycle import BatteryCycle
-from .const import CONF_EW_LOCK, DOMAIN
+from .const import DOMAIN
 from .device_rules import DeviceRules, device_targets, plan_device_rules
 from .load_management import (
     DEFAULT_CHARGE_MAX,
@@ -33,12 +33,12 @@ from .load_management import (
     wallbox_budget,
 )
 from .managed_loads import ManagedLoads
-from .readings import ew_status, input_state, number, reading
+from .readings import input_state, number, reading
 from .tariff_source import TariffSource
 from .workspace import (
     WORKSPACE,
+    blocked_priority,
     decide,
-    utility_blocks,
     weekly_slots,
     with_input_polarities,
 )
@@ -79,9 +79,7 @@ class LoadController:
         self.grid = entry.options.get(GRID_LIMITS, {})
         self.wallbox = entry.options.get(WALLBOX, {})
         self.tariff = entry.options.get(TARIFF, {})
-        self.workspace = with_input_polarities(
-            entry.options.get(WORKSPACE, {}), entry.data
-        )
+        self.workspace = with_input_polarities(entry.options.get(WORKSPACE, {}))
         self.managed = ManagedLoads(self, self.workspace)
         self.device_rules = DeviceRules(self, entry)
         self.battery_cycle = BatteryCycle(self, entry)
@@ -90,7 +88,6 @@ class LoadController:
         self._weekly_slots = ()
         self.current_price: float | None = None
         self.current_window = False
-        self.electrical_lock = entry.data.get(CONF_EW_LOCK)
         self.phases = {
             phase: self.grid[phase] for phase in PHASES if self.grid.get(phase)
         }
@@ -112,7 +109,6 @@ class LoadController:
         self.commands: dict[str, LoadCommand] = {}
         self._notification_id = f"{DOMAIN}_load_{entry.entry_id}"
         self._alert: str | None = None
-        self._ew_alert = False
         self._plan_key: tuple[Any, tuple[PriceSlot, ...]] | None = None
         self._window: tuple[datetime, datetime] | None = None
         self._last_increase: datetime | None = None
@@ -372,7 +368,7 @@ class LoadController:
                 await self._switch(self.ev_switch, enable=True)
         return requested
 
-    async def async_update(self, now: datetime, ew_lock: bool | None) -> dict[str, Any]:
+    async def async_update(self, now: datetime) -> dict[str, Any]:
         async with self._lock:
             if self._closed:
                 return {}
@@ -384,23 +380,7 @@ class LoadController:
             price, planned = self._tariff_values(now)
             self.current_price, self.current_window = price, planned
             self._alert_grid(highest, amps)
-            notice = bool(
-                self.electrical_lock
-                and self.workspace.get("ew_mode") == "notice"
-                and ew_lock is True
-            )
-            if notice != self._ew_alert:
-                notification_id = f"{self._notification_id}_ew"
-                if notice:
-                    persistent_notification.async_create(
-                        self.hass,
-                        "Das EW-Signal ist aktiv.",
-                        title="Open HEMS – EW-Signal",
-                        notification_id=notification_id,
-                    )
-                else:
-                    persistent_notification.async_dismiss(self.hass, notification_id)
-                self._ew_alert = notice
+            block_priority = blocked_priority(self.hass, self.workspace, now)
             measured_overload = any(
                 abs(current) > self.fuse for current in amps.values()
             )
@@ -409,9 +389,7 @@ class LoadController:
             current_target = None
 
             if self.hass.is_running and self.grid.get("import_positive"):
-                permitted = complete and not utility_blocks(
-                    self.workspace, 0, bool(self.electrical_lock), ew_lock
-                )
+                permitted = complete and block_priority < 0
                 can_increase = oldest is not None and (
                     self._last_increase is None
                     or (
@@ -430,7 +408,7 @@ class LoadController:
                             now,
                             price,
                             planned,
-                            ew_lock,
+                            block_priority,
                             amps,
                             complete,
                             True,
@@ -442,7 +420,7 @@ class LoadController:
                         now,
                         price,
                         planned,
-                        ew_lock,
+                        block_priority,
                         amps,
                         complete,
                         False,
@@ -468,14 +446,15 @@ class LoadController:
 
             if self.hass.is_running:
                 grid_block = self._device_grid_block(amps, self.phases, self.fuse)
-                self.battery_cycle.update(now, ew_lock=ew_lock, grid_block=grid_block)
+                self.battery_cycle.update(
+                    now, block_priority=block_priority, grid_block=grid_block
+                )
                 if self.workspace.get("device_rules"):
                     self.device_rules.update(
                         now,
                         price=price,
                         window=planned,
-                        ew_lock=ew_lock,
-                        lock_configured=bool(self.electrical_lock),
+                        block_priority=block_priority,
                         grid_block=grid_block,
                         reserved=device_targets(self.hass, self.battery_cycle.outputs),
                     )
@@ -504,14 +483,11 @@ class LoadController:
             return "missing_measurement"
         return None
 
-    def preview(
-        self, config: dict, core: dict, options: dict, now: datetime
-    ) -> list[dict]:
+    def preview(self, config: dict, options: dict, now: datetime) -> list[dict]:
         """Calculate rule intent using current inputs without issuing commands."""
         local = dt_util.as_local(now)
-        source = core.get(CONF_EW_LOCK)
-        config = with_input_polarities(config, core)
-        ew_lock = ew_status(self.hass, core, now)
+        config = with_input_polarities(config)
+        block_priority = blocked_priority(self.hass, config, now)
         grid = options[GRID_LIMITS]
         amps = {
             phase: number(
@@ -556,8 +532,8 @@ class LoadController:
                 action, reason = "off", "missing_measurement"
             elif any(current > grid["fuse_a"] for current in amps.values()):
                 action, reason = "off", "service_overload"
-            elif utility_blocks(config, decision.priority, bool(source), ew_lock):
-                action, reason = "off", "ew_lock"
+            elif decision.priority <= block_priority:
+                action, reason = "off", "input_permission"
             plan.append(
                 {
                     "name": load["name"],
@@ -582,8 +558,7 @@ class LoadController:
                 now,
                 price=price,
                 window=window,
-                ew_lock=ew_lock,
-                lock_configured=bool(source),
+                block_priority=block_priority,
                 grid_block=self._device_grid_block(amps, amps, grid["fuse_a"]),
                 reserved=device_targets(
                     self.hass,
@@ -610,6 +585,3 @@ class LoadController:
             await self.device_rules.close()
             await self.battery_cycle.close()
             persistent_notification.async_dismiss(self.hass, self._notification_id)
-            persistent_notification.async_dismiss(
-                self.hass, f"{self._notification_id}_ew"
-            )

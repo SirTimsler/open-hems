@@ -23,7 +23,6 @@ from .const import (
 )
 from .energy import SustainedCondition
 from .readings import PERCENT, POWER_TO_WATTS, number, reading
-from .workspace import utility_blocks
 
 if TYPE_CHECKING:
     from .load_controller import LoadController
@@ -127,7 +126,9 @@ class BatteryCycle:
         ):
             self.state.phase = stored["phase"]
 
-    def update(self, now: datetime, *, ew_lock, grid_block) -> None:
+    def update(
+        self, now: datetime, *, block_priority: int, grid_block: str | None
+    ) -> None:
         if not self.enabled:
             return
         hass = self.controller.hass
@@ -152,13 +153,8 @@ class BatteryCycle:
             ),
         )
         blocked = grid_block
-        if utility_blocks(
-            self.controller.workspace,
-            self.config["priority"],
-            bool(self.controller.electrical_lock),
-            ew_lock,
-        ):
-            blocked = blocked or "ew_lock"
+        if self.config["priority"] <= block_priority:
+            blocked = blocked or "input_permission"
         old_phase = self.state.phase
         mode, self.status = self.state.step(
             self.config,

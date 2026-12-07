@@ -5,7 +5,7 @@ Die Dateien und Links gehen von `SirTimsler/open-hems` mit dem Standardbranch `m
 ## Vor dem ersten Upload
 
 1. Lizenz und Repository-Namen bestätigen. Das Paket enthält die MIT-Lizenz als Vorschlag.
-2. Auf einer Testinstanz einen vollständigen Durchlauf mit den vorgesehenen Eingängen machen. Prüfe PV- und Netzvorzeichen, Batterieentladung, die Waschmaschinen-Empfehlung sowie das EW-Signal mit gültigem und fehlendem Eingang. Prüfe die neuen Funktionen am Hausanschluss mit Überlast, fehlenden Phasenmesswerten, einer gesperrten Ladefreigabe und fehlenden Tarifintervallen. Für bestehende 0.2-Installationen gelten die Update-Schritte in der [Anleitung](ANLEITUNG.md).
+2. Auf einer Testinstanz einen vollständigen Durchlauf mit den vorgesehenen Eingängen machen. Prüfe PV- und Netzvorzeichen, Batterieentladung, die Waschmaschinen-Empfehlung sowie eine Eingangsfreigabe mit gültigem und fehlendem Eingang. Prüfe die neuen Funktionen am Hausanschluss mit Überlast, fehlenden Phasenmesswerten, einer gesperrten Ladefreigabe und fehlenden Tarifintervallen. Für bestehende 0.2-Installationen gelten die Update-Schritte in der [Anleitung](ANLEITUNG.md).
 3. Die entpackten Dateien einschliesslich `.github/` versionieren. Prüfe vor dem Commit mit `git status --short`, dass nur Projektdateien enthalten sind.
 
 ## Öffentliches GitHub-Repository einrichten
@@ -36,13 +36,13 @@ Kontrolliere in **Actions** die beiden Home-Assistant-Testläufe, **Hassfest** u
 ## Release erstellen und über HACS prüfen
 
 1. Passe bei späteren Versionen zuerst `version` in `custom_components/open_hems/manifest.json`, das Changelog und die Release-Notiz an. Die HACS-Mindestversion für Home Assistant steht in `hacs.json` und muss zur getesteten Mindestversion passen.
-2. Markiere den geprüften Commit. Für 0.9.0 lauten die Befehle am geprüften Commit wie folgt.
+2. Markiere den geprüften Commit. Für 0.9.1 lauten die Befehle am geprüften Commit wie folgt.
 
    ```sh
-   git tag -a v0.9.0 -m "Open HEMS 0.9.0"
-   git push origin v0.9.0
-   gh release create v0.9.0 --verify-tag --draft \
-     --title "Open HEMS 0.9.0" --notes-file docs/releases/v0.9.0.md
+   git tag -a v0.9.1 -m "Open HEMS 0.9.1"
+   git push origin v0.9.1
+   gh release create v0.9.1 --verify-tag --draft \
+     --title "Open HEMS 0.9.1" --notes-file docs/releases/v0.9.1.md
    ```
 
 3. Den Release-Entwurf auf GitHub prüfen und veröffentlichen. HACS lädt die Integration aus `custom_components/open_hems/` im Repository-Stand dieses Tags. Diese Struktur braucht kein separates Release-ZIP.
