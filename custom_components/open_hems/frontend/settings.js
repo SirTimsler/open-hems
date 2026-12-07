@@ -1,10 +1,13 @@
 const tabs = [
   ["start", "Start"], ["grid", "Zuleitung"], ["rules", "Regeln"],
-  ["loads", "Lasten"], ["measurements", "Messungen"], ["efficiency", "Wirkungsgrad"],
+  ["loads", "Lasten"], ["measurements", "Messungen"], ["forecasts", "PV-Prognosen"],
+  ["efficiency", "Wirkungsgrad"],
   ["battery", "Batterie"],
   ["inputs", "Eingänge"], ["outputs", "Ausgänge"], ["tariffs", "Stromtarife"],
 ];
 const phases = ["l1", "l2", "l3"];
+const binaryDomains = ["binary_sensor", "input_boolean", "switch"];
+const contactTypes = [["true", "Schliesser (aktiv bei Ein)"], ["false", "Öffner (aktiv bei Aus)"]];
 const deviceActions = {
   turn_on: ["switch", "Schalter einschalten"],
   turn_off: ["switch", "Schalter ausschalten"],
@@ -17,7 +20,6 @@ const fallbackWarning = "Die Aussenleiter von Netz-Messpunkten, Verbraucher-Mess
 const labels = {
   pv_power_entity: "PV-Leistung", grid_power_entity: "Netzleistung",
   battery_power_entity: "Batterieleistung", battery_soc_entity: "Batterie-Ladezustand",
-  forecast_power_entity: "Momentane PV-Prognose", forecast_remaining_entity: "PV-Restertrag heute",
   ew_lock_entity: "EW-Sperre", grid_positive_is_import: "Positive Netzleistung bedeutet Bezug",
   battery_positive_is_discharge: "Positive Batterieleistung bedeutet Entladen",
   export_limit_w: "Einspeiselimit (W)", washer_power_w: "Waschmaschine (W)",
@@ -141,6 +143,16 @@ export class OpenHemsSettings extends HTMLElement {
     const work = this.config.options.workspace;
     for (const key of ["groups", "points", "loads", "rules", "device_rules", "profiles", "weekly"]) work[key] ||= [];
     work.battery_cycle ||= {};
+    work.forecasts ||= [];
+    const data = this.config.data;
+    const previous = {};
+    for (const [legacy, field] of [["forecast_power_entity", "power"], ["forecast_remaining_entity", "remaining"]]) {
+      if (data[legacy]) previous[field] = data[legacy];
+      delete data[legacy];
+    }
+    if (Object.keys(previous).length && !work.forecasts.length) {
+      work.forecasts.push({id: "previous-forecast", name: "Bestehende PV-Prognose", ...previous});
+    }
     work.voltage ||= {};
     this.confirmations.clear();
     this.dirty = false;
@@ -232,6 +244,7 @@ export class OpenHemsSettings extends HTMLElement {
     input.addEventListener(options.event || (type === "checkbox" || Array.isArray(type) ? "change" : "input"), () => {
       let value = type === "checkbox" ? input.checked : input.value;
       if ((type === "number" || options.numeric) && value !== "") value = Number(value);
+      if (options.boolean) value = value === "true";
       if (value === "" && !options.keepEmpty) delete object[key];
       else object[key] = value;
       this.changed();
@@ -335,7 +348,8 @@ export class OpenHemsSettings extends HTMLElement {
     page.append(el("h2", tabs.find(([key]) => key === this.active)[1]));
     const renderers = {
       start: () => this.start(), grid: () => this.grid(), rules: () => this.rules(), loads: () => this.loads(),
-      measurements: () => this.points("measurement"), efficiency: () => this.efficiency(),
+      measurements: () => this.points("measurement"), forecasts: () => this.forecasts(),
+      efficiency: () => this.efficiency(),
       battery: () => this.batteryCycle(),
       inputs: () => this.points("input"), outputs: () => this.points("output"), tariffs: () => this.tariffs(),
     };
@@ -415,21 +429,30 @@ export class OpenHemsSettings extends HTMLElement {
     const core = this.config.data;
     const domainMap = {measurement: ["sensor"], input: ["sensor", "binary_sensor", "input_boolean", "switch", "number", "select"], output: ["switch", "number", "select", "button"]};
     const existing = kind === "measurement" ? this.box("Energiemessung", this.fields(
-      ...Object.keys(labels).slice(0, 6).map(key => this.field(labels[key], core, key, "entity")),
+      ...Object.keys(labels).slice(0, 4).map(key => this.field(labels[key], core, key, "entity")),
       ...["grid_positive_is_import", "battery_positive_is_discharge"].map(key => this.field(labels[key], core, key, "checkbox", {default: true})),
     ), this.advanced("PV- und Waschmaschinen-Einstellungen", this.fields(
       ...["export_limit_w", "washer_power_w", "washer_min_window_min"].map(key => this.field(labels[key], core, key, "number")),
       this.field(labels.notify_enabled, core, "notify_enabled", "checkbox", {default: true}),
     ))) : kind === "input" ? this.box("EW-Signal",
-      this.field("EW-Sperre", core, "ew_lock_entity", "entity", {domains: ["binary_sensor"]}),
+      this.fields(
+        this.field("EW-Sperre", core, "ew_lock_entity", "entity", {domains: ["binary_sensor"], render: true, event: "change"}),
+        this.field("Kontaktart der EW-Sperre", core, "ew_active_on", contactTypes, {default: true, boolean: true}),
+      ),
       this.advanced("EW-Diagnose", this.fields(
         ...["ew_load_power_w", "ew_min_window_s", "ew_min_soc"].map(key => this.field(labels[key], core, key, "number")),
       ))) : el("p", "Ordne Schaltern, Sollwerten, Betriebsarten und Tasten Namen und Gerätegruppen zu. Unter Regeln kannst du diese Entitäten direkt ansteuern.");
     const extras = [];
     for (const item of this.work.points.filter(item => item.kind === kind)) {
+      const contact = kind === "input" && item.entity !== core.ew_lock_entity &&
+        binaryDomains.includes(item.entity?.split(".")[0]);
       extras.push(this.box(item.name || "Entität", this.fields(
-        this.field("Home-Assistant-Entität", item, "entity", "entity", {domains: domainMap[kind]}),
+        this.field("Home-Assistant-Entität", item, "entity", "entity", {
+          domains: domainMap[kind], render: kind === "input", event: "change",
+          after: value => { if (!binaryDomains.includes(value.split(".")[0])) delete item.active_on; },
+        }),
         this.field("Anzeigename", item, "name"), this.field("Gruppe", item, "group", this.optionsForGroups()),
+        ...(contact ? [this.field("Kontaktart", item, "active_on", contactTypes, {default: true, boolean: true})] : []),
       ), this.removeButton(this.work.points, item)));
     }
     const selected = new Set(this.work.points.map(point => point.entity));
@@ -447,7 +470,8 @@ export class OpenHemsSettings extends HTMLElement {
     const {data, options} = this.config;
     const {grid_limits: grid, wallbox, tariff} = options;
     if (kind === "measurement") return [...new Set([
-      ...Object.keys(labels).slice(0, 6).map(key => data[key]), ...phases.map(phase => grid[phase]),
+      ...Object.keys(labels).slice(0, 4).map(key => data[key]),
+      ...this.work.forecasts.flatMap(row => [row.power, row.remaining, row.tomorrow]), ...phases.map(phase => grid[phase]),
       ...Object.values(this.work.voltage), this.work.frequency, tariff.price_source,
       ...phases.map(phase => wallbox["ev_" + phase]),
       ...this.work.loads.flatMap(load => load.phases.map(row => row.current)),
@@ -463,6 +487,36 @@ export class OpenHemsSettings extends HTMLElement {
       wallbox.enable_switch, wallbox.current_number, ...(grid.shed_switches || []),
       ...(tariff.switches || []), ...this.work.loads.flatMap(load =>
         [load.switch, load.common_output, ...load.phases.map(row => row.output)])].filter(Boolean))];
+  }
+
+  forecasts() {
+    const entries = this.config.forecast_solar_entries || [];
+    const choices = [["", "Einzelne Sensoren"], ...entries.map(entry => [entry.id, entry.title])];
+    const rows = this.work.forecasts.map(row => {
+      const available = row.entry && !entries.some(entry => entry.id === row.entry)
+        ? [...choices, [row.entry, "Forecast.Solar-Eintrag nicht verfügbar"]] : choices;
+      const sensors = row.entry ? [] : [
+        this.field("PV-Leistung jetzt (W oder kW)", row, "power", "entity"),
+        this.field("PV-Restertrag heute (Wh oder kWh)", row, "remaining", "entity"),
+        this.field("PV-Ertrag morgen (Wh oder kWh)", row, "tomorrow", "entity"),
+      ];
+      return this.box(row.name || "PV-Prognose", this.fields(
+        this.field("Name", row, "name"),
+        this.field("Quelle", row, "entry", available, {render: true, after: entry => {
+          if (!entry) return;
+          delete row.power;
+          delete row.remaining;
+          delete row.tomorrow;
+          row.name ||= entries.find(item => item.id === entry)?.title || "Forecast.Solar";
+        }}),
+        ...sensors,
+      ), this.removeButton(this.work.forecasts, row));
+    });
+    return [
+      el("p", "Wähle pro Anlage einen Forecast.Solar-Eintrag oder einzelne Prognosesensoren. Die Werte der Quellen werden addiert."),
+      ...rows,
+      this.button("PV-Prognose hinzufügen", () => this.add(this.work.forecasts, {name: ""})),
+    ];
   }
 
   loads() {

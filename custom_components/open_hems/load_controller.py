@@ -16,7 +16,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from .battery_cycle import BatteryCycle
-from .const import CONF_EW_LOCK, DOMAIN, MAX_SAMPLE_AGE
+from .const import CONF_EW_LOCK, DOMAIN
 from .device_rules import DeviceRules, device_targets, plan_device_rules
 from .load_management import (
     DEFAULT_CHARGE_MAX,
@@ -33,9 +33,15 @@ from .load_management import (
     wallbox_budget,
 )
 from .managed_loads import ManagedLoads
-from .readings import number, reading
+from .readings import ew_status, input_state, number, reading
 from .tariff_source import TariffSource
-from .workspace import WORKSPACE, decide, utility_blocks, weekly_slots
+from .workspace import (
+    WORKSPACE,
+    decide,
+    utility_blocks,
+    weekly_slots,
+    with_input_polarities,
+)
 
 _LOGGER = logging.getLogger(__name__)
 CURRENT_SOURCE_AGE = timedelta(seconds=15)
@@ -73,7 +79,9 @@ class LoadController:
         self.grid = entry.options.get(GRID_LIMITS, {})
         self.wallbox = entry.options.get(WALLBOX, {})
         self.tariff = entry.options.get(TARIFF, {})
-        self.workspace = entry.options.get(WORKSPACE, {})
+        self.workspace = with_input_polarities(
+            entry.options.get(WORKSPACE, {}), entry.data
+        )
         self.managed = ManagedLoads(self, self.workspace)
         self.device_rules = DeviceRules(self, entry)
         self.battery_cycle = BatteryCycle(self, entry)
@@ -321,7 +329,14 @@ class LoadController:
     ) -> float | None:
         if not self.ev_switch:
             return None
-        connected = self._state(self.wallbox.get("request")) == "on"
+        request = self.wallbox.get("request")
+        connected = (
+            input_state(
+                self._state(request),
+                self.workspace["input_polarities"].get(request, True),
+            )
+            == "on"
+        )
         if not permitted or not connected:
             await self._switch(self.ev_switch, enable=False)
             return 0.0
@@ -495,8 +510,8 @@ class LoadController:
         """Calculate rule intent using current inputs without issuing commands."""
         local = dt_util.as_local(now)
         source = core.get(CONF_EW_LOCK)
-        state = reading(self.hass, source, now, MAX_SAMPLE_AGE)
-        ew_lock = {"on": True, "off": False}.get(state.state) if state else None
+        config = with_input_polarities(config, core)
+        ew_lock = ew_status(self.hass, core, now)
         grid = options[GRID_LIMITS]
         amps = {
             phase: number(

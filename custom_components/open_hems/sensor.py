@@ -53,6 +53,12 @@ SENSORS = (
     _power_sensor("estimated_curtailed_power", "Estimated curtailed PV power"),
     _power_sensor("forecast_power_now", "Forecast PV power now"),
     SensorEntityDescription(
+        key="forecast_tomorrow",
+        translation_key="forecast_tomorrow",
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        device_class=SensorDeviceClass.ENERGY,
+    ),
+    SensorEntityDescription(
         key="forecast_remaining_today",
         name="Remaining PV forecast today",
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
@@ -260,6 +266,12 @@ class OpenHemsSensor(CoordinatorEntity[OpenHemsCoordinator], SensorEntity):
     @property
     def available(self) -> bool:
         return super().available and self.native_value is not None
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        if self.entity_description.key == "forecast_tomorrow":
+            return {"hourly_forecast": self.coordinator.forecast.hourly_tomorrow}
+        return None
 
     @property
     def native_value(self) -> float | str | datetime | None:

@@ -17,6 +17,8 @@ from homeassistant.helpers import config_validation as cv
 from .const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
+    CONF_EW_ACTIVE_ON,
+    CONF_EW_LOCK,
     CONF_GRID_POWER,
     CONF_PV_POWER,
     MAX_SAMPLE_AGE,
@@ -31,7 +33,7 @@ from .efficiency_monitor import (
     POWER_SIGN_DISCHARGE,
 )
 from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX, PriceSlot
-from .readings import reading
+from .readings import BINARY_DOMAINS, input_state, reading
 
 WORKSPACE = "workspace"
 VOLTAGE_UNITS = {"V": 1.0, "kV": 1000.0}
@@ -93,7 +95,17 @@ _POINT = vol.Schema(
         **_META,
         vol.Required("entity"): cv.entity_id,
         vol.Required("kind"): vol.In(("measurement", "input", "output")),
+        vol.Optional("active_on"): bool,
         vol.Optional("group"): _ID,
+    }
+)
+_FORECAST = vol.Schema(
+    {
+        **_META,
+        vol.Optional("entry"): _ID,
+        vol.Optional("power"): _SENSOR,
+        vol.Optional("remaining"): _SENSOR,
+        vol.Optional("tomorrow"): _SENSOR,
     }
 )
 _LOAD = vol.Schema(
@@ -236,6 +248,9 @@ _SCHEMA = vol.Schema(
             [_DEVICE_RULE], vol.Length(max=40)
         ),
         vol.Optional("battery_cycle", default=dict): _BATTERY_CYCLE,
+        vol.Optional("forecasts", default=list): vol.All(
+            [_FORECAST], vol.Length(max=12)
+        ),
         vol.Optional("profiles", default=list): vol.All([_PROFILE], vol.Length(max=40)),
         vol.Optional("weekly", default=list): vol.All([_WEEKLY], vol.Length(max=336)),
         vol.Optional("voltage", default=dict): {vol.In(PHASES): _SENSOR},
@@ -271,7 +286,15 @@ def validate_workspace(raw: dict, options: dict) -> dict:
     """Check references, electrical mappings and the weekly time table."""
     config = _SCHEMA(raw)
     groups = {item["id"] for item in config["groups"]}
-    for key in ("groups", "points", "loads", "rules", "device_rules", "profiles"):
+    for key in (
+        "groups",
+        "points",
+        "loads",
+        "rules",
+        "device_rules",
+        "profiles",
+        "forecasts",
+    ):
         items = config[key]
         if len({item["id"] for item in items}) != len(items):
             raise vol.Invalid(f"{key}: doppelte Kennung")
@@ -298,6 +321,10 @@ def validate_workspace(raw: dict, options: dict) -> dict:
             "output": tuple(DEVICE_ACTIONS),
         }[point["kind"]]
         _check_domain(entity, allowed)
+        if "active_on" in point:
+            if point["kind"] != "input":
+                raise vol.Invalid("Die Kontaktart ist nur bei Eingängen auswählbar")
+            _check_domain(entity, BINARY_DOMAINS)
 
     grid = options.get(GRID_LIMITS, {})
     voltage = config["voltage"]
@@ -425,6 +452,20 @@ def validate_workspace(raw: dict, options: dict) -> dict:
                 raise vol.Invalid(
                     f"{rule['name']}: Zahlenwert für den Vergleich angeben"
                 )
+    forecasts = set()
+    for source in config["forecasts"]:
+        sensors = [
+            source[key] for key in ("power", "remaining", "tomorrow") if key in source
+        ]
+        entry = source.get("entry")
+        if bool(entry) == bool(sensors):
+            raise vol.Invalid(
+                f"{source['name']}: Forecast.Solar oder mindestens einen Prognosesensor wählen"
+            )
+        entities = [entry] if entry else sensors
+        if len(set(entities)) != len(entities) or forecasts.intersection(entities):
+            raise vol.Invalid(f"{source['name']}: Prognosequelle bereits zugeordnet")
+        forecasts.update(entities)
     for profile in config["profiles"]:
         _profile_options(profile)
     for day in range(7):
@@ -588,6 +629,17 @@ class Decision:
     reason: str
 
 
+def with_input_polarities(workspace: dict, core: dict) -> dict:
+    polarities = {
+        row["entity"]: row["active_on"]
+        for row in workspace.get("points", ())
+        if row["kind"] == "input" and "active_on" in row
+    }
+    if entity := core.get(CONF_EW_LOCK):
+        polarities[entity] = core.get(CONF_EW_ACTIVE_ON, True)
+    return {**workspace, "input_polarities": polarities}
+
+
 def utility_blocks(
     config: dict, priority: int, signal_present: bool, ew_lock: bool | None
 ) -> bool:
@@ -610,7 +662,14 @@ def decide(
 ) -> Decision:
     if load.get("request"):
         state = hass.states.get(load["request"])
-        if state is None or state.state != "on":
+        if (
+            state is None
+            or input_state(
+                state.state,
+                config.get("input_polarities", {}).get(load["request"], True),
+            )
+            != "on"
+        ):
             return Decision("off", 10001, "missing_request")
     if (
         load.get("override")
@@ -623,7 +682,7 @@ def decide(
         for rule in config.get("rules", [])
         if rule["load"] == load["id"]
         and rule["enabled"]
-        and matches_conditions(hass, rule, now, local, price, window)
+        and matches_conditions(hass, config, rule, now, local, price, window)
     ]
     if not candidates:
         return Decision("off", -10001, "no_rule")
@@ -633,9 +692,11 @@ def decide(
     return Decision(winner["action"], winner["priority"], winner["name"])
 
 
-def matches_conditions(hass, rule, now, local, price, window) -> bool:
+def matches_conditions(hass, config, rule, now, local, price, window) -> bool:
+    polarities = config.get("input_polarities", {})
     return all(
-        _matches(hass, row, now, local, price, window) for row in rule["conditions"]
+        _matches(hass, row, now, local, price, window, polarities)
+        for row in rule["conditions"]
     )
 
 
@@ -646,6 +707,7 @@ def _matches(
     local: datetime,
     price: float | None,
     window: bool,
+    polarities: dict[str, bool],
 ) -> bool:
     source = row["source"]
     if source == "entity":
@@ -657,7 +719,7 @@ def _matches(
         )
         if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
             return False
-        value = state.state
+        value = input_state(state.state, polarities.get(entity, True))
     elif source == "price":
         value = price
     elif source == "time":

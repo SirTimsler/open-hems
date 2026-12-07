@@ -17,12 +17,9 @@ from .const import (
     CONF_BATTERY_SIGN,
     CONF_BATTERY_SOC,
     CONF_EW_LOAD_POWER,
-    CONF_EW_LOCK,
     CONF_EW_MIN_SOC,
     CONF_EW_MIN_WINDOW,
     CONF_EXPORT_LIMIT,
-    CONF_FORECAST_POWER,
-    CONF_FORECAST_REMAINING,
     CONF_GRID_POWER,
     CONF_GRID_SIGN,
     CONF_NOTIFY_ENABLED,
@@ -38,12 +35,12 @@ from .const import (
     DEFAULT_WASHER_POWER,
     DOMAIN,
     EVENT_ADVISORY,
-    MAX_FORECAST_AGE,
 )
 from .efficiency_monitor import EfficiencyMonitor, EfficiencyValue
 from .energy import SustainedCondition, energy_balance
 from .load_controller import LoadController
-from .readings import ENERGY_TO_KWH, PERCENT, POWER_TO_WATTS, number, reading
+from .readings import PERCENT, POWER_TO_WATTS, ew_status, number, reading
+from .solar_forecast import SolarForecast
 from .workspace import WORKSPACE, profile_options
 
 _LOGGER = logging.getLogger(__name__)
@@ -63,6 +60,9 @@ class OpenHemsCoordinator(DataUpdateCoordinator[dict[str, EfficiencyValue | bool
         self.entry = entry
         self.efficiency = EfficiencyMonitor(hass, entry)
         self.load = LoadController(hass, entry)
+        self.forecast = SolarForecast(
+            hass, entry.data, self.load.workspace.get("forecasts", [])
+        )
         self.profiles = [
             (
                 profile,
@@ -150,18 +150,7 @@ class OpenHemsCoordinator(DataUpdateCoordinator[dict[str, EfficiencyValue | bool
             minimum=0,
             maximum=100,
         )
-        forecast = number(
-            reading(self.hass, config.get(CONF_FORECAST_POWER), now, MAX_FORECAST_AGE),
-            POWER_TO_WATTS,
-            minimum=0,
-        )
-        forecast_remaining = number(
-            reading(
-                self.hass, config.get(CONF_FORECAST_REMAINING), now, MAX_FORECAST_AGE
-            ),
-            ENERGY_TO_KWH,
-            minimum=0,
-        )
+        forecast = await self.forecast.update(now)
 
         if grid is not None and not config.get(CONF_GRID_SIGN, True):
             grid = -grid
@@ -174,7 +163,7 @@ class OpenHemsCoordinator(DataUpdateCoordinator[dict[str, EfficiencyValue | bool
             has_battery=bool(
                 config.get(CONF_BATTERY_POWER) or config.get(CONF_BATTERY_SOC)
             ),
-            forecast=forecast,
+            forecast=forecast["power"],
             export_limit=float(config.get(CONF_EXPORT_LIMIT, DEFAULT_EXPORT_LIMIT)),
         )
 
@@ -189,8 +178,7 @@ class OpenHemsCoordinator(DataUpdateCoordinator[dict[str, EfficiencyValue | bool
         )
         recommended = washer_progress >= 1.0
 
-        lock = reading(self.hass, config.get(CONF_EW_LOCK), now)
-        ew_lock = {"on": True, "off": False}.get(lock.state) if lock else None
+        ew_lock = ew_status(self.hass, config, now)
         soc_ok = not config.get(CONF_BATTERY_SOC) or (
             soc is not None and soc >= config.get(CONF_EW_MIN_SOC, DEFAULT_EW_MIN_SOC)
         )
@@ -203,7 +191,7 @@ class OpenHemsCoordinator(DataUpdateCoordinator[dict[str, EfficiencyValue | bool
             config.get(CONF_EW_MIN_WINDOW, DEFAULT_EW_MIN_WINDOW),
             max_gap,
         )
-        self._update_advisory(recommended, surplus, forecast)
+        self._update_advisory(recommended, surplus, forecast["power"])
         for profile, monitor in self.profiles:
             profile_soc = number(
                 reading(self.hass, profile.get("soc"), now),
@@ -223,8 +211,9 @@ class OpenHemsCoordinator(DataUpdateCoordinator[dict[str, EfficiencyValue | bool
             "grid_power": grid,
             "battery_power": battery,
             "battery_soc": soc,
-            "forecast_power_now": forecast,
-            "forecast_remaining_today": forecast_remaining,
+            "forecast_power_now": forecast["power"],
+            "forecast_remaining_today": forecast["remaining"],
+            "forecast_tomorrow": forecast["tomorrow"],
             "washing_machine_recommended": recommended,
             "washing_machine_window_progress": washer_progress,
             "ew_lock_active": ew_lock,

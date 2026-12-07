@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Open HEMS einrichten",
-        "description": "Wähle bestehende Home-Assistant-Entitäten. Der optionale LOGO!-Eingang wird nur gelesen.",
+        "description": "Wähle bestehende Home-Assistant-Entitäten für Energie und Sperrsignale. Weitere Prognosequellen kannst du unter Open HEMS → Konfiguration → PV-Prognosen hinzufügen.",
         "data": {
           "pv_power_entity": "PV-Leistung",
           "grid_power_entity": "Netzleistung",
@@ -18,7 +18,8 @@
           "washer_power_w": "Benötigte Leistung der Waschmaschine",
           "washer_min_window_min": "Mindestdauer des gemessenen PV-Überschusses für die Waschmaschine",
           "notify_enabled": "Home-Assistant-Benachrichtigung für die Waschmaschine",
-          "ew_lock_entity": "EW-Sperrstatus von LOGO! (optional, ein bedeutet gesperrt)",
+          "ew_lock_entity": "EW-Sperrsignal (optional)",
+          "ew_active_on": "EW-Signal als Schliesser (Ein = gesperrt, ohne Häkchen Öffner)",
           "ew_load_power_w": "Leistung des EW-gesteuerten Verbrauchers für die Diagnose",
           "ew_min_window_s": "Mindestdauer des gemessenen PV-Überschusses für die EW-Diagnose",
           "ew_min_soc": "Minimaler Batterie-Ladezustand für die EW-Diagnose bei gewähltem Sensor"
@@ -26,7 +27,7 @@
       },
       "reconfigure": {
         "title": "Open HEMS neu konfigurieren",
-        "description": "Wähle bestehende Home-Assistant-Entitäten. Der optionale LOGO!-Eingang wird nur gelesen.",
+        "description": "Wähle bestehende Home-Assistant-Entitäten für Energie und Sperrsignale. Weitere Prognosequellen kannst du unter Open HEMS → Konfiguration → PV-Prognosen hinzufügen.",
         "data": {
           "pv_power_entity": "PV-Leistung",
           "grid_power_entity": "Netzleistung",
@@ -40,7 +41,8 @@
           "washer_power_w": "Benötigte Leistung der Waschmaschine",
           "washer_min_window_min": "Mindestdauer des gemessenen PV-Überschusses für die Waschmaschine",
           "notify_enabled": "Home-Assistant-Benachrichtigung für die Waschmaschine",
-          "ew_lock_entity": "EW-Sperrstatus von LOGO! (optional, ein bedeutet gesperrt)",
+          "ew_lock_entity": "EW-Sperrsignal (optional)",
+          "ew_active_on": "EW-Signal als Schliesser (Ein = gesperrt, ohne Häkchen Öffner)",
           "ew_load_power_w": "Leistung des EW-gesteuerten Verbrauchers für die Diagnose",
           "ew_min_window_s": "Mindestdauer des gemessenen PV-Überschusses für die EW-Diagnose",
           "ew_min_soc": "Minimaler Batterie-Ladezustand für die EW-Diagnose bei gewähltem Sensor"
@@ -144,6 +146,7 @@
   },
   "entity": {
     "sensor": {
+      "forecast_tomorrow": { "name": "PV-Ertrag morgen" },
       "inverter_efficiency": {
         "name": "Wechselrichter-Wirkungsgrad"
       },

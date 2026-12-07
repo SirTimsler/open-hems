@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0
+
+- Added normally open and normally closed polarity for utility lockout and binary inputs.
+- Added multiple PV forecast sources, automatic Forecast.Solar mapping and tomorrow's forecast.
+- Added tomorrow's hourly power forecast when the Forecast.Solar action is available.
+
 ## 0.8.0
 
 - Added a Fronius battery profile that alternates PV-only charging and household discharge using two configurable state-of-charge limits.

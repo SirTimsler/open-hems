@@ -15,6 +15,7 @@ from .const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SIGN,
     CONF_BATTERY_SOC,
+    CONF_EW_ACTIVE_ON,
     CONF_EW_LOAD_POWER,
     CONF_EW_LOCK,
     CONF_EW_MIN_SOC,
@@ -115,6 +116,7 @@ _SCHEMA = vol.Schema(
         ): _number_selector(5, 240, 5, "min"),
         vol.Required(CONF_NOTIFY_ENABLED, default=True): bool,
         vol.Optional(CONF_EW_LOCK): _BINARY_SENSOR,
+        vol.Optional(CONF_EW_ACTIVE_ON, default=True): bool,
         vol.Required(
             CONF_EW_LOAD_POWER, default=DEFAULT_EW_LOAD_POWER
         ): _number_selector(100, 30000, 100, "W"),

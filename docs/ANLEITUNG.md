@@ -14,7 +14,7 @@ Für eine manuelle Installation kopiere `custom_components/open_hems` aus dem Re
 
 Bestehende Konfigurationseinträge werden automatisch migriert. Für Änderungen an Eingängen und Schwellenwerten wähle im Menü der Integration **Neu konfigurieren**.
 
-**Update von 0.2.** Falls der frühere LOGO!-Schaltpfad eingerichtet ist, prüfe vor dem Update das damalige Freigabebit und die zugehörigen Home-Assistant-Automationen. Die Konfigurationsmigration entfernt den Schaltaktor aus Open HEMS. Ein gesetztes Bit in der LOGO! muss an der Anlage geprüft werden.
+**Update von 0.2.** Falls der frühere externe Schaltpfad eingerichtet ist, prüfe vor dem Update das damalige Freigabebit und die zugehörigen Home-Assistant-Automationen. Die Konfigurationsmigration entfernt den Schaltaktor aus Open HEMS.
 
 ## Systemübersicht
 
@@ -42,7 +42,7 @@ Die Rückmeldung beruht auf dem Zustand der zugeordneten Home-Assistant-Entität
 | Batterieleistung | Bei Anlagen mit Speicher die momentane Batterieleistung in W oder kW zuordnen. Vorzeichen so einstellen, dass Entladung positiv erscheint. |
 | Batterie-Ladezustand | Optional in Prozent. Wird bei der EW-Diagnose berücksichtigt, wenn ausgewählt. |
 | PV-Prognose | Optional. Momentane prognostizierte Leistung in W oder kW und erwarteter Ertrag für den Rest des Tages in Wh oder kWh. |
-| EW-Sperre | Optionaler Home-Assistant-`binary_sensor`, zum Beispiel ein LOGO!-Signal aus der Modbus-Integration. `on` bedeutet gesperrt. |
+| EW-Sperre | Optionaler Home-Assistant-`binary_sensor`. Bei **Schliesser** ist die Sperre mit `on` aktiv, bei **Öffner** mit `off`. |
 
 Ohne zugeordnete Batterie-Entitäten geht Open HEMS von einer Anlage ohne Speicher aus. Für Quellen ohne Einheit nimmt die Integration je nach Feld W, Prozent oder kWh an. Die Live-Quellen müssen spätestens alle 120 Sekunden erneut an Home Assistant melden, auch wenn der Wert gleich bleibt. Prognosewerte gelten bis zu zwei Stunden. Fehlen aktuelle oder plausible Werte, zeigt Home Assistant bei den abhängigen Messentitäten `unavailable` an.
 

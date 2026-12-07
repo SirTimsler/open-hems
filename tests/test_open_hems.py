@@ -15,7 +15,7 @@ import voluptuous as vol
 from homeassistant import bootstrap, loader
 from homeassistant.components import frontend, persistent_notification
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant, SupportsResponse, callback
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import entity_registry
 from homeassistant.util import dt as dt_util
@@ -32,7 +32,7 @@ from custom_components.open_hems.overview import (
 )
 from custom_components.open_hems.settings import _snapshot, _validated, websocket_save
 from custom_components.open_hems.tariff_source import TariffSource
-from custom_components.open_hems.workspace import utility_blocks, weekly_slots
+from custom_components.open_hems.workspace import decide, utility_blocks, weekly_slots
 
 _BASE_DATA = {
     "pv_power_entity": "sensor.test_pv",
@@ -165,6 +165,160 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         entry = result["result"]
         self.assertEqual(entry.state, ConfigEntryState.LOADED)
         return entry
+
+    async def test_contact_polarity_applies_to_ew_rules_and_load_requests(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        request = "binary_sensor.test_request"
+        self.hass.states.async_set(request, "off")
+        draft = _snapshot(entry)
+        draft["data"]["ew_active_on"] = False
+        draft["options"]["workspace"] = {
+            "points": [
+                {
+                    "id": "request",
+                    "name": "Request",
+                    "kind": "input",
+                    "entity": request,
+                    "active_on": False,
+                },
+            ],
+            "ew_mode": "mandatory",
+        }
+        core, options = _validated(entry, draft, [])
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        self.assertFalse(coordinator.data["ew_lock_active"])
+        self.hass.states.async_set("binary_sensor.test_lock", "off")
+        await coordinator.async_refresh()
+        self.assertTrue(coordinator.data["ew_lock_active"])
+        self.hass.states.async_set("binary_sensor.test_lock", "unavailable")
+        await coordinator.async_refresh()
+        self.assertIsNone(coordinator.data["ew_lock_active"])
+        self.assertTrue(utility_blocks(coordinator.load.workspace, 0, True, None))
+
+        workspace = {
+            **coordinator.load.workspace,
+            "rules": [
+                {
+                    "load": "heater",
+                    "name": "Heat",
+                    "enabled": True,
+                    "priority": 1,
+                    "action": "on",
+                    "conditions": [
+                        {
+                            "source": "entity",
+                            "entity": request,
+                            "op": "eq",
+                            "value": "on",
+                        }
+                    ],
+                }
+            ],
+        }
+        now = dt_util.utcnow()
+        load = {"id": "heater", "request": request}
+        self.assertEqual(
+            decide(self.hass, workspace, load, now, now, None, False).action, "on"
+        )
+        snapshot = overview_snapshot(coordinator, now)
+        rows = [row for group in snapshot["groups"].values() for row in group]
+        self.assertEqual(
+            next(row["value"] for row in rows if row.get("entity") == request), "on"
+        )
+        self.hass.states.async_set(request, "on")
+        self.assertEqual(
+            decide(self.hass, workspace, load, now, now, None, False).reason,
+            "missing_request",
+        )
+        self.hass.states.async_set(request, "unavailable")
+        self.assertEqual(
+            decide(self.hass, workspace, load, now, now, None, False).reason,
+            "missing_request",
+        )
+
+    async def test_forecast_solar_combines_existing_entries_and_tomorrow_hours(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        registry = entity_registry.async_get(self.hass)
+        tomorrow = (dt_util.now() + timedelta(days=1)).replace(
+            hour=12, minute=0, second=0, microsecond=0
+        )
+        queries = []
+
+        async def get_forecast(call):
+            source = call.data["config_entry"]
+            queries.append(source)
+            wh = 1000 if source == "northeast" else 2200
+            return {"wh_period": {tomorrow.isoformat(): wh}}
+
+        self.hass.services.async_register(
+            "forecast_solar",
+            "get_forecast",
+            get_forecast,
+            supports_response=SupportsResponse.ONLY,
+        )
+        forecasts = [
+            {"id": "no", "name": "NO", "entry": "northeast"},
+            {"id": "sw", "name": "SW", "entry": "southwest"},
+        ]
+        registered = {}
+        for source, values in (
+            ("northeast", (900, 7000, 10000)),
+            ("southwest", (1200, 9000, 14000)),
+        ):
+            for key, value, unit in zip(
+                (
+                    "power_production_now",
+                    "energy_production_today_remaining",
+                    "energy_production_tomorrow",
+                ),
+                values,
+                ("W", "Wh", "Wh"),
+                strict=True,
+            ):
+                entity = registry.async_get_or_create(
+                    "sensor",
+                    "forecast_solar",
+                    f"{source}_{key}",
+                    suggested_object_id=f"{source}_{key}",
+                ).entity_id
+                registered[source, key] = entity
+                self.hass.states.async_set(entity, value, {"unit_of_measurement": unit})
+
+        draft = _snapshot(entry)
+        draft["options"]["workspace"] = {"forecasts": forecasts}
+        core, options = _validated(entry, draft, [], self.hass)
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        self.assertEqual(coordinator.data["forecast_power_now"], 2100)
+        self.assertEqual(coordinator.data["forecast_remaining_today"], 16)
+        self.assertEqual(coordinator.data["forecast_tomorrow"], 24)
+        self.assertEqual(
+            coordinator.forecast.hourly_tomorrow,
+            [{"start": tomorrow.isoformat(), "power_w": 3200}],
+        )
+        await coordinator.async_refresh()
+        self.assertCountEqual(queries, ["northeast", "southwest"])
+        self.hass.states.async_set(
+            registered["southwest", "energy_production_tomorrow"], "unavailable"
+        )
+        await coordinator.async_refresh()
+        self.assertIsNone(coordinator.data["forecast_tomorrow"])
+        self.assertEqual(coordinator.forecast.hourly_tomorrow, [])
+
+        forecasts.append(
+            {
+                "id": "duplicate",
+                "name": "Duplicate",
+                "power": registered["northeast", "power_production_now"],
+            }
+        )
+        with self.assertRaisesRegex(vol.Invalid, "mehreren Quellen"):
+            _validated(entry, draft, [], self.hass)
 
     def get_state(self, entry, domain, key):
         registry = entity_registry.async_get(self.hass)

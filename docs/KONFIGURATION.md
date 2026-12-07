@@ -9,6 +9,7 @@
 | **Regeln** | Lasten schalten und Geräteabläufe mit Schaltern, Zahlenwerten, Auswahloptionen und Tasten einrichten. Bedingungen können Entitäten, den aktuellen Preis, das Tariffenster und die lokale Uhrzeit vergleichen. |
 | **Lasten** | Verbraucher benennen, gruppieren und den Freigabeschalter zuordnen. Regelart, Stromgrenzen, Mindestzeiten und vorübergehende Handvorgabe einstellen. |
 | **Messungen** | Sensoren für Energie, Leistung und weitere Messgrössen zuordnen, benennen und gruppieren. |
+| **PV-Prognosen** | Forecast.Solar-Einträge oder einzelne Prognosesensoren zuordnen und kombinieren. |
 | **Wirkungsgrad** | Mehrere Berechnungen für Wechselrichter, Batterien oder Heizgeräte anlegen. |
 | **Batterie** | Lade- und Entladegrenzen, PV-Freigabe und Fronius-Entitäten zuordnen. |
 | **Eingänge** | EW-Signal, Freigaben und weitere Signale zuordnen, benennen und gruppieren. |
@@ -16,6 +17,18 @@
 | **Stromtarife** | HTTPS-API testen, einen vorhandenen Tarifsensor wählen oder einen eigenen Wochentarif erfassen. |
 
 Unter **Messungen**, **Eingänge** und **Ausgänge** kannst du eine bereits verwendete Entität direkt aus der Liste übernehmen und ihr einen Anzeigenamen und eine Gruppe geben. Verwendet eine Last oder Berechnung dieselbe Entität, erscheint sie mit ihrer Funktion in der Gruppe. Die Übersicht zeigt den letzten Befehl, den gemeldeten Zustand und den Grund für die Entscheidung. Die letzten Entscheidungen sind bis zum Neustart oder Neuladen in der Ansicht verfügbar.
+
+## Kontaktart der Eingänge
+
+Wähle unter **Eingänge** beim EW-Signal und bei weiteren binären Eingängen **Schliesser (aktiv bei Ein)** oder **Öffner (aktiv bei Aus)**. In der Übersicht steht der ausgewertete Zustand. Regeln mit dem Zielwert `on` und Freigabeanforderungen beziehen sich auf diesen aktiven Zustand. Zahlenwerte und Ausgänge behalten ihren gemeldeten Wert. Bestehende Eingänge verwenden standardmässig die bisherige Schliesser-Logik.
+
+## PV-Prognosen
+
+Unter **PV-Prognosen → PV-Prognose hinzufügen** kannst du pro Anlage einen bestehenden **Forecast.Solar-Eintrag** wählen. Die zugehörigen Sensoren für aktuelle Leistung, heutigen Restertrag und morgigen Ertrag werden automatisch zugeordnet. Falls Forecast.Solar Nordost und Südwest in zwei Einträgen bereitstellt, wähle beide. Enthält ein Eintrag bereits beide Dachflächen, genügt dieser eine Eintrag. Erfasse jede Fläche einmal.
+
+Für andere Quellen kannst du **Einzelne Sensoren** auswählen. Open HEMS summiert die momentane Leistung in W sowie den Restertrag heute und den Ertrag morgen in kWh. Fällt ein Sensor aus, der zur jeweiligen Summe gehört, wird diese als nicht verfügbar angezeigt. Bisherige Prognosesensoren erscheinen beim Öffnen der Konfiguration unter **Bestehende PV-Prognose** und werden beim Speichern übernommen.
+
+Unterstützt die Forecast.Solar-Integration die Aktion `forecast_solar.get_forecast` und sind alle Prognosequellen Forecast.Solar-Einträge, enthält der Sensor **PV-Ertrag morgen** im Attribut `hourly_forecast` zusätzlich die mittlere Prognoseleistung pro Stunde in W. Dafür sind weder eine zusätzliche Automation noch ein eigener API-Schlüssel in Open HEMS nötig. [Forecast.Solar-Aktion](https://www.home-assistant.io/actions/forecast_solar.get_forecast/)
 
 ## Prioritäten und Vorschau
 

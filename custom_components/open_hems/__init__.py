@@ -36,7 +36,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if config.get("ew_auto_override") or config.get("ew_override_actuator_entity"):
             _LOGGER.warning(
                 "EW switching from Open HEMS v0.2 has been retired. Verify the "
-                "former PV request is cleared on the LOGO! and review legacy automations."
+                "former PV request is cleared at the installation and review legacy automations."
             )
         hass.config_entries.async_update_entry(
             entry,

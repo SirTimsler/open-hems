@@ -15,8 +15,6 @@ from .const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_EW_LOCK,
-    CONF_FORECAST_POWER,
-    CONF_FORECAST_REMAINING,
     CONF_GRID_POWER,
     CONF_PV_POWER,
     DOMAIN,
@@ -27,8 +25,9 @@ from .coordinator import OpenHemsCoordinator
 from .efficiency_monitor import HEATING_SOURCE_AGE, INVERTER_SOURCE_AGE
 from .load_controller import CURRENT_SOURCE_AGE, CURRENT_UNITS, LoadCommand
 from .load_management import price_slots
-from .readings import ENERGY_TO_KWH, PERCENT, POWER_TO_WATTS, number
+from .readings import ENERGY_TO_KWH, PERCENT, POWER_TO_WATTS, input_state, number
 from .settings import async_register_settings
+from .solar_forecast import FORECAST_METRICS
 from .tariff_source import TARIFF_SOURCE_AGE
 from .workspace import FREQUENCY_UNITS, VOLTAGE_UNITS
 
@@ -128,6 +127,10 @@ def overview_snapshot(
             return
         state = coordinator.hass.states.get(entity_id)
         value = state.state if state is not None else None
+        if role in {"utility_lock", "request", "input"}:
+            value = input_state(
+                value, workspace["input_polarities"].get(entity_id, True)
+            )
         numeric = (
             number(state, units, minimum=minimum, maximum=maximum)
             if units is not None
@@ -203,22 +206,32 @@ def overview_snapshot(
         minimum=0,
         maximum=100,
     )
-    point(
-        "energy",
-        "forecast_power",
-        config.get(CONF_FORECAST_POWER),
-        age=MAX_FORECAST_AGE,
-        units=POWER_TO_WATTS,
-        minimum=0,
-    )
-    point(
-        "energy",
-        "forecast_remaining",
-        config.get(CONF_FORECAST_REMAINING),
-        age=MAX_FORECAST_AGE,
-        units=ENERGY_TO_KWH,
-        minimum=0,
-    )
+    for source in coordinator.forecast.sources:
+        for field, entity_id in coordinator.forecast.entities(source).items():
+            point(
+                "energy",
+                f"forecast_{field}",
+                entity_id,
+                age=MAX_FORECAST_AGE,
+                units=FORECAST_METRICS[field][1],
+                minimum=0,
+            )
+    if any(
+        "entry" in source or "tomorrow" in source
+        for source in coordinator.forecast.sources
+    ):
+        tomorrow = (coordinator.data or {}).get("forecast_tomorrow")
+        groups.setdefault("energy", []).append(
+            {
+                "role": "forecast_tomorrow_total",
+                "virtual": True,
+                "value": round(tomorrow, 2)
+                if isinstance(tomorrow, (int, float))
+                else None,
+                "unit": "kWh",
+                "status": "calculated" if tomorrow is not None else "unavailable",
+            }
+        )
     point("energy", "utility_lock", config.get(CONF_EW_LOCK), binary=True)
 
     for phase, entity_id in load.phases.items():

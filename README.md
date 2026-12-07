@@ -2,7 +2,7 @@
 
 <img src="custom_components/open_hems/brand/icon.png" width="96" height="96" alt="Open HEMS icon">
 
-Open HEMS is a Home Assistant integration for monitoring solar generation, battery power and grid flow. It recommends when to start a washing machine based on measured PV surplus and can display a utility lockout signal from a Siemens LOGO! 8. It also monitors per-phase current at the service entrance and controls flexible loads and EV charging based on available current and electricity prices.
+Open HEMS is a Home Assistant integration for monitoring solar generation, battery power and grid flow. It recommends when to start a washing machine based on measured PV surplus and can display a utility lockout signal from a binary Home Assistant entity. It also monitors per-phase current at the service entrance and controls flexible loads and EV charging based on available current and electricity prices.
 
 [Deutsche Anleitung](docs/ANLEITUNG.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
@@ -24,7 +24,7 @@ Open **Open HEMS** in the Home Assistant sidebar using an administrator account.
 
 ## Configure in the sidebar
 
-Open **Open HEMS → Configuration** to set up the service entrance, rules, loads, measurement points, battery charging, efficiency profiles, inputs, outputs and electricity tariffs. Equipment groups are reflected in the overview. Per-phase control requires explicit confirmation of the physical phase mapping. See the [German configuration guide](docs/KONFIGURATION.md).
+Open **Open HEMS → Configuration** to set up the service entrance, rules, loads, measurement points, PV forecasts, battery charging, efficiency profiles, inputs, outputs and electricity tariffs. Equipment groups are reflected in the overview. Per-phase control requires explicit confirmation of the physical phase mapping. See the [German configuration guide](docs/KONFIGURATION.md).
 
 ## Configure your inputs
 
@@ -35,7 +35,7 @@ Open **Open HEMS → Configuration** to set up the service entrance, rules, load
 | Battery power | For installations with a battery, select signed battery power in W or kW. Set the sign option so that positive means discharge. |
 | Battery state of charge | Percentage for battery charging control and optional utility lockout diagnostics. |
 | PV forecast | Optional forecast power for the current interval in W or kW and forecast energy remaining today in Wh or kWh. |
-| Utility lockout | Optional binary sensor such as a LOGO! 8 input exposed through a Home Assistant Modbus integration. `on` means locked. |
+| Utility lockout | Optional binary sensor. A normally open contact reports `on` when locked, and a normally closed contact reports `off` when locked. |
 
 A source integration supplies the entities. Open HEMS uses their most recently reported state. The live sensors and lockout input must report at least every 120 seconds, including when their value stays constant. The forecast has a two-hour freshness limit. With neither battery sensor configured, Open HEMS assumes the installation has no battery. To change inputs, use **Reconfigure** in the integration menu.
 
@@ -44,6 +44,10 @@ A source integration supplies the entities. Open HEMS uses their most recently r
 The washing machine recommendation turns on after the configured continuous period with sufficient **measured** surplus. Open HEMS creates the optional notification in Home Assistant and dismisses it when the window closes. Both transitions emit `open_hems_advisory` for automations. Events include the entry ID, the load `washing_machine` and the boolean `recommended`.
 
 The utility lockout input and surplus window are read-only diagnostics. The displayed progress describes the measurement window. Any decision about how to use or modify the load release belongs with the grid operator and the installation owner. See the [German guide](docs/ANLEITUNG.md) for the Swiss references.
+
+## PV forecasts
+
+Open **PV-Prognosen** in the Open HEMS configuration. Add each existing Forecast.Solar entry or select forecast sensors manually. The integration sums all assigned sources for current power, remaining yield today and tomorrow's yield. Together with existing Forecast.Solar entries that support the forecast action, tomorrow's yield sensor also exposes hourly average power. See the [German configuration guide](docs/KONFIGURATION.md#pv-prognosen).
 
 ## Efficiency
 
@@ -61,7 +65,7 @@ Select a tariff sensor or a JSON tariff API to see the current price and plan a 
 
 ## Upgrade from 0.2
 
-The integration migrates existing entries and keeps registered entity IDs. If version 0.2 was connected to a LOGO! switching path, check the former request bit and related automations at the installation before upgrading. An already latched request on the LOGO! requires attention there. The old override permission reads `off` and the old active and release-progress indicators read `unavailable`.
+The integration migrates existing entries and keeps registered entity IDs. If version 0.2 was connected to an external switching path, check the former request bit and related automations at the installation before upgrading. The old override permission reads `off` and the old active and release-progress indicators read `unavailable`.
 
 ## Roadmap
 

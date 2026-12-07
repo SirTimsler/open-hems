@@ -24,6 +24,7 @@ from .config_flow import (
 )
 from .const import DOMAIN
 from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX
+from .solar_forecast import SolarForecast, forecast_entries
 from .tariff_source import async_fetch_prices
 from .workspace import (
     PHASE_WARNING,
@@ -63,13 +64,14 @@ def _revision(entry: ConfigEntry) -> str:
     return sha256(encoded.encode()).hexdigest()
 
 
-def _snapshot(entry: ConfigEntry) -> dict:
+def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
     return {
         "title": entry.title,
         "revision": _revision(entry),
         "data": deepcopy(dict(entry.data)),
         "options": deepcopy(dict(entry.options)),
         "phase_warning": PHASE_WARNING,
+        "forecast_solar_entries": forecast_entries(hass) if hass else [],
     }
 
 
@@ -87,7 +89,10 @@ def _phase_mapping(load: dict, grid: dict, voltage: dict) -> tuple:
 
 
 def _validated(
-    entry: ConfigEntry, body: dict, confirmations: list[str]
+    entry: ConfigEntry,
+    body: dict,
+    confirmations: list[str],
+    hass: HomeAssistant | None = None,
 ) -> tuple[dict, dict]:
     core = {**entry.data, **_CORE_SCHEMA(body["data"])}
     for key in _CORE_SCHEMA.schema:
@@ -100,6 +105,19 @@ def _validated(
     sections = _EFFICIENCY_SCHEMA(configured)
     options = {**entry.options, **sections}
     workspace = validate_workspace(raw_options.get(WORKSPACE, {}), options)
+    forecasts = workspace["forecasts"]
+    if hass and forecasts:
+        configured = SolarForecast(hass, core, forecasts)
+        sources = [
+            entity
+            for source in forecasts
+            for entity in configured.entities(source).values()
+            if entity is not None
+        ]
+        if len(sources) != len(set(sources)):
+            raise vol.Invalid(
+                "PV-Prognosen: Dieselbe Entität ist in mehreren Quellen enthalten"
+            )
     validate_battery_sources(workspace["battery_cycle"], core)
     tariff = options[TARIFF]
     mode = workspace["tariff_mode"]
@@ -170,7 +188,7 @@ def websocket_get(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
 ) -> None:
     if coordinator := _coordinator(hass, connection, msg):
-        connection.send_result(msg["id"], _snapshot(coordinator.entry))
+        connection.send_result(msg["id"], _snapshot(coordinator.entry, hass))
 
 
 @websocket_api.websocket_command(
@@ -195,7 +213,7 @@ async def websocket_save(
             return
         try:
             core, options = _validated(
-                entry, msg["configuration"], msg["confirmations"]
+                entry, msg["configuration"], msg["confirmations"], hass
             )
         except (ValueError, TypeError, KeyError, vol.Invalid) as exc:
             connection.send_error(msg["id"], "invalid_config", str(exc))
@@ -215,7 +233,7 @@ async def websocket_save(
                 "Open HEMS konnte die Konfiguration nicht laden. Die vorherige Konfiguration wurde gespeichert.",
             )
             return
-        connection.send_result(msg["id"], _snapshot(entry))
+        connection.send_result(msg["id"], _snapshot(entry, hass))
 
 
 @websocket_api.websocket_command({"type": _PREVIEW, **_CONFIG_MESSAGE})
@@ -229,7 +247,7 @@ def websocket_preview(
         return
     try:
         _core, options = _validated(
-            coordinator.entry, msg["configuration"], msg["confirmations"]
+            coordinator.entry, msg["configuration"], msg["confirmations"], hass
         )
     except (ValueError, TypeError, KeyError, vol.Invalid) as exc:
         connection.send_error(msg["id"], "invalid_config", str(exc))

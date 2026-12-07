@@ -55,7 +55,7 @@ def plan_device_rules(
         )
         if not rule["enabled"]:
             reason = "device_rule_disabled"
-        elif not matches_conditions(hass, rule, now, local, price, window):
+        elif not matches_conditions(hass, config, rule, now, local, price, window):
             reason = "device_rule_no_match"
         elif grid_block:
             reason = grid_block
