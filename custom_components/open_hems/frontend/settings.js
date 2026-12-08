@@ -746,6 +746,7 @@ export class OpenHemsSettings extends HTMLElement {
 
   batteryCycle() {
     const cycle = this.work.battery_cycle;
+    const thresholds = cycle.pv_release !== "none";
     return [
       el("p", "Open HEMS lädt bis zur oberen Grenze. Danach versorgt die Batterie den Hausverbrauch bis zur unteren Grenze."),
       this.box("Steuerung",
@@ -754,18 +755,22 @@ export class OpenHemsSettings extends HTMLElement {
           this.field("Fronius Betriebsart", cycle, "mode_entity", "entity", {domains: ["select"]}),
           this.field("Fronius Netzladefreigabe", cycle, "grid_charge_switch", "entity", {domains: ["switch"]}),
         ),
-        el("p", "PV-Leistung und Ladezustand stammen aus Messungen. Für die Überschussschwelle braucht Open HEMS dort auch Netz- und Batterieleistung."),
+        el("p", "Open HEMS schaltet vor der Ladefreigabe die Netzladung aus und prüft die Rückmeldung von Fronius."),
       ),
       this.box("Ladezustand", this.fields(
         this.field("Laden bis (%)", cycle, "upper_soc", "number", {default: 80, min: 0, max: 100}),
         this.field("Entladen bis (%)", cycle, "lower_soc", "number", {default: 35, min: 0, max: 100}),
       )),
-      this.box("PV-Freigabe", this.fields(
-        this.field("Mindest-PV-Überschuss (W)", cycle, "min_surplus_w", "number", {min: 1}),
-        this.field("Mindest-PV-Leistung (W)", cycle, "min_pv_w", "number", {min: 1}),
-        this.field("Schwellen verknüpfen", cycle, "combination", [["all", "Beide (UND)"], ["any", "Mindestens eine (ODER)"]], {default: "all"}),
-        this.field("PV-Freigabe stabil für (s)", cycle, "stability_seconds", "number", {default: 30, min: 0, max: 3600}),
-      ), el("p", "Diese Wattwerte bestimmen, ab wann Open HEMS das Laden freigibt. Die Ladeleistung regelt der Wechselrichter. Leere Schwellenfelder werden übersprungen.")),
+      this.box("PV-Freigabe",
+        this.field("Zusätzliche PV-Freigabe", cycle, "pv_release", [["thresholds", "Nach PV-Schwellen"], ["none", "Ohne zusätzliche Freigabe"]], {default: "thresholds", render: true}),
+        ...(thresholds ? [this.fields(
+          this.field("Mindest-PV-Überschuss (W)", cycle, "min_surplus_w", "number", {min: 1}),
+          this.field("Mindest-PV-Leistung (W)", cycle, "min_pv_w", "number", {min: 1}),
+          this.field("Schwellen verknüpfen", cycle, "combination", [["all", "Beide (UND)"], ["any", "Mindestens eine (ODER)"]], {default: "all"}),
+          this.field("PV-Freigabe stabil für (s)", cycle, "stability_seconds", "number", {default: 30, min: 0, max: 3600}),
+        ), el("p", "Die Wattwerte sind Startschwellen. Ordne unter Messungen die PV-Leistung und für den Überschuss zusätzlich die Netz- und Batterieleistung zu.")]
+          : [el("p", "Der Wechselrichter lädt in der Ladephase, sobald PV-Energie verfügbar ist. Als Messwert für den Zyklus genügt der Ladezustand.")]),
+      ),
       this.advanced("Priorität",
         this.field("Priorität der Batteriesteuerung", cycle, "priority", "number", {default: 0, min: -10000, max: 10000, step: 1}),
       ),

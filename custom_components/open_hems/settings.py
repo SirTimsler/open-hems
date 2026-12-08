@@ -39,7 +39,13 @@ _READ = "open_hems/settings"
 _SAVE = "open_hems/settings/save"
 _PREVIEW = "open_hems/settings/preview"
 _API_TEST = "open_hems/settings/test_tariff"
-_BATTERY_PV_SETTINGS = {"min_pv_w", "min_surplus_w", "combination", "stability_seconds"}
+_BATTERY_PV_SETTINGS = {
+    "pv_release",
+    "min_pv_w",
+    "min_surplus_w",
+    "combination",
+    "stability_seconds",
+}
 
 
 @callback

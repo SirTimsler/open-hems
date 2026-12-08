@@ -72,13 +72,14 @@ class CycleState:
             for key, value in (("min_pv_w", pv), ("min_surplus_w", surplus))
             if key in config
         ]
-        qualifies = bool(
+        use_thresholds = config.get("pv_release") != "none"
+        qualifies = not use_thresholds or bool(
             pv is not None
             and pv > 0
             and checks
             and (all(checks) if config["combination"] == "all" else any(checks))
         )
-        duration = config["stability_seconds"]
+        duration = config["stability_seconds"] if use_thresholds else 0
         if qualifies and keep_charging:
             self.stable = SustainedCondition(since=now - duration, last_sample=now)
         progress = self.stable.progress(
@@ -158,24 +159,28 @@ class BatteryCycle:
             minimum=0,
             maximum=100,
         )
-        pv = number(
-            reading(hass, core.get(CONF_PV_POWER), now, _POWER_MAX_AGE),
-            POWER_TO_WATTS,
-            minimum=0,
-        )
-        grid = number(
-            reading(hass, core.get(CONF_GRID_POWER), now, _POWER_MAX_AGE),
-            POWER_TO_WATTS,
-        )
-        battery = number(
-            reading(hass, core.get(CONF_BATTERY_POWER), now, _POWER_MAX_AGE),
-            POWER_TO_WATTS,
-        )
-        self.surplus = pv_surplus(
-            pv,
-            self._signed(grid, core.get(CONF_GRID_SIGN, True)),
-            self._signed(battery, core.get(CONF_BATTERY_SIGN, True)),
-        )
+        pv = None
+        self.surplus = None
+        if self.config.get("pv_release") != "none":
+            pv = number(
+                reading(hass, core.get(CONF_PV_POWER), now, _POWER_MAX_AGE),
+                POWER_TO_WATTS,
+                minimum=0,
+            )
+            if "min_surplus_w" in self.config:
+                grid = number(
+                    reading(hass, core.get(CONF_GRID_POWER), now, _POWER_MAX_AGE),
+                    POWER_TO_WATTS,
+                )
+                battery = number(
+                    reading(hass, core.get(CONF_BATTERY_POWER), now, _POWER_MAX_AGE),
+                    POWER_TO_WATTS,
+                )
+                self.surplus = pv_surplus(
+                    pv,
+                    self._signed(grid, core.get(CONF_GRID_SIGN, True)),
+                    self._signed(battery, core.get(CONF_BATTERY_SIGN, True)),
+                )
         blocked = (
             "battery_grid_measurement_missing"
             if grid_block == "missing_measurement"

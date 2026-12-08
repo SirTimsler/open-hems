@@ -445,7 +445,7 @@ def overview_snapshot(
                 "command_status": cycle.command_status,
             }
         )
-        if "min_surplus_w" in cycle.config:
+        if cycle.config.get("pv_release") != "none" and "min_surplus_w" in cycle.config:
             groups["battery_cycle"].append(
                 {
                     "role": "battery_available_pv",

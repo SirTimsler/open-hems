@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.6
+
+- Allow the battery to repeat its SoC cycle without additional PV thresholds while keeping grid charging blocked.
+
 ## 0.9.5
 
 - Apply PV charging threshold changes without reloading the integration or stopping an active charge that still meets the conditions.

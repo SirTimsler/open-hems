@@ -197,6 +197,9 @@ _BATTERY_CYCLE = vol.Schema(
         vol.Optional("grid_charge_switch"): _SWITCH,
         vol.Optional("upper_soc", default=80): bounded(0, 100),
         vol.Optional("lower_soc", default=35): bounded(0, 100),
+        vol.Optional("pv_release", default="thresholds"): vol.In(
+            ("thresholds", "none")
+        ),
         vol.Optional("min_pv_w"): bounded(1, 1000000),
         vol.Optional("min_surplus_w"): bounded(1, 1000000),
         vol.Optional("combination", default="all"): vol.In(("all", "any")),
@@ -433,7 +436,9 @@ def validate_workspace(raw: dict, options: dict) -> dict:
             raise vol.Invalid(
                 "Batterie: Die untere Ladezustandsgrenze muss kleiner als die obere sein"
             )
-        if not (cycle.get("min_pv_w") or cycle.get("min_surplus_w")):
+        if cycle["pv_release"] == "thresholds" and not (
+            cycle.get("min_pv_w") or cycle.get("min_surplus_w")
+        ):
             raise vol.Invalid("Batterie: Mindestens eine PV-Schwelle setzen")
         if cycle["grid_charge_switch"] in used_outputs:
             raise vol.Invalid(
@@ -496,7 +501,11 @@ def validate_workspace(raw: dict, options: dict) -> dict:
 def validate_battery_sources(cycle: dict, core: dict) -> None:
     if not cycle.get("enabled"):
         return
-    required = [CONF_PV_POWER, CONF_BATTERY_SOC]
+    if not core.get(CONF_BATTERY_SOC):
+        raise vol.Invalid("Batterie: Unter Messungen den Ladezustand zuordnen")
+    if cycle.get("pv_release") == "none":
+        return
+    required = [CONF_PV_POWER]
     if cycle.get("min_surplus_w"):
         required.extend((CONF_GRID_POWER, CONF_BATTERY_POWER))
     if not all(core.get(key) for key in required):

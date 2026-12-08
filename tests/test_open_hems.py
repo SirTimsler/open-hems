@@ -78,6 +78,9 @@ class EnergyCalculationsTest(unittest.TestCase):
         self.assertEqual(step(50, 35, surplus=0), "charge_only")
         self.assertEqual(step(55, 40, pv=700, surplus=500), "charge_only")
         self.assertEqual(step(60, 40, pv=None, surplus=None), "hold")
+        self.assertEqual(step(65, 80), "discharge_only")
+        self.assertEqual(step(70, 35), "charge_only")
+        self.assertEqual(step(75, 80), "discharge_only")
 
     def test_battery_surplus_counts_its_own_charging_and_excludes_its_export(self):
         self.assertEqual(pv_surplus(2500, 0, -700), 700)
@@ -1580,6 +1583,36 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             await save(min_surplus_w=750)
             self.assertEqual(cycle.status, "battery_pv_stabilizing")
             self.assertEqual(calls, ["hold"])
+
+            for entity in ("sensor.test_pv", "sensor.test_grid", "sensor.test_battery"):
+                self.hass.states.async_remove(entity)
+            await save(pv_release="none")
+            self.assertEqual(cycle.status, "battery_charging")
+            self.assertEqual(calls, ["hold", "charge_only"])
+            self.assertEqual(cycle.config["min_surplus_w"], 750)
+
+            draft = _snapshot(entry)
+            for key in ("pv_power_entity", "grid_power_entity", "battery_power_entity"):
+                draft["data"].pop(key)
+            draft["options"]["workspace"]["battery_cycle"].pop("min_surplus_w")
+            _validated(entry, draft, [])
+
+            async def tick(soc):
+                self.hass.states.async_set(
+                    "sensor.test_soc", soc, {"unit_of_measurement": "%"}
+                )
+                await active.load.async_update(dt_util.utcnow())
+                if task := cycle._task:
+                    await task
+
+            for soc in (80, 52, 35, 53, 80, 35):
+                await tick(soc)
+            self.assertEqual(calls[2:], ["discharge_only", "charge_only"] * 2)
+
+            self.hass.states.async_set(grid_charge, "unavailable")
+            await tick(45)
+            self.assertEqual(cycle.status, "battery_grid_charge_unavailable")
+            self.assertEqual(calls[-1], "hold")
 
     async def test_device_sequence_checks_targets_and_stops_during_slow_write(self):
         self.set_measurements()
