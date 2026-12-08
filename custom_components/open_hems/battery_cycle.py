@@ -54,7 +54,7 @@ class CycleState:
     phase: str | None = None
     stable: SustainedCondition = field(default_factory=SustainedCondition)
 
-    def step(self, config, now, *, soc, pv, surplus, blocked=None):
+    def step(self, config, now, *, soc, pv, surplus, blocked=None, keep_charging=False):
         if soc is not None:
             if soc >= config["upper_soc"]:
                 self.phase = "discharge"
@@ -79,6 +79,8 @@ class CycleState:
             and (all(checks) if config["combination"] == "all" else any(checks))
         )
         duration = config["stability_seconds"]
+        if qualifies and keep_charging:
+            self.stable = SustainedCondition(since=now - duration, last_sample=now)
         progress = self.stable.progress(
             qualifies, now, max(1, duration), DEFAULT_UPDATE_INTERVAL * 3
         )
@@ -128,12 +130,28 @@ class BatteryCycle:
             self.state.phase = stored["phase"]
 
     def update(
-        self, now: datetime, *, block_priority: int, grid_block: str | None
+        self,
+        now: datetime,
+        *,
+        block_priority: int,
+        grid_block: str | None,
+        pv_config: dict | None = None,
     ) -> None:
         if not self.enabled:
             return
         hass = self.controller.hass
         core = self.entry.data
+        keep_charging = False
+        if pv_config is not None:
+            last_sample = self.state.stable.last_sample
+            keep_charging = (
+                self.status == "battery_charging"
+                and self.controller._state(self.mode) == "charge_only"
+                and last_sample is not None
+                and 0 <= now.timestamp() - last_sample <= DEFAULT_UPDATE_INTERVAL * 3
+            )
+            self.config = pv_config
+            self.state.stable = SustainedCondition()
         soc = number(
             reading(hass, core.get(CONF_BATTERY_SOC), now),
             PERCENT,
@@ -173,6 +191,7 @@ class BatteryCycle:
             pv=pv,
             surplus=self.surplus,
             blocked=blocked,
+            keep_charging=keep_charging,
         )
         if self.state.phase != old_phase:
             self._store.async_delay_save(self._stored_state, 1)

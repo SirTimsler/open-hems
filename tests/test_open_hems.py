@@ -1497,6 +1497,90 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 load.battery_cycle.status, "battery_grid_measurement_missing"
             )
 
+    async def test_saving_pv_thresholds_while_charging_rechecks_without_reload(self):
+        self.set_measurements(grid=-0.5)
+        pv_unit = {"unit_of_measurement": "W"}
+        self.hass.states.async_set("sensor.test_battery", -500, pv_unit)
+        self.hass.states.async_set("sensor.test_soc", 55, {"unit_of_measurement": "%"})
+        entry = await self.add_open_hems()
+        mode, grid_charge = "select.fronius_mode", "switch.fronius_grid_charge"
+        self.hass.states.async_set(
+            mode, "charge_only", {"options": ["hold", "charge_only", "discharge_only"]}
+        )
+        self.hass.states.async_set(grid_charge, "off")
+        draft = _snapshot(entry)
+        draft["data"].update(
+            battery_soc_entity="sensor.test_soc",
+            grid_positive_is_import=True,
+            battery_positive_is_discharge=True,
+        )
+        draft["options"] = {
+            "workspace": {
+                "battery_cycle": {
+                    "enabled": True,
+                    "mode_entity": mode,
+                    "grid_charge_switch": grid_charge,
+                    "min_surplus_w": 250,
+                    "stability_seconds": 0,
+                }
+            }
+        }
+        core, options = _validated(entry, draft, [])
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        active = self.hass.data[DOMAIN][entry.entry_id]
+        cycle = active.load.battery_cycle
+        calls = []
+
+        @callback
+        def select(call):
+            option = call.data["option"]
+            calls.append(option)
+            self.hass.states.async_set(
+                mode, option, self.hass.states.get(mode).attributes
+            )
+
+        self.hass.services.async_register("select", "select_option", select)
+
+        async def save(**changes):
+            draft = _snapshot(entry)
+            draft["options"]["workspace"]["battery_cycle"].update(changes)
+            connection = MagicMock()
+            await unwrap(websocket_save)(
+                self.hass,
+                connection,
+                {
+                    "id": 3,
+                    "entry": entry.entry_id,
+                    "revision": draft["revision"],
+                    "configuration": draft,
+                    "confirmations": [],
+                },
+            )
+            connection.send_error.assert_not_called()
+            connection.send_result.assert_called_once()
+            self.assertIs(self.hass.data[DOMAIN][entry.entry_id], active)
+            self.assertEqual(cycle.config, entry.options["workspace"]["battery_cycle"])
+            if task := cycle._task:
+                await task
+
+        with patch.object(
+            HomeAssistant, "is_running", new_callable=PropertyMock, return_value=True
+        ):
+            await active.load.async_update(dt_util.utcnow())
+            self.assertEqual(cycle.status, "battery_charging")
+            await save(min_surplus_w=750, stability_seconds=30)
+            self.assertEqual(cycle.status, "battery_charging")
+            self.assertEqual(calls, [])
+
+            await save(min_surplus_w=1250)
+            self.assertEqual(cycle.status, "battery_waiting_pv")
+            self.assertEqual(calls, ["hold"])
+
+            await save(min_surplus_w=750)
+            self.assertEqual(cycle.status, "battery_pv_stabilizing")
+            self.assertEqual(calls, ["hold"])
+
     async def test_device_sequence_checks_targets_and_stops_during_slow_write(self):
         self.set_measurements()
         entry = await self.add_open_hems()

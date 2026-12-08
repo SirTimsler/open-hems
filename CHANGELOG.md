@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.5
+
+- Apply PV charging threshold changes without reloading the integration or stopping an active charge that still meets the conditions.
+
 ## 0.9.4
 
 - Recheck battery-control measurements and input permissions after load commands to avoid spurious holds on newly reported data.

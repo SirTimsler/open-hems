@@ -449,12 +449,8 @@ class LoadController:
             ):
                 # Measurements and inputs can change while load commands are awaited.
                 decision_time = max(now, dt_util.utcnow())
-                device_amps, _ = self._read_currents(decision_time)
-                grid_block = self._device_grid_block(
-                    device_amps, self.phases, self.fuse
-                )
-                device_block_priority = blocked_priority(
-                    self.hass, self.workspace, decision_time
+                device_block_priority, grid_block = self._battery_and_rule_guards(
+                    decision_time
                 )
                 self.battery_cycle.update(
                     decision_time,
@@ -481,6 +477,26 @@ class LoadController:
                 "tariff_window_end": self._window[1] if self._window else None,
                 "tariff_window_active": planned,
             }
+
+    def _battery_and_rule_guards(self, now: datetime) -> tuple[int, str | None]:
+        amps, _ = self._read_currents(now)
+        return (
+            blocked_priority(self.hass, self.workspace, now),
+            self._device_grid_block(amps, self.phases, self.fuse),
+        )
+
+    async def async_apply_battery_pv_config(self, config: dict) -> bool:
+        """Re-evaluate new PV conditions without restarting the battery cycle."""
+        async with self._lock:
+            if self._closed or not self.hass.is_running:
+                return False
+            self.workspace["battery_cycle"] = config
+            now = dt_util.utcnow()
+            priority, grid_block = self._battery_and_rule_guards(now)
+            self.battery_cycle.update(
+                now, block_priority=priority, grid_block=grid_block, pv_config=config
+            )
+            return True
 
     @staticmethod
     def _device_grid_block(amps, phases, fuse):

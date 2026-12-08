@@ -39,6 +39,7 @@ _READ = "open_hems/settings"
 _SAVE = "open_hems/settings/save"
 _PREVIEW = "open_hems/settings/preview"
 _API_TEST = "open_hems/settings/test_tariff"
+_BATTERY_PV_SETTINGS = {"min_pv_w", "min_surplus_w", "combination", "stability_seconds"}
 
 
 @callback
@@ -72,6 +73,26 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
         "options": deepcopy(dict(entry.options)),
         "phase_warning": PHASE_WARNING,
         "forecast_solar_entries": forecast_entries(hass) if hass else [],
+    }
+
+
+def _only_battery_pv_changed(previous: dict, updated: dict) -> bool:
+    old_workspace = previous.get(WORKSPACE, {})
+    old_cycle = old_workspace.get("battery_cycle", {})
+    if not old_cycle.get("enabled"):
+        return False
+    new_cycle = updated[WORKSPACE]["battery_cycle"]
+    expected_cycle = {
+        key: value
+        for key, value in old_cycle.items()
+        if key not in _BATTERY_PV_SETTINGS
+    }
+    expected_cycle.update(
+        (key, new_cycle[key]) for key in new_cycle.keys() & _BATTERY_PV_SETTINGS
+    )
+    return updated == {
+        **previous,
+        WORKSPACE: {**old_workspace, "battery_cycle": expected_cycle},
     }
 
 
@@ -222,6 +243,16 @@ async def websocket_save(
         changed = hass.config_entries.async_update_entry(
             entry, data=core, options=options
         )
+        if (
+            changed
+            and core == previous_data
+            and _only_battery_pv_changed(previous_options, options)
+            and await coordinator.load.async_apply_battery_pv_config(
+                options[WORKSPACE]["battery_cycle"]
+            )
+        ):
+            connection.send_result(msg["id"], _snapshot(entry, hass))
+            return
         if changed and not await hass.config_entries.async_reload(entry.entry_id):
             hass.config_entries.async_update_entry(
                 entry, data=previous_data, options=previous_options
