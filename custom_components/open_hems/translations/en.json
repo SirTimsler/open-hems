@@ -6,7 +6,7 @@
         "title": "Set up Open HEMS",
         "description": "Select existing Home Assistant entities for energy and forecasts. Add more forecast sources under Open HEMS → Configuration → PV forecasts.",
         "data": {
-          "pv_power_entity": "PV power",
+          "pv_power_entity": "PV power per source (W or kW)",
           "grid_power_entity": "Grid power",
           "battery_power_entity": "Battery power (required for surplus calculations on systems with a battery)",
           "battery_soc_entity": "Battery state of charge (optional)",
@@ -24,7 +24,7 @@
         "title": "Configure Open HEMS",
         "description": "Select existing Home Assistant entities for energy and forecasts. Add more forecast sources under Open HEMS → Configuration → PV forecasts.",
         "data": {
-          "pv_power_entity": "PV power",
+          "pv_power_entity": "PV power per source (W or kW)",
           "grid_power_entity": "Grid power",
           "battery_power_entity": "Battery power (required for surplus calculations on systems with a battery)",
           "battery_soc_entity": "Battery state of charge (optional)",
@@ -38,6 +38,10 @@
           "notify_enabled": "Home Assistant notification for washing machine"
         }
       }
+    },
+    "error": {
+      "duplicate_pv_source": "Each PV entity can only be selected once.",
+      "invalid_pv_unit": "Select power sensors in watts or kilowatts."
     },
     "abort": {
       "reconfigure_successful": "Open HEMS configuration updated."

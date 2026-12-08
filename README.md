@@ -30,7 +30,7 @@ Open **Open HEMS → Configuration** to set up the service entrance, rules, load
 
 | Input | What to select |
 | --- | --- |
-| PV power | Instantaneous PV generation in W or kW. |
+| PV power | Add one or more instantaneous PV generation sensors in W or kW. Open HEMS uses their total. |
 | Grid power | Signed net power at the grid connection point in W or kW. Set the sign option so that positive means import. |
 | Battery power | For installations with a battery, select signed battery power in W or kW. Set the sign option so that positive means discharge. |
 | Battery state of charge | Percentage for battery charging control and efficiency measurements. |

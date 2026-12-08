@@ -20,7 +20,6 @@ from .const import (
     CONF_GRID_POWER,
     CONF_GRID_SIGN,
     CONF_NOTIFY_ENABLED,
-    CONF_PV_POWER,
     CONF_WASHER_MIN_WINDOW,
     CONF_WASHER_POWER,
     DEFAULT_EXPORT_LIMIT,
@@ -33,7 +32,7 @@ from .const import (
 from .efficiency_monitor import EfficiencyMonitor, EfficiencyValue
 from .energy import SustainedCondition, energy_balance
 from .load_controller import LoadController
-from .readings import PERCENT, POWER_TO_WATTS, number, reading
+from .readings import PERCENT, POWER_TO_WATTS, number, pv_power, reading
 from .solar_forecast import SolarForecast
 from .workspace import WORKSPACE, profile_options
 
@@ -126,11 +125,7 @@ class OpenHemsCoordinator(DataUpdateCoordinator[dict[str, EfficiencyValue | bool
         now = dt_util.utcnow()
         sample_time = monotonic()
 
-        pv = number(
-            reading(self.hass, config.get(CONF_PV_POWER), now),
-            POWER_TO_WATTS,
-            minimum=0,
-        )
+        pv = pv_power(self.hass, config, now)
         grid = number(
             reading(self.hass, config.get(CONF_GRID_POWER), now), POWER_TO_WATTS
         )

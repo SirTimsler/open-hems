@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.7
+
+- Configure multiple PV power sources for the overview, energy balance, and battery charging thresholds.
+
 ## 0.9.6
 
 - Allow the battery to repeat its SoC cycle without additional PV thresholds while keeping grid charging blocked.

@@ -8,7 +8,7 @@ from math import isfinite
 from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT
 from homeassistant.core import HomeAssistant, State
 
-from .const import MAX_SAMPLE_AGE
+from .const import CONF_PV_POWER, MAX_SAMPLE_AGE
 
 POWER_TO_WATTS = {None: 1.0, "W": 1.0, "kW": 1000.0, "MW": 1_000_000.0}
 ENERGY_TO_KWH = {None: 1.0, "Wh": 0.001, "kWh": 1.0, "MWh": 1000.0}
@@ -59,3 +59,27 @@ def number(
     if maximum is not None and value > maximum:
         return None
     return value
+
+
+def pv_sources(config) -> tuple[str, ...]:
+    """Support both the original single sensor and a list of PV sources."""
+    sources = config.get(CONF_PV_POWER)
+    if not sources:
+        return ()
+    return (sources,) if isinstance(sources, str) else tuple(sources)
+
+
+def pv_power(
+    hass: HomeAssistant, config, now: datetime, max_age: timedelta = MAX_SAMPLE_AGE
+) -> float | None:
+    """Sum PV production in watts when every configured source has reported."""
+    sources = pv_sources(config)
+    if not sources:
+        return None
+    total = 0.0
+    for entity in sources:
+        value = number(reading(hass, entity, now, max_age), POWER_TO_WATTS, minimum=0)
+        if value is None:
+            return None
+        total += value
+    return total if isfinite(total) else None

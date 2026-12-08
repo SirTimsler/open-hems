@@ -20,6 +20,8 @@ Für die Entitätsauswahl suche nach dem Anzeigenamen oder der Entitäts-ID. Die
 
 Unter **Messungen**, **Eingänge** und **Ausgänge** kannst du eine bereits verwendete Entität direkt aus der Liste übernehmen und ihr einen Anzeigenamen und eine Gruppe geben. Verwendet eine Last oder Berechnung dieselbe Entität, erscheint sie mit ihrer Funktion in der Gruppe. Die Übersicht zeigt den letzten Befehl, den gemeldeten Zustand und den Grund für die Entscheidung. Die letzten Entscheidungen sind bis zum Neustart oder Neuladen in der Ansicht verfügbar.
 
+Unter **Messungen → PV-Erzeugung** kannst du mehrere Leistungssensoren hinzufügen, zum Beispiel die DC-Leistung von MPPT 1 und MPPT 2. Wähle je Messpfad entweder den Gesamtwert oder seine einzelnen Eingänge, damit deren Leistung einmal gezählt wird. Open HEMS zeigt die Quellen und ihre Summe in der Übersicht und nutzt sie für die Energiebilanz und die PV-Freigabe der Batterie. Die Summe ist verfügbar, sobald alle ausgewählten Quellen gültige aktuelle Werte melden. Eine bestehende Einzelquelle steht bereits in der Liste.
+
 ## Kontaktart der Eingänge
 
 Wähle unter **Eingänge** bei binären Eingängen **Schliesser (aktiv bei Ein)** oder **Öffner (aktiv bei Aus)**. In der Übersicht steht der ausgewertete Zustand. Regeln mit dem Zielwert `on` und Freigabeanforderungen beziehen sich auf diesen aktiven Zustand. Zahlenwerte und Ausgänge behalten ihren gemeldeten Wert. Bestehende Eingänge verwenden standardmässig die bisherige Schliesser-Logik.

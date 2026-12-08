@@ -15,7 +15,6 @@ from .const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_GRID_POWER,
-    CONF_PV_POWER,
     DOMAIN,
     MAX_FORECAST_AGE,
     MAX_SAMPLE_AGE,
@@ -24,7 +23,15 @@ from .coordinator import OpenHemsCoordinator
 from .efficiency_monitor import HEATING_SOURCE_AGE, INVERTER_SOURCE_AGE
 from .load_controller import CURRENT_SOURCE_AGE, CURRENT_UNITS, LoadCommand
 from .load_management import price_slots
-from .readings import ENERGY_TO_KWH, PERCENT, POWER_TO_WATTS, input_state, number
+from .readings import (
+    ENERGY_TO_KWH,
+    PERCENT,
+    POWER_TO_WATTS,
+    input_state,
+    number,
+    pv_power,
+    pv_sources,
+)
 from .settings import async_register_settings
 from .solar_forecast import FORECAST_METRICS
 from .tariff_source import TARIFF_SOURCE_AGE
@@ -191,12 +198,25 @@ def overview_snapshot(
         )
         return numeric if status in {"ok", "phase_overload"} else None
 
-    for role, key, minimum in (
-        ("pv_power", CONF_PV_POWER, 0),
-        ("grid_power", CONF_GRID_POWER, None),
-        ("battery_power", CONF_BATTERY_POWER, None),
+    sources = pv_sources(config)
+    if len(sources) > 1:
+        total = pv_power(coordinator.hass, config, now)
+        groups.setdefault("energy", []).append(
+            {
+                "role": "pv_power_total",
+                "virtual": True,
+                "value": round(total, 2) if total is not None else None,
+                "unit": "W",
+                "status": "calculated" if total is not None else "unavailable",
+            }
+        )
+    for entity in sources:
+        point("energy", "pv_power", entity, units=POWER_TO_WATTS, minimum=0)
+    for role, key in (
+        ("grid_power", CONF_GRID_POWER),
+        ("battery_power", CONF_BATTERY_POWER),
     ):
-        point("energy", role, config.get(key), units=POWER_TO_WATTS, minimum=minimum)
+        point("energy", role, config.get(key), units=POWER_TO_WATTS)
     point(
         "energy",
         "battery_soc",

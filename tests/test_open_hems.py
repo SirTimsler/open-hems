@@ -35,7 +35,7 @@ from custom_components.open_hems.tariff_source import TariffSource
 from custom_components.open_hems.workspace import blocked_priority, decide, weekly_slots
 
 _BASE_DATA = {
-    "pv_power_entity": "sensor.test_pv",
+    "pv_power_entity": ["sensor.test_pv"],
     "grid_power_entity": "sensor.test_grid",
     "battery_power_entity": "sensor.test_battery",
     "forecast_power_entity": "sensor.test_forecast",
@@ -346,6 +346,91 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(coordinator_module, "monotonic", return_value=seconds):
             await self.hass.data[DOMAIN][entry.entry_id].async_refresh()
         await self.hass.async_block_till_done()
+
+    async def test_pv_sources_share_their_total_with_the_battery_and_overview(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        self.hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "pv_power_entity": "sensor.test_pv"}
+        )
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        self.assertEqual(self.get_state(entry, "sensor", "pv_power"), "4000.0")
+        pv2 = "sensor.test_pv2"
+        self.hass.states.async_set(pv2, 1500, {"unit_of_measurement": "W"})
+        self.hass.states.async_set(
+            "sensor.total_kwh", 33, {"unit_of_measurement": "kWh"}
+        )
+        self.hass.states.async_set("sensor.test_soc", 55, {"unit_of_measurement": "%"})
+        switch = "switch.fronius_grid_charge"
+        mode = "select.fronius_mode"
+        self.hass.states.async_set(switch, "off")
+        self.hass.states.async_set(
+            mode, "hold", {"options": ["hold", "charge_only", "discharge_only"]}
+        )
+        draft = _snapshot(entry)
+        draft["data"].update(
+            battery_soc_entity="sensor.test_soc", pv_power_entity=[pv2, pv2]
+        )
+        with self.assertRaisesRegex(vol.Invalid, "nur einmal"):
+            _validated(entry, draft, [], self.hass)
+        draft["data"]["pv_power_entity"] = ["sensor.total_kwh"]
+        with self.assertRaisesRegex(vol.Invalid, "Leistungssensor"):
+            _validated(entry, draft, [], self.hass)
+        draft["data"]["pv_power_entity"] = ["sensor.test_pv", pv2]
+        draft["options"] = {
+            "workspace": {
+                "battery_cycle": {
+                    "enabled": True,
+                    "mode_entity": mode,
+                    "grid_charge_switch": switch,
+                    "min_pv_w": 5000,
+                    "stability_seconds": 0,
+                }
+            }
+        }
+        connection = MagicMock()
+        await unwrap(websocket_save)(
+            self.hass,
+            connection,
+            {
+                "id": 1,
+                "entry": entry.entry_id,
+                "revision": draft["revision"],
+                "configuration": draft,
+                "confirmations": [],
+            },
+        )
+        connection.send_error.assert_not_called()
+        self.assertEqual(self.get_state(entry, "sensor", "pv_power"), "5500.0")
+        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        rows = overview_snapshot(coordinator, dt_util.utcnow())["groups"]["energy"]
+        self.assertEqual(
+            [row["value"] for row in rows if row["role"] == "pv_power_total"], [5500.0]
+        )
+        self.assertCountEqual(
+            [row["entity"] for row in rows if row["role"] == "pv_power"],
+            ["sensor.test_pv", pv2],
+        )
+
+        @callback
+        def select(call):
+            self.hass.states.async_set(
+                mode, call.data["option"], self.hass.states.get(mode).attributes
+            )
+
+        self.hass.services.async_register("select", "select_option", select)
+        cycle = coordinator.load.battery_cycle
+        with patch.object(
+            HomeAssistant, "is_running", new_callable=PropertyMock, return_value=True
+        ):
+            await self.refresh_at(entry, 5)
+            await cycle._task
+            self.assertEqual(self.hass.states.get(mode).state, "charge_only")
+            self.hass.states.async_set(pv2, "unavailable")
+            await self.refresh_at(entry, 10)
+            await cycle._task
+            self.assertEqual(self.get_state(entry, "sensor", "pv_power"), "unavailable")
+            self.assertEqual(self.hass.states.get(mode).state, "hold")
 
     async def test_advisory_transitions(self):
         self.set_measurements(grid=2)

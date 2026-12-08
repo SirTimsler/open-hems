@@ -7,7 +7,8 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant import config_entries
-from homeassistant.core import callback
+from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
 
@@ -55,9 +56,13 @@ from .load_management import (
     TARIFF,
     WALLBOX,
 )
+from .readings import POWER_TO_WATTS, pv_sources
 from .workspace import WORKSPACE, valid_tariff_url, validate_workspace
 
 _SENSOR = selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor"))
+_PV_SENSORS = selector.EntitySelector(
+    selector.EntitySelectorConfig(domain="sensor", multiple=True)
+)
 _SWITCH = selector.EntitySelector(selector.EntitySelectorConfig(domain="switch"))
 _SWITCHES = selector.EntitySelector(
     selector.EntitySelectorConfig(domain="switch", multiple=True)
@@ -84,7 +89,7 @@ def _number_selector(
 
 _SCHEMA = vol.Schema(
     {
-        vol.Optional(CONF_PV_POWER): _SENSOR,
+        vol.Optional(CONF_PV_POWER): _PV_SENSORS,
         vol.Optional(CONF_GRID_POWER): _SENSOR,
         vol.Optional(CONF_BATTERY_POWER): _SENSOR,
         vol.Optional(CONF_BATTERY_SOC): _SENSOR,
@@ -104,6 +109,25 @@ _SCHEMA = vol.Schema(
         vol.Required(CONF_NOTIFY_ENABLED, default=True): bool,
     }
 )
+
+# Existing sidebar clients and saved entries can still submit one source.
+PANEL_CORE_SCHEMA = _SCHEMA.extend(
+    {vol.Optional(CONF_PV_POWER): vol.Any(_PV_SENSORS, _SENSOR)}
+)
+
+
+def pv_sources_error(
+    hass: HomeAssistant | None, sources: tuple[str, ...]
+) -> str | None:
+    if len(sources) != len(set(sources)):
+        return "duplicate_pv_source"
+    if hass and any(
+        (state := hass.states.get(entity)) is not None
+        and state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) not in POWER_TO_WATTS
+        for entity in sources
+    ):
+        return "invalid_pv_unit"
+    return None
 
 
 _EFFICIENCY_SCHEMA = vol.Schema(
@@ -243,19 +267,37 @@ class OpenHemsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
+        errors = {}
         if user_input is not None:
-            return self.async_create_entry(title="Open HEMS", data=user_input)
-        return self.async_show_form(step_id="user", data_schema=_SCHEMA)
+            if error := pv_sources_error(self.hass, pv_sources(user_input)):
+                errors[CONF_PV_POWER] = error
+            else:
+                return self.async_create_entry(title="Open HEMS", data=user_input)
+        return self.async_show_form(
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(_SCHEMA, user_input or {}),
+            errors=errors,
+        )
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
         entry = self._get_reconfigure_entry()
+        suggested = {**entry.data, CONF_PV_POWER: list(pv_sources(entry.data))}
+        errors = {}
         if user_input is not None:
-            return self.async_update_reload_and_abort(entry, data=user_input)
+            sources = pv_sources(user_input)
+            if sources != pv_sources(entry.data) and (
+                error := pv_sources_error(self.hass, sources)
+            ):
+                errors[CONF_PV_POWER] = error
+                suggested = user_input
+            else:
+                return self.async_update_reload_and_abort(entry, data=user_input)
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=self.add_suggested_values_to_schema(_SCHEMA, entry.data),
+            data_schema=self.add_suggested_values_to_schema(_SCHEMA, suggested),
+            errors=errors,
         )
 
 

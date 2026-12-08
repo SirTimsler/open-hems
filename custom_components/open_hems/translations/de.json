@@ -6,7 +6,7 @@
         "title": "Open HEMS einrichten",
         "description": "Wähle bestehende Home-Assistant-Entitäten für Energie und Prognosen. Weitere Prognosequellen kannst du unter Open HEMS → Konfiguration → PV-Prognosen hinzufügen.",
         "data": {
-          "pv_power_entity": "PV-Leistung",
+          "pv_power_entity": "PV-Leistung je Erzeuger (W oder kW)",
           "grid_power_entity": "Netzleistung",
           "battery_power_entity": "Batterieleistung (für die Überschussrechnung bei Anlagen mit Batterie erforderlich)",
           "battery_soc_entity": "Batterie-Ladezustand (optional)",
@@ -24,7 +24,7 @@
         "title": "Open HEMS neu konfigurieren",
         "description": "Wähle bestehende Home-Assistant-Entitäten für Energie und Prognosen. Weitere Prognosequellen kannst du unter Open HEMS → Konfiguration → PV-Prognosen hinzufügen.",
         "data": {
-          "pv_power_entity": "PV-Leistung",
+          "pv_power_entity": "PV-Leistung je Erzeuger (W oder kW)",
           "grid_power_entity": "Netzleistung",
           "battery_power_entity": "Batterieleistung (für die Überschussrechnung bei Anlagen mit Batterie erforderlich)",
           "battery_soc_entity": "Batterie-Ladezustand (optional)",
@@ -38,6 +38,10 @@
           "notify_enabled": "Home-Assistant-Benachrichtigung für die Waschmaschine"
         }
       }
+    },
+    "error": {
+      "duplicate_pv_source": "Jede PV-Entität darf nur einmal gewählt werden.",
+      "invalid_pv_unit": "Wähle Leistungssensoren in Watt oder Kilowatt."
     },
     "abort": {
       "reconfigure_successful": "Open HEMS wurde neu konfiguriert."

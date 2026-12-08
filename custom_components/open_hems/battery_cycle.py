@@ -17,12 +17,11 @@ from .const import (
     CONF_BATTERY_SOC,
     CONF_GRID_POWER,
     CONF_GRID_SIGN,
-    CONF_PV_POWER,
     DEFAULT_UPDATE_INTERVAL,
     DOMAIN,
 )
 from .energy import SustainedCondition
-from .readings import PERCENT, POWER_TO_WATTS, number, reading
+from .readings import PERCENT, POWER_TO_WATTS, number, pv_power, reading
 
 if TYPE_CHECKING:
     from .load_controller import LoadController
@@ -162,11 +161,7 @@ class BatteryCycle:
         pv = None
         self.surplus = None
         if self.config.get("pv_release") != "none":
-            pv = number(
-                reading(hass, core.get(CONF_PV_POWER), now, _POWER_MAX_AGE),
-                POWER_TO_WATTS,
-                minimum=0,
-            )
+            pv = pv_power(hass, core, now, _POWER_MAX_AGE)
             if "min_surplus_w" in self.config:
                 grid = number(
                     reading(hass, core.get(CONF_GRID_POWER), now, _POWER_MAX_AGE),

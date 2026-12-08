@@ -23,7 +23,7 @@ const deviceActions = {
 const days = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
 const fallbackWarning = "Die Aussenleiter von Netz-Messpunkten, Verbraucher-Messpunkten und Sollwerten müssen physisch übereinstimmen. L1 muss an allen Geräten derselbe Aussenleiter sein, ebenso L2 und L3.";
 const labels = {
-  pv_power_entity: "PV-Leistung", grid_power_entity: "Netzleistung",
+  grid_power_entity: "Netzleistung",
   battery_power_entity: "Batterieleistung", battery_soc_entity: "Batterie-Ladezustand",
   grid_positive_is_import: "Positive Netzleistung bedeutet Bezug",
   battery_positive_is_discharge: "Positive Batterieleistung bedeutet Entladen",
@@ -31,6 +31,7 @@ const labels = {
   washer_min_window_min: "Waschmaschine – Überschussdauer (min)",
   notify_enabled: "Waschmaschinen-Hinweis aktivieren",
 };
+const energyKeys = ["grid_power_entity", "battery_power_entity", "battery_soc_entity"];
 const reasonLabels = {
   load_disabled: "Laststeuerung deaktiviert", no_rule: "Keine aktive Regel trifft zu", override: "Vorübergehende Handvorgabe",
   missing_request: "Keine Ladeanforderung", input_permission: "Eingangsfreigabe fehlt",
@@ -176,6 +177,9 @@ export class OpenHemsSettings extends HTMLElement {
     work.battery_cycle ||= {};
     work.forecasts ||= [];
     const data = this.config.data;
+    if (!Array.isArray(data.pv_power_entity)) {
+      data.pv_power_entity = data.pv_power_entity ? [data.pv_power_entity] : [];
+    }
     const previous = {};
     for (const [legacy, field] of [["forecast_power_entity", "power"], ["forecast_remaining_entity", "remaining"]]) {
       if (data[legacy]) previous[field] = data[legacy];
@@ -419,35 +423,38 @@ export class OpenHemsSettings extends HTMLElement {
         this.field("Netzstrom " + phase.toUpperCase(), grid, phase, "entity", {after: invalidateAll}),
         this.field("Netzspannung " + phase.toUpperCase(), this.work.voltage, phase, "entity", {after: invalidateAll}),
       ))),
-      this.advanced("Lastabwurf bei Überlast", this.switchList(grid, "shed_switches")),
+      this.advanced("Lastabwurf bei Überlast", this.entityList(grid, "shed_switches")),
     ];
   }
 
-  switchList(object, key) {
+  entityList(object, key, {label = "Schalter", domain = "switch", add = "Schalter hinzufügen", remove = "Entfernen"} = {}) {
     object[key] ||= [];
     const parent = el("div");
     for (const [index, value] of object[key].entries()) {
       const local = {entity: value};
       const row = el("div", null, "actions");
-      row.append(this.field("Schalter", local, "entity", "entity", {
-        domains: ["switch"], after: entity => { object[key][index] = entity; },
-      }), this.button("Entfernen", () => { object[key].splice(index, 1); this.changed(); this.render(); }));
+      row.append(this.field(label, local, "entity", "entity", {
+        domains: [domain], after: entity => { object[key][index] = entity; },
+      }), this.button(remove, () => { object[key].splice(index, 1); this.changed(); this.render(); }));
       parent.append(row);
     }
-    parent.append(this.button("Schalter hinzufügen", () => { object[key].push(""); this.changed(); this.render(); }));
+    parent.append(this.button(add, () => { object[key].push(""); this.changed(); this.render(); }));
     return parent;
   }
 
   points(kind) {
     const core = this.config.data;
     const domainMap = {measurement: ["sensor"], input: ["sensor", "binary_sensor", "input_boolean", "switch", "number", "select"], output: ["switch", "number", "select", "button"]};
-    const existing = kind === "measurement" ? this.box("Energiemessung", this.fields(
-      ...Object.keys(labels).slice(0, 4).map(key => this.field(labels[key], core, key, "entity")),
+    const existing = kind === "measurement" ? [this.box("PV-Erzeugung",
+      el("p", "Wähle je PV-Erzeuger oder MPPT einen Leistungssensor in W oder kW. Open HEMS summiert die Beiträge."),
+      this.entityList(core, "pv_power_entity", {label: "PV-Leistung", domain: "sensor", add: "PV-Erzeugung hinzufügen", remove: "PV-Erzeugung entfernen"}),
+    ), this.box("Energiemessung", this.fields(
+      ...energyKeys.map(key => this.field(labels[key], core, key, "entity")),
       ...["grid_positive_is_import", "battery_positive_is_discharge"].map(key => this.field(labels[key], core, key, "checkbox", {default: true})),
     ), this.advanced("PV- und Waschmaschinen-Einstellungen", this.fields(
       ...["export_limit_w", "washer_power_w", "washer_min_window_min"].map(key => this.field(labels[key], core, key, "number")),
       this.field(labels.notify_enabled, core, "notify_enabled", "checkbox", {default: true}),
-    ))) : kind === "input" ? el("p", "Ordne Eingänge zu und wähle bei binären Signalen die Kontaktart.") : el("p", "Ordne Schaltern, Sollwerten, Betriebsarten und Tasten Namen und Gerätegruppen zu. Unter Regeln kannst du diese Entitäten direkt ansteuern.");
+    )))] : kind === "input" ? [el("p", "Ordne Eingänge zu und wähle bei binären Signalen die Kontaktart.")] : [el("p", "Ordne Schaltern, Sollwerten, Betriebsarten und Tasten Namen und Gerätegruppen zu. Unter Regeln kannst du diese Entitäten direkt ansteuern.")];
     const extras = [];
     for (const item of this.work.points.filter(item => item.kind === kind)) {
       const contact = kind === "input" &&
@@ -469,14 +476,14 @@ export class OpenHemsSettings extends HTMLElement {
       alreadyMapped.append(this.button(name, () => this.add(this.work.points, {kind, entity, name})));
     }
     if (alreadyMapped.childElementCount) extras.push(this.advanced("Bereits verwendete Entitäten benennen und gruppieren", alreadyMapped));
-    return [existing, ...extras, this.button("Entität hinzufügen", () => this.add(this.work.points, {kind, name: ""}))];
+    return [...existing, ...extras, this.button("Entität hinzufügen", () => this.add(this.work.points, {kind, name: ""}))];
   }
 
   references(kind) {
     const {data, options} = this.config;
     const {grid_limits: grid, wallbox, tariff} = options;
     if (kind === "measurement") return [...new Set([
-      ...Object.keys(labels).slice(0, 4).map(key => data[key]),
+      ...data.pv_power_entity, ...energyKeys.map(key => data[key]),
       ...this.work.forecasts.flatMap(row => [row.power, row.remaining, row.tomorrow]), ...phases.map(phase => grid[phase]),
       ...Object.values(this.work.voltage), this.work.frequency, tariff.price_source,
       ...phases.map(phase => wallbox["ev_" + phase]),
@@ -842,7 +849,7 @@ export class OpenHemsSettings extends HTMLElement {
       this.field("Höchstpreis (CHF/kWh)", tariff, "maximum_price", "number"),
     ), this.advanced("Bestehende Tarif-Schaltgruppe",
       this.field("Anlaufstrom aller Lasten je Phase (A)", tariff, "start_current_a", "number", {min: 0.5}),
-      this.switchList(tariff, "switches"),
+      this.entityList(tariff, "switches"),
     ))];
   }
 }

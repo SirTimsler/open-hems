@@ -17,13 +17,13 @@ from homeassistant.util import dt as dt_util
 
 from .config_flow import (
     _EFFICIENCY_SCHEMA,
+    PANEL_CORE_SCHEMA,
     _load_options_error,
+    pv_sources_error,
 )
-from .config_flow import (
-    _SCHEMA as _CORE_SCHEMA,
-)
-from .const import DOMAIN
+from .const import CONF_PV_POWER, DOMAIN
 from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX
+from .readings import pv_sources
 from .solar_forecast import SolarForecast, forecast_entries
 from .tariff_source import async_fetch_prices
 from .workspace import (
@@ -121,11 +121,20 @@ def _validated(
     confirmations: list[str],
     hass: HomeAssistant | None = None,
 ) -> tuple[dict, dict]:
-    core = {**entry.data, **_CORE_SCHEMA(body["data"])}
-    for key in _CORE_SCHEMA.schema:
+    core = {**entry.data, **PANEL_CORE_SCHEMA(body["data"])}
+    for key in PANEL_CORE_SCHEMA.schema:
         name = key.schema
         if name not in body["data"] and isinstance(key, vol.Optional):
             core.pop(name, None)
+    sources = pv_sources(core)
+    if sources == pv_sources(entry.data):
+        # A representation change alone must not reload the integration.
+        if CONF_PV_POWER in entry.data:
+            core[CONF_PV_POWER] = entry.data[CONF_PV_POWER]
+        else:
+            core.pop(CONF_PV_POWER, None)
+    elif error := pv_sources_error(hass, sources):
+        raise vol.Invalid(_OPTION_ERRORS[error])
 
     raw_options = body["options"]
     configured = {key: value for key, value in raw_options.items() if key != WORKSPACE}
@@ -190,6 +199,8 @@ def _validated(
 
 
 _OPTION_ERRORS = {
+    "duplicate_pv_source": "PV-Erzeugung: Jede Entität darf nur einmal gewählt werden.",
+    "invalid_pv_unit": "PV-Erzeugung: Einen Leistungssensor in Watt oder Kilowatt wählen.",
     "invalid_number": "Ungültiger Zahlenwert in der Konfiguration",
     "grid_inputs": "Zuleitung: L1 oder L1–L3 mit eindeutigen Sensoren zuordnen. Reserve kleiner als Hauptsicherung wählen.",
     "grid_control": "Zuleitung: Strommessung und Vorzeichen für die Laststeuerung bestätigen.",
