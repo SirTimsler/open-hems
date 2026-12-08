@@ -1435,8 +1435,11 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(
             HomeAssistant, "is_running", new_callable=PropertyMock, return_value=True
         ):
-            for _ in range(3):
-                await tick(55)
+            await tick(55)
+            self.assertEqual(load.battery_cycle.status, "battery_disabling_grid_charge")
+            await tick(55)
+            self.assertEqual(load.battery_cycle.status, "battery_disabling_grid_charge")
+            await tick(55)
             self.assertEqual(
                 calls, [(mode, "hold"), (grid_charge, "off"), (mode, "charge_only")]
             )
@@ -1448,6 +1451,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             )
             await tick(75)
             self.assertEqual(len(calls), 3)
+            self.assertEqual(load.battery_cycle.status, "battery_charging")
             await tick(80)
             await tick(72)
             self.assertEqual(calls[3:], [(mode, "discharge_only")])
@@ -1467,6 +1471,31 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             await tick(35)
             self.assertEqual(calls[-1], (mode, "hold"))
             self.assertEqual(load.battery_cycle.state.phase, "charge")
+            self.assertEqual(load.battery_cycle.status, "battery_waiting_pv")
+
+            async def update_during_load_control(*args, **kwargs):
+                self.hass.states.async_set(
+                    "sensor.test_grid", -520, {"unit_of_measurement": "W"}
+                )
+                self.hass.states.async_set(
+                    "sensor.test_l1", 8, {"unit_of_measurement": "A"}
+                )
+
+            load.phases = {"l1": "sensor.test_l1"}
+            with (
+                patch.dict(load.grid, {"import_positive": True, "notify": False}),
+                patch.object(load.managed, "async_update", update_during_load_control),
+            ):
+                await tick(35)
+            self.assertEqual(calls[-1], (mode, "charge_only"))
+            self.assertEqual(load.battery_cycle.status, "battery_charging")
+
+            self.hass.states.async_remove("sensor.test_l1")
+            await tick(35)
+            self.assertEqual(calls[-1], (mode, "hold"))
+            self.assertEqual(
+                load.battery_cycle.status, "battery_grid_measurement_missing"
+            )
 
     async def test_device_sequence_checks_targets_and_stops_during_slow_write(self):
         self.set_measurements()

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.4
+
+- Recheck battery-control measurements and input permissions after load commands to avoid spurious holds on newly reported data.
+- Show why the battery is paused alongside command confirmation in the system overview.
+
 ## 0.9.3
 
 - Display current headroom to the main fuse rating as a percentage for each phase, with the smallest reserve shown in the overview.

@@ -442,6 +442,7 @@ def overview_snapshot(
                 if cycle.state.phase
                 else None,
                 "status": cycle.status or "battery_applying",
+                "command_status": cycle.command_status,
             }
         )
         if "min_surplus_w" in cycle.config:

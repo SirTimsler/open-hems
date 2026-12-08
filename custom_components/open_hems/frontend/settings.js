@@ -765,7 +765,7 @@ export class OpenHemsSettings extends HTMLElement {
         this.field("Mindest-PV-Leistung (W)", cycle, "min_pv_w", "number", {min: 1}),
         this.field("Schwellen verknüpfen", cycle, "combination", [["all", "Beide (UND)"], ["any", "Mindestens eine (ODER)"]], {default: "all"}),
         this.field("PV-Freigabe stabil für (s)", cycle, "stability_seconds", "number", {default: 30, min: 0, max: 3600}),
-      ), el("p", "Ein leeres Schwellenfeld wird übersprungen. Bei zu wenig PV pausiert die Batterie in der Ladephase.")),
+      ), el("p", "Diese Wattwerte bestimmen, ab wann Open HEMS das Laden freigibt. Die Ladeleistung regelt der Wechselrichter. Leere Schwellenfelder werden übersprungen.")),
       this.advanced("Priorität",
         this.field("Priorität der Batteriesteuerung", cycle, "priority", "number", {default: 0, min: -10000, max: 10000, step: 1}),
       ),

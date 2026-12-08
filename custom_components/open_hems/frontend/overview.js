@@ -78,7 +78,10 @@ const de = {
   battery_discharging: "Entladen für den Hausverbrauch freigegeben",
   battery_waiting_pv: "Wartet auf PV-Freigabe",
   battery_pv_stabilizing: "PV-Freigabe wird geprüft",
-  battery_missing_measurement: "Batterie- oder PV-Messwert fehlt",
+  battery_missing_measurement: "PV-Leistung, Netzleistung, Batterieleistung oder Ladezustand fehlt oder ist veraltet",
+  battery_grid_measurement_missing: "Strommessung eines Aussenleiters fehlt oder ist veraltet",
+  battery_grid_charge_unavailable: "Netzladefreigabe nicht lesbar",
+  battery_disabling_grid_charge: "Netzladefreigabe wird vor dem PV-Laden ausgeschaltet",
   battery_controls_unavailable: "Fronius-Batteriesteuerung nicht verfügbar",
   battery_applying: "Batteriesteuerung wird aktualisiert",
   battery_unconfirmed: "Fronius-Batteriebefehl noch nicht bestätigt",
@@ -176,7 +179,10 @@ const en = {
   battery_discharging: "Discharge for home consumption permitted",
   battery_waiting_pv: "Waiting for PV availability",
   battery_pv_stabilizing: "Verifying PV availability",
-  battery_missing_measurement: "Battery or PV reading missing",
+  battery_missing_measurement: "PV power, grid power, battery power or state of charge is missing or stale",
+  battery_grid_measurement_missing: "Phase current reading missing or stale",
+  battery_grid_charge_unavailable: "Grid charging permission unavailable",
+  battery_disabling_grid_charge: "Disabling grid charging before allowing PV charging",
   battery_controls_unavailable: "Fronius battery control unavailable",
   battery_applying: "Updating battery control",
   battery_unconfirmed: "Fronius battery command not confirmed yet",
@@ -199,6 +205,7 @@ const errors = new Set([
   "update_failed", "phase_overload", "no_current_price", "api_cached", "api_failed",
   "missing_measurement", "unavailable_output", "imbalance_or_voltage", "phase_confirmation", "service_overload",
   "battery_missing_measurement", "battery_controls_unavailable", "battery_unconfirmed",
+  "battery_grid_measurement_missing", "battery_grid_charge_unavailable",
 ]);
 
 function frontendAsset(path) {
@@ -557,7 +564,7 @@ class OpenHemsOverview extends HTMLElement {
     head.append(headings);
     const body = element("tbody");
     for (const row of rows) {
-      const problem = errors.has(row.status) || errors.has(row.command?.status) || errors.has(row.load_status?.reason);
+      const problem = errors.has(row.status) || errors.has(row.command_status) || errors.has(row.command?.status) || errors.has(row.load_status?.reason);
       const tr = element("tr", null, problem ? "problem" : null);
       const point = element("td");
       const role = t[row.role] || row.role.toUpperCase();
@@ -587,6 +594,9 @@ class OpenHemsOverview extends HTMLElement {
       }
       const status = element("td");
       status.append(element("span", t[row.status], errors.has(row.status) ? "warning" : "quiet"));
+      if (row.command_status) {
+        status.append(element("span", t[row.command_status], errors.has(row.command_status) ? "warning" : "quiet"));
+      }
       if (row.command) {
         const commandStatus = row.command.status;
         status.append(element("span", t[commandStatus], errors.has(commandStatus) ? "warning" : "quiet"));

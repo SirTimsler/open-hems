@@ -185,7 +185,7 @@ class OpenHemsCoordinator(DataUpdateCoordinator[dict[str, EfficiencyValue | bool
 
         return {
             **balance,
-            **await self.load.async_update(now),
+            **await self.load.async_update(dt_util.utcnow()),
             **await self.efficiency.async_update(now, sample_time, soc),
             "pv_power": pv,
             "grid_power": grid,

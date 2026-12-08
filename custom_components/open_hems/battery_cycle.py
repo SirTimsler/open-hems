@@ -103,6 +103,7 @@ class BatteryCycle:
         self.grid_charge = self.config.get("grid_charge_switch")
         self.state = CycleState()
         self.status: str | None = None
+        self.command_status: str | None = None
         self.surplus: float | None = None
         self._store = cycle_store(controller.hass, entry.entry_id)
         self._task: Task | None = None
@@ -133,26 +134,35 @@ class BatteryCycle:
             return
         hass = self.controller.hass
         core = self.entry.data
-        readings = {}
-        for key in (CONF_PV_POWER, CONF_GRID_POWER, CONF_BATTERY_POWER):
-            readings[key] = number(
-                reading(hass, core.get(key), now, _POWER_MAX_AGE), POWER_TO_WATTS
-            )
         soc = number(
             reading(hass, core.get(CONF_BATTERY_SOC), now),
             PERCENT,
             minimum=0,
             maximum=100,
         )
-        pv = readings[CONF_PV_POWER]
-        self.surplus = pv_surplus(
-            pv if pv is not None and pv >= 0 else None,
-            self._signed(readings[CONF_GRID_POWER], core.get(CONF_GRID_SIGN, True)),
-            self._signed(
-                readings[CONF_BATTERY_POWER], core.get(CONF_BATTERY_SIGN, True)
-            ),
+        pv = number(
+            reading(hass, core.get(CONF_PV_POWER), now, _POWER_MAX_AGE),
+            POWER_TO_WATTS,
+            minimum=0,
         )
-        blocked = grid_block
+        grid = number(
+            reading(hass, core.get(CONF_GRID_POWER), now, _POWER_MAX_AGE),
+            POWER_TO_WATTS,
+        )
+        battery = number(
+            reading(hass, core.get(CONF_BATTERY_POWER), now, _POWER_MAX_AGE),
+            POWER_TO_WATTS,
+        )
+        self.surplus = pv_surplus(
+            pv,
+            self._signed(grid, core.get(CONF_GRID_SIGN, True)),
+            self._signed(battery, core.get(CONF_BATTERY_SIGN, True)),
+        )
+        blocked = (
+            "battery_grid_measurement_missing"
+            if grid_block == "missing_measurement"
+            else grid_block
+        )
         if self.config["priority"] <= block_priority:
             blocked = blocked or "input_permission"
         old_phase = self.state.phase
@@ -166,18 +176,19 @@ class BatteryCycle:
         )
         if self.state.phase != old_phase:
             self._store.async_delay_save(self._stored_state, 1)
-        if self._task is not None and not self._task.done():
-            self.status = "battery_applying"
-            return
+        self.command_status = None
         change = self._next_change(mode)
+        if self._task is not None and not self._task.done():
+            self.command_status = "battery_applying"
+            return
         if change is None:
             self._previous = self._retry_at = None
         elif change == self._previous and self._retry_at and now < self._retry_at:
-            self.status = "battery_unconfirmed"
+            self.command_status = "battery_unconfirmed"
         else:
             self._previous = change
             self._retry_at = now + _RETRY_INTERVAL
-            self.status = "battery_applying"
+            self.command_status = "battery_applying"
             self._task = self.entry.async_create_background_task(
                 hass, self._apply(change), "Open HEMS battery cycle"
             )
@@ -193,23 +204,24 @@ class BatteryCycle:
         hass = self.controller.hass
         selector = hass.states.get(self.mode)
         if selector is None or selector.state == "unavailable":
-            self.status = "battery_controls_unavailable"
+            self.command_status = "battery_controls_unavailable"
             return None
         options = selector.attributes.get("options", ())
         if not isinstance(options, (list, tuple)) or not _REQUIRED_MODES <= set(
             options
         ):
-            self.status = "battery_controls_unavailable"
+            self.command_status = "battery_controls_unavailable"
             return None
 
         if mode == "charge_only":
             grid_charge = hass.states.get(self.grid_charge)
             if grid_charge is None or grid_charge.state not in {"off", "on"}:
-                self.status = "battery_controls_unavailable"
+                self.status = "battery_grid_charge_unavailable"
                 mode = "hold"
             elif grid_charge.state == "on":
                 # Suspend any active charging before removing the grid
                 # permission. Enable charging only after it is confirmed off.
+                self.status = "battery_disabling_grid_charge"
                 if selector.state == "hold":
                     return self.grid_charge, "turn_off", None
                 mode = "hold"

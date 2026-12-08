@@ -444,17 +444,29 @@ class LoadController:
                         can_increase and self._last_increase == previous_increase,
                     )
 
-            if self.hass.is_running:
-                grid_block = self._device_grid_block(amps, self.phases, self.fuse)
+            if self.hass.is_running and (
+                self.battery_cycle.enabled or self.workspace.get("device_rules")
+            ):
+                # Measurements and inputs can change while load commands are awaited.
+                decision_time = max(now, dt_util.utcnow())
+                device_amps, _ = self._read_currents(decision_time)
+                grid_block = self._device_grid_block(
+                    device_amps, self.phases, self.fuse
+                )
+                device_block_priority = blocked_priority(
+                    self.hass, self.workspace, decision_time
+                )
                 self.battery_cycle.update(
-                    now, block_priority=block_priority, grid_block=grid_block
+                    decision_time,
+                    block_priority=device_block_priority,
+                    grid_block=grid_block,
                 )
                 if self.workspace.get("device_rules"):
                     self.device_rules.update(
-                        now,
+                        decision_time,
                         price=price,
                         window=planned,
-                        block_priority=block_priority,
+                        block_priority=device_block_priority,
                         grid_block=grid_block,
                         reserved=device_targets(self.hass, self.battery_cycle.outputs),
                     )
