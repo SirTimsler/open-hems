@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.8
+
+- Collapse categories in the system overview while keeping their issue counts visible.
+
 ## 0.9.7
 
 - Configure multiple PV power sources for the overview, energy balance, and battery charging thresholds.

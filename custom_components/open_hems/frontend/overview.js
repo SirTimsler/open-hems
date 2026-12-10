@@ -210,6 +210,11 @@ const errors = new Set([
   "battery_grid_measurement_missing", "battery_grid_charge_unavailable",
 ]);
 
+function hasFault(row) {
+  return [row.status, row.command_status, row.command?.status, row.load_status?.reason]
+    .some(status => errors.has(status));
+}
+
 function frontendAsset(path) {
   const module = new URL(import.meta.url);
   const asset = new URL(path, module);
@@ -277,11 +282,10 @@ template.innerHTML = `
       font: var(--ha-font-weight-medium, 500) var(--ha-font-size-xl, 20px)/1.2 var(--hems-text-font);
     }
     main { max-width: 1160px; margin: auto; padding: 24px 24px 44px; }
-    h1, h2, h3, p { margin: 0; }
-    h1, h2, h3 { font: var(--hems-heading-weight) var(--ha-font-size-l, 16px)/1.3 var(--hems-heading-font); }
+    h1, h2, p { margin: 0; }
+    h1, h2 { font: var(--hems-heading-weight) var(--ha-font-size-l, 16px)/1.3 var(--hems-heading-font); }
     h1 { font-size: var(--ha-font-size-3xl, 28px); margin-bottom: 16px; }
     h2 { font-size: var(--ha-font-size-xl, 20px); }
-    h3 { padding: 10px 16px; }
     .installation + .installation { margin-top: 28px; }
     .installation h2 { margin-bottom: 10px; }
     .health {
@@ -330,6 +334,31 @@ template.innerHTML = `
       background: var(--hems-surface);
       overflow: hidden;
     }
+    .group > summary {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 44px;
+      box-sizing: border-box;
+      padding: 8px 16px;
+      cursor: pointer;
+      font: var(--hems-heading-weight) var(--ha-font-size-l, 16px)/1.3 var(--hems-heading-font);
+    }
+    .group > summary::-webkit-details-marker { display: none; }
+    .group > summary:focus-visible { outline: 2px solid var(--hems-focus); outline-offset: -3px; }
+    .group > summary::before {
+      content: "";
+      flex: 0 0 auto;
+      width: 7px;
+      height: 7px;
+      border: solid currentColor;
+      border-width: 0 2px 2px 0;
+      margin-inline-end: 2px;
+      transform: rotate(-45deg);
+    }
+    .group[open] > summary::before { transform: translateY(-2px) rotate(45deg); }
+    .group-title { min-width: 0; overflow-wrap: anywhere; }
+    .group-issues { margin-inline-start: auto; font-size: 12px; text-align: end; }
     table {
       width: 100%;
       border-collapse: collapse;
@@ -392,6 +421,7 @@ class OpenHemsOverview extends HTMLElement {
     this.navigation.addEventListener("click", () => this.switchPage());
     this.strings = de;
     this.language = "de-CH";
+    this.collapsedGroups = new Set();
   }
 
   set hass(hass) {
@@ -492,6 +522,10 @@ class OpenHemsOverview extends HTMLElement {
 
   render() {
     const t = this.strings;
+    for (const summary of this.content.querySelectorAll("summary[data-group-key]")) {
+      if (summary.parentElement.open) this.collapsedGroups.delete(summary.dataset.groupKey);
+      else this.collapsedGroups.add(summary.dataset.groupKey);
+    }
     this.navigation.textContent = this.settingsShown ? t.overview : t.settings;
     this.navigation.disabled = !this.entries?.length && !this.settingsShown;
     this.shadowRoot.querySelector("h1").textContent = this.settingsShown ? t.settings : t.overview;
@@ -500,21 +534,25 @@ class OpenHemsOverview extends HTMLElement {
       else if (!this.settings) this.content.replaceChildren(element("p", t.loading));
       return;
     }
-    this.content.replaceChildren();
+    const focusedGroup = this.shadowRoot.activeElement?.dataset.groupKey;
     if (this.disconnected || !this.entries?.length) {
-      this.content.append(element("p", this.disconnected ? t.disconnected : this.entries ? t.empty : t.loading));
+      this.content.replaceChildren(element("p", this.disconnected ? t.disconnected : this.entries ? t.empty : t.loading));
       return;
     }
-    for (const entry of this.entries) this.renderInstallation(entry);
+    this.content.replaceChildren(...this.entries.map(entry => this.renderInstallation(entry)));
+    if (focusedGroup) {
+      const summary = [...this.content.querySelectorAll("summary[data-group-key]")]
+        .find(item => item.dataset.groupKey === focusedGroup);
+      summary?.focus({preventScroll: true});
+    }
   }
 
-  renderInstallation({ title, groups, group_names = {}, notices, summary }) {
+  renderInstallation({ entry, title, groups, group_names = {}, notices, summary }) {
     const t = this.strings;
     const installation = element("article", null, "installation");
     if (this.entries.length > 1) installation.append(element("h2", title));
-    const faults = Object.values(groups).flat().filter(
-      (row) => errors.has(row.status) || errors.has(row.command?.status) || errors.has(row.load_status?.reason),
-    ).length + notices.filter((notice) => errors.has(notice)).length;
+    const faults = Object.values(groups).flat().filter(hasFault).length
+      + notices.filter(notice => errors.has(notice)).length;
     const health = element("div", null, faults ? "health alert" : "health");
     health.setAttribute("role", "status");
     const label = faults === 0 ? t.allOK : faults === 1 ? t.oneIssue : `${faults} ${t.issues}`;
@@ -546,14 +584,25 @@ class OpenHemsOverview extends HTMLElement {
     if (metrics.childElementCount) installation.append(metrics);
     const groupsInOrder = new Set(["mains", ...Object.keys(group_names), "loads", "wallbox", "tariff", "energy", "efficiency", ...Object.keys(groups)]);
     for (const group of groupsInOrder) {
-      if (groups[group]?.length) installation.append(this.renderGroup(group_names[group] || t[group] || group, groups[group]));
+      if (groups[group]?.length) {
+        const key = JSON.stringify([entry, group]);
+        installation.append(this.renderGroup(key, group_names[group] || t[group] || group, groups[group]));
+      }
     }
-    this.content.append(installation);
+    return installation;
   }
 
-  renderGroup(title, rows) {
+  renderGroup(key, title, rows) {
     const t = this.strings;
-    const group = element("section", null, "group");
+    const group = element("details", null, "group");
+    group.open = !this.collapsedGroups.has(key);
+    const summary = element("summary");
+    summary.dataset.groupKey = key;
+    summary.append(element("span", title, "group-title"));
+    const faults = rows.filter(hasFault).length;
+    if (faults) {
+      summary.append(element("span", faults === 1 ? t.oneIssue : `${faults} ${t.issues}`, "group-issues warning"));
+    }
     const table = element("table");
     table.setAttribute("aria-label", title);
     const head = element("thead");
@@ -566,7 +615,7 @@ class OpenHemsOverview extends HTMLElement {
     head.append(headings);
     const body = element("tbody");
     for (const row of rows) {
-      const problem = errors.has(row.status) || errors.has(row.command_status) || errors.has(row.command?.status) || errors.has(row.load_status?.reason);
+      const problem = hasFault(row);
       const tr = element("tr", null, problem ? "problem" : null);
       const point = element("td");
       const role = t[row.role] || row.role.toUpperCase();
@@ -623,7 +672,7 @@ class OpenHemsOverview extends HTMLElement {
       body.append(tr);
     }
     table.append(head, body);
-    group.append(element("h3", title), table);
+    group.append(summary, table);
     return group;
   }
 }
