@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.0
+
+- Put load, device, battery and input permission rules in one list with drag and arrow controls for priority.
+- Combine conditions with AND, OR, NAND, NOR, XOR and XNOR. Add condition groups, weekdays and overnight time windows.
+- Show live Home Assistant states and attributes in the editor. Calculate from multiple entities with unit conversion and display the result beside the condition.
+
 ## 0.10.1
 
 - Show an update and restart message when the running backend does not yet support battery rules or discharge profiles.

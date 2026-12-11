@@ -23,6 +23,33 @@ const deviceActions = {
 const batteryModes = [["automatic", "Automatik"], ["hold", "Halten"], ["charge_only", "Nur Laden"], ["discharge_only", "Nur Entladen"]];
 const batteryRulesUnavailable = "Der laufende Open-HEMS-Stand unterstützt Batterieregeln hier noch nicht. Aktualisiere Open HEMS und starte Home Assistant vollständig neu.";
 const days = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
+const ruleTypes = [
+  ["rules", "Last schalten"], ["device_rules", "Geräteablauf"],
+  ["battery_mode", "Batterie-Betriebsart"], ["battery_profile", "Batterie-Entladeprofil"],
+  ["permissions", "Eingangsfreigabe"], ["fronius", "Fronius-Ladevorlage"],
+];
+const conditionLogic = [
+  ["all", "AND (UND) · Alle treffen zu"], ["any", "OR (ODER) · Mindestens eine trifft zu"],
+  ["nand", "NAND · Mindestens eine trifft nicht zu"], ["nor", "NOR · Keine trifft zu"],
+  ["xor", "XOR · Ungerade Anzahl trifft zu"], ["xnor", "XNOR (XAND) · Gerade Anzahl trifft zu"],
+  ["one", "Genau eine trifft zu"],
+];
+const comparisons = [
+  ["eq", "Gleich (=)"], ["ne", "Ungleich (≠)"], ["lt", "Kleiner (<)"],
+  ["le", "Kleiner oder gleich (≤)"], ["gt", "Grösser (>)"], ["ge", "Grösser oder gleich (≥)"],
+];
+const conditionSources = [
+  ["entity", "Entität"], ["calculation", "Mehrere Entitäten berechnen"],
+  ["price", "Aktueller Strompreis"], ["window", "Tariffenster"], ["time", "Uhrzeit"],
+  ["time_range", "Zeitfenster"], ["weekday", "Wochentage"],
+];
+const calculations = [
+  ["sum", "Summe (+)"], ["difference", "Differenz (−)"], ["average", "Mittelwert"],
+  ["min", "Kleinster Wert"], ["max", "Grösster Wert"], ["product", "Produkt (×)"], ["quotient", "Quotient (÷)"],
+];
+const rulePriorityLimit = 10000;
+const ruleBuckets = ["permissions", "rules", "device_rules", "battery_rules"];
+
 const fallbackWarning = "Die Aussenleiter von Netz-Messpunkten, Verbraucher-Messpunkten und Sollwerten müssen physisch übereinstimmen. L1 muss an allen Geräten derselbe Aussenleiter sein, ebenso L2 und L3.";
 const labels = {
   grid_power_entity: "Netzleistung",
@@ -48,6 +75,42 @@ function el(tag, value, className) {
   if (value != null) node.textContent = value;
   if (className) node.className = className;
   return node;
+}
+
+function finiteNumber(value) {
+  if (typeof value !== "number" && (typeof value !== "string" ||
+      !/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[+-]?[0-9]+)?$/i.test(value.trim()))) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function priorityAfterMove(rows, to, batteryPriority) {
+  const priorities = rows.map(({rule, bucket}) => rule.priority ?? (bucket === "permissions" ? rulePriorityLimit : 0));
+  const ceiling = (priorities[to - 1] ?? rulePriorityLimit + 1) - 1;
+  const floor = (priorities[to + 1] ?? -rulePriorityLimit - 1) + 1;
+  if (floor <= ceiling) {
+    priorities[to] = Math.max(floor, Math.min(ceiling, priorities[to]));
+    return priorities;
+  }
+
+  const above = priorities.slice();
+  above[to] = floor;
+  for (let i = to - 1; i >= 0 && above[i] <= above[i + 1]; i--) {
+    above[i] = above[i + 1] + 1;
+  }
+  const below = priorities.slice();
+  below[to] = ceiling;
+  for (let i = to + 1; i < rows.length && below[i] >= below[i - 1]; i++) {
+    below[i] = below[i - 1] - 1;
+  }
+  const change = values => values.reduce((total, value, i) => {
+    if (i === to || value === priorities[i]) return total;
+    const shiftsPermission = rows[i].bucket === "permissions" &&
+      [0, batteryPriority].some(level => (value >= level) !== (priorities[i] >= level));
+    return total + Math.abs(value - priorities[i]) + (shiftsPermission ? rulePriorityLimit : 0);
+  }, 0);
+  const valid = [above, below].filter(values => values[0] <= rulePriorityLimit && values.at(-1) >= -rulePriorityLimit);
+  return valid.sort((a, b) => change(a) - change(b))[0];
 }
 
 const style = `
@@ -123,6 +186,20 @@ const style = `
   details { margin: 8px 0; }
   summary { cursor: pointer; font-weight: 550; }
   .summary { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); }
+  .rule-item { position: relative; margin: 8px 0; }
+  .rule-item details { margin: 0; border: 1px solid var(--hems-line); border-radius: var(--ha-border-radius-md, 8px); }
+  .rule-item summary { padding: 9px 100px 9px 52px; min-height: 30px; line-height: 1.35; overflow-wrap: anywhere; }
+  .rule-item:has(details[data-rule-key="battery-cycle"]) summary { padding-inline: 12px; }
+  .rule-item summary small { display: block; margin-inline-start: 1em; }
+  .rule-body { padding: 0 12px 12px; }
+  .rule-grip, .rule-arrows { position: absolute; inset-block-start: 7px; }
+  .rule-grip { inset-inline-start: 7px; cursor: grab; touch-action: none; }
+  .rule-grip:active { cursor: grabbing; }
+  .rule-arrows { inset-inline-end: 7px; display: flex; gap: 4px; }
+  .rule-grip, .rule-arrows button { padding: 4px 8px; min-width: 35px; min-height: 35px; }
+  .rule-item[data-target] details { outline: 2px solid var(--hems-focus); background: var(--hems-surface-tinted); }
+  .rule-readout { display: block; margin: 6px 0 10px; overflow-wrap: anywhere; }
+  .rule-days { display: flex; flex-wrap: wrap; gap: 0 12px; }
   .tariff-preview { margin: 8px 0 0; padding-inline-start: 22px; }
   .empty { padding: 12px; }
   .footer { position: sticky; bottom: 0; padding: 6px 0; background: var(--hems-background); z-index: 1; }
@@ -138,6 +215,8 @@ export class OpenHemsSettings extends HTMLElement {
     this.shadowRoot.append(css, this.content);
     this.active = "start";
     this.confirmations = new Set();
+    this.openRules = new Set();
+    this.conditionReadouts = [];
     this.message = "";
   }
 
@@ -146,12 +225,14 @@ export class OpenHemsSettings extends HTMLElement {
     for (const picker of this.content.querySelectorAll("ha-entity-picker")) {
       if ("hass" in picker) picker.hass = this.hass;
     }
+    this.updateConditionValues();
     this.entries = context.entries;
     if (!this.entry && this.entries.length) this.open(this.entries[0].entry);
   }
 
   async open(entry) {
     this.entry = entry;
+    this.openRules.clear();
     this.config = null;
     this.dirty = false;
     this.confirmations.clear();
@@ -326,9 +407,10 @@ export class OpenHemsSettings extends HTMLElement {
     });
   }
 
-  add(list, item, tab) {
+  add(list, item, tab, created) {
     const id = [...crypto.getRandomValues(new Uint32Array(4))].map(part => part.toString(16).padStart(8, "0")).join("");
     list.push({id, ...item});
+    created?.(id);
     this.changed();
     if (tab) this.active = tab;
     this.render();
@@ -345,6 +427,12 @@ export class OpenHemsSettings extends HTMLElement {
   }
 
   render() {
+    this.cancelRuleDrag?.();
+    for (const details of this.content.querySelectorAll("details[data-rule-key]")) {
+      if (details.open) this.openRules.add(details.dataset.ruleKey);
+      else this.openRules.delete(details.dataset.ruleKey);
+    }
+    this.conditionReadouts = [];
     this.content.replaceChildren();
     if (!this.config) {
       this.messageNode = el("p", this.message || "Konfiguration wird geladen …", this.messageError ? "error" : "");
@@ -615,11 +703,14 @@ export class OpenHemsSettings extends HTMLElement {
   }
 
   rules() {
+    if (this.config.flat_rules_supported !== true) {
+      return [el("p", "Für den neuen Regeleditor muss die aktuelle Open-HEMS-Version laufen. Starte Home Assistant nach der Aktualisierung vollständig neu.")];
+    }
     const result = el("div");
     const preview = this.button("Mit aktuellen Werten prüfen", () => this.preview(result, "open_hems/settings/preview", this.payload(), rows => {
       if (!rows.length) return [el("p", "Noch keine Regel eingerichtet.")];
       const states = {on: "Ein", off: "Aus", sequence: "Ablauf starten", blocked: "Wartet", battery_cycle: "Automatischer Wechsel der Betriebsart", battery_mode: "Betriebsart", battery_profile: "In der Entladephase wirksam"};
-      return rows.map(row => {
+      return [...rows].sort((a, b) => b.priority - a.priority).map(row => {
         const preview = el("div");
         preview.append(el("p", row.name + " · " + (states[row.action] || row.action) + " · " + (reasonLabels[row.reason] || row.reason)));
         if (row.battery_target) {
@@ -634,108 +725,371 @@ export class OpenHemsSettings extends HTMLElement {
         return preview;
       });
     }));
-    const cards = this.work.rules.map(rule => {
-      return this.box(rule.name || "Neue Regel", this.fields(
-        this.field("Regelname", rule, "name"),
-        this.field("Last", rule, "load", [["", "Last auswählen"], ...this.work.loads.map(load => [load.id, load.name])]),
-        this.field("Aktion", rule, "action", [["on", "Einschalten"], ["off", "Ausschalten"]]),
-        this.field("Priorität", rule, "priority", "number", {step: 1, default: 0}),
-        this.field("Regel aktiv", rule, "enabled", "checkbox"),
-      ), ...this.ruleConditions(rule), this.addCondition(rule),
-      this.removeButton(this.work.rules, rule, "Regel entfernen"));
-    });
+    const rows = this.ruleRows();
+    const list = el("div");
+    const cycle = this.work.battery_cycle;
+    if (cycle.enabled) {
+      const automatic = el("article", null, "rule-item");
+      const details = this.advanced("Batteriezyklus nach Ladezustand",
+        el("p", `Laden bis ${cycle.upper_soc ?? 80} %, Entladen bis ${cycle.lower_soc ?? 35} %`, "rule-body"));
+      details.dataset.ruleKey = "battery-cycle";
+      details.open = this.openRules.has(details.dataset.ruleKey);
+      details.firstChild.append(el("small", "Automatisch · Oberste Priorität für die Betriebsart"));
+      automatic.append(details);
+      list.append(automatic);
+    }
+    const sortable = el("div");
+    sortable.append(...rows.map((row, index) => this.ruleCard(rows, row, index, sortable)));
+    list.append(sortable);
+    const choice = {kind: "rules"};
     return [
-      el("p", "Eine Regel greift, wenn alle Bedingungen erfüllt sind. Höhere Zahlen haben Vorrang. Bei Lastregeln geht bei gleicher Priorität Ausschalten vor."),
-      this.batteryRules(),
-      this.box("Eingangsfreigaben",
-        el("p", "Eine aktive Freigaberegel pausiert die Steuerung bis zu ihrer Priorität, sobald der Eingang fehlt oder den erforderlichen Zustand nicht meldet."),
-        ...this.work.permissions.map(rule => this.box(rule.name || "Freigaberegel", this.fields(
-          this.field("Name", rule, "name"),
-          this.field("Eingang", rule, "entity", "entity", {domains: binaryDomains}),
-          this.field("Erforderlicher Zustand", rule, "state", [["on", "Aktiv"], ["off", "Inaktiv"]], {default: "on"}),
-          this.field("Priorität", rule, "priority", "number", {step: 1, min: -10000, max: 10000, default: 10000}),
-          this.field("Maximales Meldealter (s, optional)", rule, "max_age", "number", {min: 1, max: 86400}),
-          this.field("Regel aktiv", rule, "enabled", "checkbox", {default: true}),
-        ), this.removeButton(this.work.permissions, rule, "Freigaberegel entfernen"))),
-        this.button("Freigaberegel hinzufügen", () => this.add(this.work.permissions, {name: "", enabled: true})),
-      ),
-      ...cards,
-      this.button("Regel für Last hinzufügen", () => this.add(this.work.rules, {name: "", action: "on", priority: 0, enabled: false, conditions: []})),
-      ...this.work.device_rules.map(rule => this.deviceRule(rule)),
-      this.button("Geräteablauf hinzufügen", () => this.add(this.work.device_rules, {name: "", priority: 0, enabled: false, conditions: [], start: [{service: "set_value"}], stop: []})),
-      this.button("Fronius-Ladevorlage", () => this.add(this.work.device_rules, {
-        name: "Fronius im günstigen Tariffenster laden", enabled: false, priority: 0,
-        conditions: [{source: "window", op: "eq", value: "on"}],
-        start: [{service: "set_value", value: 50}, {service: "set_value", value: -200}],
-        stop: [{service: "select_option", value: "automatic"}],
-      })),
-      this.box("Regelvorschau", el("p", "Zeigt die geplante Regelentscheidung und erkannte Sperren. Die Vorschau schaltet keine Last."),
-        preview, result),
+      el("p", "Ziehe Regeln am Griff nach oben oder unten. Weiter oben hat eine Regel Vorrang. Die Pfeile verschieben sie um eine Position."),
+      list,
+      this.box("Regel hinzufügen",
+        this.field("Aktion der neuen Regel", choice, "kind", ruleTypes),
+        this.button("Regel hinzufügen", () => this.addRule(choice.kind))),
+      this.box("Regelvorschau", el("p", "Zeigt die geplante Regelentscheidung und erkannte Sperren. Die Vorschau schaltet keine Last."), preview, result),
     ];
   }
 
-  batteryRules() {
-    if (this.config.battery_rules_supported !== true) {
-      return this.box("Batterieregeln", el("p", batteryRulesUnavailable));
+  ruleRows() {
+    return ruleBuckets.flatMap(bucket => this.work[bucket].map(rule => ({
+      bucket, rule, key: bucket + ":" + rule.id,
+      priority: rule.priority ?? (bucket === "permissions" ? rulePriorityLimit : 0),
+      tie: bucket === "permissions" ? 2 : bucket === "rules" && rule.action === "off" ? 1 : 0,
+    }))).sort((a, b) => b.priority - a.priority || b.tie - a.tie);
+  }
+
+  addRule(kind) {
+    const base = {name: "", enabled: false, priority: 0, conditions: []};
+    const bucket = kind.startsWith("battery_") ? "battery_rules" : kind === "fronius" ? "device_rules" : kind;
+    const defaults = {
+      rules: {...base, action: "on"},
+      device_rules: {...base, start: [{service: "set_value"}], stop: []},
+      battery_mode: {...base, action: "mode"},
+      battery_profile: {...base, action: "profile"},
+      permissions: {name: "", enabled: false, priority: rulePriorityLimit, state: "on"},
+      fronius: {
+        ...base, name: "Fronius im günstigen Tariffenster laden",
+        conditions: [{source: "window", op: "eq", value: "on"}],
+        start: [{service: "set_value", value: 50}, {service: "set_value", value: -200}],
+        stop: [{service: "select_option", value: "automatic"}],
+      },
+    };
+    this.add(this.work[bucket], defaults[kind], null, id => this.openRules.add(bucket + ":" + id));
+  }
+
+  ruleCard(rows, row, index, list) {
+    const {bucket, rule, key} = row;
+    const card = el("article", null, "rule-item");
+    const kind = bucket === "battery_rules" ? "battery_" + rule.action : bucket;
+    const name = rule.name || "Neue Regel";
+    const type = ruleTypes.find(([value]) => value === kind)[1];
+    const title = el("span", name);
+    const subtitle = el("small", type + (rule.enabled ? "" : " · Deaktiviert"));
+    const details = el("details");
+    const summary = el("summary");
+    details.dataset.ruleKey = key;
+    details.open = this.openRules.has(key);
+    summary.append(title, subtitle);
+    const body = el("div", null, "rule-body");
+    const build = () => {
+      if (!details.open || body.childNodes.length) return;
+      body.append(this.fields(
+        this.field("Regelname", rule, "name", "text", {after: value => { title.textContent = value || "Neue Regel"; }}),
+        this.field("Regel aktiv", rule, "enabled", "checkbox", {after: enabled => { subtitle.textContent = type + (enabled ? "" : " · Deaktiviert"); }}),
+      ), ...this.ruleEditor(row), this.removeButton(this.work[bucket], rule, "Regel entfernen"));
+    };
+    details.append(summary, body);
+    build();
+    details.addEventListener("toggle", () => { if (details.isConnected) build(); });
+    const grip = this.button("⠿", () => {});
+    grip.className = "rule-grip";
+    grip.setAttribute("aria-label", name + " · Ziehen zum Verschieben");
+    grip.title = "Ziehen zum Verschieben";
+    grip.tabIndex = -1;
+    grip.disabled = rows.length < 2;
+    grip.addEventListener("pointerdown", event => this.startRuleDrag(event, list, rows, index, grip));
+    const arrows = el("div", null, "rule-arrows");
+    for (const [direction, label, arrow] of [[-1, "Nach oben", "↑"], [1, "Nach unten", "↓"]]) {
+      const target = index + direction;
+      const button = this.button(arrow, () => this.moveRule(rows, index, target, direction));
+      button.title = label;
+      button.setAttribute("aria-label", name + " · " + label);
+      button.dataset.direction = direction;
+      button.disabled = target < 0 || target >= rows.length;
+      arrows.append(button);
     }
-    const cycle = this.work.battery_cycle;
-    const profiles = cycle.discharge_profiles || [];
-    const automatic = cycle.enabled ? [this.box("Batteriezyklus nach Ladezustand",
-      el("p", `Automatisch · Höchste Priorität für die Betriebsart · Laden bis ${cycle.upper_soc ?? 80} %, Entladen bis ${cycle.lower_soc ?? 35} %`),
-      this.field("Prioritätsgrenze für Eingangsfreigaben", cycle, "priority", "number", {default: 0, min: -10000, max: 10000, step: 1}),
-    )] : [];
-    const cards = this.work.battery_rules.map(rule => this.box(rule.name || "Neue Batterieregel", this.fields(
-      this.field("Regelname", rule, "name"),
+    card.append(details, grip, arrows);
+    return card;
+  }
+
+  moveRule(rows, from, to, focusDirection) {
+    if (from === to) return;
+    const reordered = rows.slice();
+    const [moved] = reordered.splice(from, 1);
+    reordered.splice(to, 0, moved);
+    const priorities = priorityAfterMove(reordered, to, this.work.battery_cycle.priority ?? 0);
+    if (!priorities) return;
+    for (const [index, row] of reordered.entries()) {
+      if (row.priority !== priorities[index]) row.rule.priority = priorities[index];
+    }
+    this.changed();
+    this.render();
+    const details = [...this.content.querySelectorAll("details[data-rule-key]")]
+      .find(node => node.dataset.ruleKey === moved.key);
+    if (!details) return;
+    if (focusDirection) {
+      const button = details.parentElement.querySelector(`button[data-direction="${focusDirection}"]`);
+      (button.disabled ? details.firstChild : button).focus({preventScroll: true});
+    }
+    details.firstChild.scrollIntoView({block: "nearest"});
+  }
+
+  startRuleDrag(event, list, rows, origin, grip) {
+    if (!event.isPrimary || event.button !== 0) return;
+    event.preventDefault();
+    grip.setPointerCapture(event.pointerId);
+    const cards = [...list.children];
+    const scroller = this.getRootNode().host;
+    let target = origin;
+    let y = event.clientY;
+    let distance = 0;
+    let frame;
+    const highlight = () => {
+      const destination = cards.findIndex(card => card.getBoundingClientRect().bottom >= y);
+      const next = destination === -1 ? cards.length - 1 : destination;
+      if (next === target) return;
+      cards[target].removeAttribute("data-target");
+      target = next;
+      cards[target].setAttribute("data-target", "");
+    };
+    const scroll = () => {
+      if (scroller && distance > 5) {
+        const bounds = scroller.getBoundingClientRect();
+        if (y < bounds.top + 50) scroller.scrollTop -= 14;
+        if (y > bounds.bottom - 50) scroller.scrollTop += 14;
+        highlight();
+      }
+      frame = requestAnimationFrame(scroll);
+    };
+    const move = next => {
+      if (next.pointerId !== event.pointerId) return;
+      y = next.clientY;
+      distance = Math.max(distance, Math.abs(y - event.clientY));
+      if (distance > 5) highlight();
+    };
+    const finish = end => {
+      if (end.pointerId !== event.pointerId) return;
+      if (end.type === "pointerup") move(end);
+      cleanup();
+      if (end.type === "pointerup" && distance > 5) this.moveRule(rows, origin, target);
+    };
+    const cleanup = () => {
+      cancelAnimationFrame(frame);
+      cards[target].removeAttribute("data-target");
+      grip.removeEventListener("pointermove", move);
+      for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) grip.removeEventListener(type, finish);
+      if (grip.hasPointerCapture(event.pointerId)) grip.releasePointerCapture(event.pointerId);
+      this.cancelRuleDrag = null;
+    };
+    this.cancelRuleDrag = cleanup;
+    cards[origin].setAttribute("data-target", "");
+    grip.addEventListener("pointermove", move);
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) grip.addEventListener(type, finish);
+    frame = requestAnimationFrame(scroll);
+  }
+
+  ruleEditor({bucket, rule}) {
+    if (bucket === "permissions") {
+      return [
+        el("p", "Fehlt die Freigabe, pausieren die darunterstehenden Regeln. Das optionale Meldealter ist für Eingänge mit regelmässigen Aktualisierungen."),
+        this.fields(
+          this.field("Eingang", rule, "entity", "entity", {domains: binaryDomains, after: () => this.updateConditionValues()}),
+          this.field("Erforderlicher Zustand", rule, "state", [["on", "Aktiv"], ["off", "Inaktiv"]], {default: "on"}),
+          this.field("Maximales Meldealter (s)", rule, "max_age", "number", {min: 1, max: 86400}),
+        ), this.conditionReadout(rule),
+      ];
+    }
+    const conditions = this.conditionsEditor(rule);
+    if (bucket === "rules") {
+      return [this.fields(
+        this.field("Last", rule, "load", [["", "Last auswählen"], ...this.work.loads.map(load => [load.id, load.name])]),
+        this.field("Aktion", rule, "action", [["on", "Einschalten"], ["off", "Ausschalten"]]),
+      ), conditions];
+    }
+    if (bucket === "device_rules") {
+      return [
+        this.field("Gerätegruppe", rule, "group", this.optionsForGroups()),
+        conditions,
+        this.sequence(rule.start, "Beim Start"), this.sequence(rule.stop, "Beim Ende (optional)"),
+      ];
+    }
+    const profiles = (this.work.battery_cycle.discharge_profiles || []).map(profile => [profile.id, `${profile.name} · ${profile.watts} W`]);
+    return [this.fields(
       this.field("Aktion", rule, "action", [["mode", "Betriebsart"], ["profile", "Entladeprofil"]], {render: true, after: () => { delete rule.target; }}),
-      this.field(rule.action === "mode" ? "Betriebsart" : "Entladeprofil", rule, "target", [["", "Auswählen"], ...(rule.action === "mode" ? batteryModes : profiles.map(profile => [profile.id, `${profile.name} · ${profile.watts} W`]))]),
-      this.field("Priorität", rule, "priority", "number", {default: 0, min: -10000, max: 10000, step: 1}),
+      this.field(rule.action === "mode" ? "Betriebsart" : "Entladeprofil", rule, "target", [["", "Auswählen"], ...(rule.action === "mode" ? batteryModes : profiles)]),
       this.field("Von (optional)", rule, "start_time", "time"),
       this.field("Bis (optional)", rule, "end_time", "time"),
-      this.field("Regel aktiv", rule, "enabled", "checkbox"),
-    ), ...this.ruleConditions(rule), this.addCondition(rule),
-    this.removeButton(this.work.battery_rules, rule, "Batterieregel entfernen")));
-    return this.box("Batterieregeln",
-      el("p", "Die Betriebsart entscheidet, ob entladen werden darf. Das passende Entladeprofil begrenzt die Leistung. Zeitfenster können über Mitternacht laufen."),
-      ...automatic, ...cards,
-      this.button("Batterieregel hinzufügen", () => this.add(this.work.battery_rules, {name: "", action: profiles.length ? "profile" : "mode", enabled: false, conditions: []})),
-    );
+    ), conditions];
   }
 
-  ruleConditions(rule) {
-    return rule.conditions.map(condition => this.box("Bedingung", this.fields(
-        this.field("Quelle", condition, "source", [["entity", "Entität"], ["price", "Aktueller Strompreis"], ["window", "Tariffenster"], ["time", "Uhrzeit"]], {
-          render: true, after: source => {
-            delete condition.entity;
-            condition.value = source === "window" ? "on" : source === "time" ? "00:00" : "";
-            if (source === "window") condition.op = "eq";
-          },
-        }),
-        ...(condition.source === "entity" ? [this.field("Entität", condition, "entity", "entity", {domains: ["sensor", "binary_sensor", "input_boolean", "switch", "number", "select"]})] : []),
-        this.field("Vergleich", condition, "op", (condition.source === "window" ? [["eq", "Gleich"], ["ne", "Ungleich"]] :
-          [["eq", "Gleich"], ["ne", "Ungleich"], ["lt", "Kleiner"], ["le", "Kleiner oder gleich"], ["gt", "Grösser"], ["ge", "Grösser oder gleich"]])),
-        this.field("Vergleichswert", condition, "value", condition.source === "window" ? [["on", "Aktiv"], ["off", "Inaktiv"]] : condition.source === "price" ? "number" : "text", {keepEmpty: true}),
-      ), this.removeButton(rule.conditions, condition, "Bedingung entfernen")));
+  conditionsEditor(owner, group = false) {
+    const append = condition => {
+      owner.conditions.push(condition);
+      this.changed();
+      this.render();
+    };
+    const add = this.button("Bedingung hinzufügen", () => append({source: "entity", op: "eq", value: ""}));
+    add.disabled = owner.conditions.length >= 12;
+    const actions = el("div", null, "actions");
+    actions.append(add);
+    if (!group) {
+      const groups = this.button("Bedingungsgruppe hinzufügen", () => append({
+        source: "group", logic: "all", conditions: [{source: "entity", op: "eq", value: ""}],
+      }));
+      groups.disabled = add.disabled;
+      actions.append(groups);
+    }
+    if (group) actions.append(this.removeButton(group, owner, "Gruppe entfernen"));
+    return this.box(group ? "Bedingungsgruppe" : "Bedingungen",
+      ...(owner.conditions.length ? [this.field("Logik", owner, "logic", conditionLogic, {default: "all"})]
+        : [el("small", "Ohne Bedingung gilt die Regel jederzeit.")]),
+      ...owner.conditions.map(condition => condition.source === "group"
+        ? this.conditionsEditor(condition, owner.conditions)
+        : this.conditionEditor(owner.conditions, condition, !group || owner.conditions.length > 1)),
+      actions);
   }
 
-  addCondition(rule) {
-    return this.button("Bedingung hinzufügen", () => {
-      rule.conditions.push({source: "entity", op: "eq", value: ""});
+  conditionEditor(list, condition, removable) {
+    const source = condition.source;
+    const fields = [this.field("Quelle", condition, "source", conditionSources, {render: true, after: next => {
+      for (const key of ["entity", "attribute", "end_time", "calculation", "operands"]) delete condition[key];
+      condition.op = "eq";
+      condition.value = {window: "on", time: "00:00", time_range: "00:00", weekday: []}[next] ?? "";
+      if (next === "calculation") {
+        condition.calculation = "sum";
+        condition.operands = [{}, {}];
+      }
+    }})];
+    if (source === "entity") fields.push(this.conditionEntity(condition), this.conditionReadout(condition));
+    if (source === "calculation") fields.push(this.calculationEditor(condition));
+    if (source === "weekday") {
+      const weekdays = el("div", null, "rule-days");
+      weekdays.append(...days.map((day, index) => this.field(day, {selected: condition.value.includes(index)}, "selected", "checkbox", {
+        after: checked => { condition.value = checked ? [...condition.value, index] : condition.value.filter(value => value !== index); },
+      })));
+      fields.push(weekdays);
+    } else if (source === "time_range") {
+      fields.push(this.fields(this.field("Von", condition, "value", "time", {keepEmpty: true}), this.field("Bis", condition, "end_time", "time")));
+    } else {
+      const types = {window: [["on", "Aktiv"], ["off", "Inaktiv"]], price: "number", calculation: "number", time: "time"};
+      fields.push(this.fields(
+        this.field("Vergleich", condition, "op", source === "window" ? comparisons.slice(0, 2) : comparisons),
+        this.field("Vergleichswert", condition, "value", types[source] || "text", {keepEmpty: true}),
+      ));
+    }
+    return this.box("Bedingung", ...fields, ...(removable ? [this.removeButton(list, condition, "Bedingung entfernen")] : []));
+  }
+
+  conditionEntity(operand) {
+    const entity = this.field("Entität", operand, "entity", "entity", {domains: [], render: true, after: () => { delete operand.attribute; }});
+    if (!operand.entity) return entity;
+    const attributes = this.hass?.states?.[operand.entity]?.attributes || {};
+    const keys = new Set(Object.keys(attributes).filter(key => ["number", "string", "boolean"].includes(typeof attributes[key])));
+    if (operand.attribute) keys.add(operand.attribute);
+    const attribute = this.field("Wertquelle", operand, "attribute", [["", "Zustand der Entität"], ...[...keys].sort().map(key => [key, key])],
+      {after: () => this.updateConditionValues()});
+    return this.fields(entity, attribute);
+  }
+
+  calculationEditor(condition) {
+    const add = this.button("Entität hinzufügen", () => {
+      condition.operands.push({});
       this.changed();
       this.render();
     });
+    add.disabled = condition.operands.length >= 12;
+    return this.box("Berechnung",
+      this.field("Rechenart", condition, "calculation", calculations, {after: () => this.updateConditionValues()}),
+      ...condition.operands.map((operand, index) => {
+        const remove = this.removeButton(condition.operands, operand, "Entität entfernen");
+        remove.disabled = condition.operands.length <= 2;
+        return this.box("Wert " + (index + 1), this.conditionEntity(operand), this.conditionReadout(operand), remove);
+      }), add, this.conditionReadout(condition, true));
   }
 
-  deviceRule(rule) {
-    return this.box(rule.name || "Neuer Geräteablauf", this.fields(
-      this.field("Regelname", rule, "name"),
-      this.field("Gerätegruppe", rule, "group", this.optionsForGroups()),
-      this.field("Priorität", rule, "priority", "number", {step: 1, default: 0}),
-      this.field("Geräteablauf aktiv", rule, "enabled", "checkbox"),
-    ), el("p", "Startaktionen laufen einmal je erfüllter Bedingung. Ende-Aktionen laufen, wenn die Regel nicht mehr gilt."),
-    ...this.ruleConditions(rule), this.addCondition(rule),
-    this.sequence(rule.start, "Beim Start"),
-    this.sequence(rule.stop, "Beim Ende (optional)"),
-    this.removeButton(this.work.device_rules, rule, "Geräteablauf entfernen"));
+  conditionReadout(row, calculation = false) {
+    const node = el("small", null, "rule-readout");
+    this.conditionReadouts.push({row, node, calculation});
+    this.updateConditionValue({row, node, calculation});
+    return node;
+  }
+
+  currentConditionValue(row) {
+    if (!row.entity) return {status: "Entität auswählen"};
+    const state = this.hass?.states?.[row.entity];
+    if (!state || ["unknown", "unavailable"].includes(state.state)) return {status: "Nicht verfügbar"};
+    const value = row.attribute ? state.attributes?.[row.attribute] : state.state;
+    const unit = row.attribute ? "" : state.attributes?.unit_of_measurement || "";
+    if (!["number", "string", "boolean"].includes(typeof value)) return {status: "Wert fehlt"};
+    const maxAge = row.max_age ?? (row.entity.startsWith("sensor.") ? this.config.rule_sample_age_seconds : null);
+    const age = (Date.now() - Date.parse(state.last_reported)) / 1000;
+    return {value, unit, stale: maxAge != null && (age > maxAge || age < 0)};
+  }
+
+  updateConditionValues() {
+    for (const readout of this.conditionReadouts) this.updateConditionValue(readout);
+  }
+
+  updateConditionValue({row, node, calculation}) {
+    let text;
+    if (calculation) {
+      text = "Ergebnis · " + this.calculationValue(row);
+    } else {
+      const {value, unit, stale, status} = this.currentConditionValue(row);
+      const inputs = this.work.points;
+      const inverted = !row.attribute && inputs.some(point => point.kind === "input" && point.entity === row.entity && point.active_on === false);
+      const logical = inverted && ["on", "off"].includes(value) ? (value === "off" ? " · logisch aktiv" : " · logisch inaktiv") : "";
+      text = "Aktueller Wert · " + (status ?? (value + (unit ? " " + unit : "") + logical + (stale ? " · veraltet" : "")));
+    }
+    if (node.textContent !== text) node.textContent = text;
+  }
+
+  calculationValue(row) {
+    const units = this.config.rule_calculation_units ?? {};
+    const samples = row.operands.map(operand => this.currentConditionValue(operand));
+    const normalized = [];
+    for (const sample of samples) {
+      const value = finiteNumber(sample.value);
+      if (sample.status || sample.stale || value === null) return "Aktuelle Zahlenwerte fehlen";
+      const [unit, factor] = Object.hasOwn(units, sample.unit) ? units[sample.unit] : [sample.unit, 1];
+      normalized.push({value: value * factor, unit});
+    }
+    const [first, ...rest] = normalized;
+    const product = row.calculation === "product";
+    const quotient = row.calculation === "quotient";
+    if (!product && !quotient && rest.some(item => item.unit !== first.unit)) return "Unterschiedliche Einheiten";
+    if (quotient && rest.some(item => item.value === 0)) return "Division durch null";
+    const values = normalized.map(item => item.value);
+    const sum = items => items.reduce((total, value) => total + value, 0);
+    const operations = {
+      sum: () => sum(values),
+      difference: () => first.value - sum(values.slice(1)),
+      average: () => sum(values) / values.length,
+      min: () => Math.min(...values),
+      max: () => Math.max(...values),
+      product: () => values.reduce((total, value) => total * value, 1),
+      quotient: () => values.slice(1).reduce((total, value) => total / value, first.value),
+    };
+    const value = operations[row.calculation]();
+    if (!Number.isFinite(value)) return "Ergebnis ausserhalb des Zahlenbereichs";
+    const denominator = rest.map(item => item.unit).filter(Boolean);
+    const unit = product ? normalized.map(item => item.unit).filter(Boolean).join(" × ")
+      : quotient && denominator.length ? (denominator.length === 1 && denominator[0] === first.unit ? "" : (first.unit || "1") + " / " + denominator.join(" / "))
+        : first.unit;
+    const formatted = new Intl.NumberFormat("de-CH", {maximumSignificantDigits: 12}).format(value);
+    return formatted + (unit ? " " + unit : "");
   }
 
   sequence(steps, heading) {
@@ -800,6 +1154,7 @@ export class OpenHemsSettings extends HTMLElement {
           this.field("Fronius Netzladefreigabe", cycle, "grid_charge_switch", "entity", {domains: ["switch"]}),
         ),
         el("p", "Open HEMS schaltet vor der Ladefreigabe die Netzladung aus und prüft die Rückmeldung von Fronius."),
+        this.field("Prioritätsgrenze für Eingangsfreigaben", cycle, "priority", "number", {default: 0, min: -10000, max: 10000, step: 1}),
       ),
       this.box("Ladezustand", this.fields(
         this.field("Laden bis (%)", cycle, "upper_soc", "number", {default: 80, min: 0, max: 100}),
@@ -824,7 +1179,6 @@ export class OpenHemsSettings extends HTMLElement {
         this.button("Entladeprofil hinzufügen", () => this.add(cycle.discharge_profiles ||= [], {name: ""})),
       ) : this.box("Entladeprofile",
         el("p", batteryRulesUnavailable),
-        this.field("Prioritätsgrenze für Eingangsfreigaben", cycle, "priority", "number", {default: 0, min: -10000, max: 10000, step: 1}),
       ),
     ];
   }

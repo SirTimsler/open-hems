@@ -25,7 +25,7 @@ export function entityField(getHass, label, value, domains, onChange) {
     if ("hass" in picker) picker.hass = getHass();
     picker.label = label;
     picker.value = value;
-    picker.includeDomains = domains;
+    if (domains.length) picker.includeDomains = domains;
     picker.addEventListener("value-changed", event => onChange(event.detail.value ?? ""));
     return picker;
   }
@@ -82,7 +82,7 @@ function searchField(getHass, label, selected, domains, onChange) {
     input.removeAttribute("aria-activedescendant");
     const words = normalize(query.trim()).split(/\s+/);
     options = Object.keys(getHass().states || {})
-      .filter(id => domains.includes(id.split(".")[0]) &&
+      .filter(id => (!domains.length || domains.includes(id.split(".")[0])) &&
         words.every(word => normalize(name(id) + " " + id).includes(word)))
       .sort((a, b) => name(a).localeCompare(name(b)))
       .slice(0, 30);

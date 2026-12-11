@@ -40,15 +40,33 @@ Unterstützt die Forecast.Solar-Integration die Aktion `forecast_solar.get_forec
 
 ## Prioritäten und Vorschau
 
-Open HEMS prüft die Regeln zyklisch. Eine Regel trifft zu, wenn alle eingetragenen Bedingungen erfüllt sind. Pro Last gewinnt die höchste Priorität. Bei Gleichstand gewinnt Ausschalten. Neue Regeln sind zunächst deaktiviert. Eine neue Last wird erst nach **Last aktiv steuern** von Open HEMS geschaltet. **Mit aktuellen Werten prüfen** zeigt die Regelentscheidung und erkannte Sperren für den Entwurf. Der Test sendet keine Schaltbefehle.
+Alle Regeln stehen in einer Liste. Ziehe sie am Griff nach oben oder unten oder nutze die Pfeile. Wenn mehrere Regeln dieselbe Last, dasselbe Gerät oder dieselbe Batteriefunktion steuern, hat die oberste passende Regel Vorrang. Bestehende Regeln werden in ihrer bisherigen Prioritätsreihenfolge angezeigt. Bei Lastregeln mit bisher gleicher Priorität steht das Ausschalten vor dem Einschalten. Nach dem Verschieben speicherst du die Reihenfolge mit **Änderungen speichern**.
 
-Unter **Regeln → Eingangsfreigaben** kannst du einen Eingang und den erforderlichen Zustand wählen. Meldet der Eingang einen anderen Zustand oder ist er nicht verfügbar, pausieren die von Open HEMS gesteuerten Lasten, Geräteabläufe und die Batteriesteuerung bis zur eingestellten Priorität. Die Standardpriorität 10’000 gilt auch für vorübergehende Handvorgaben. Eine Freigabe mit Priorität 20 lässt eine zutreffende Einschaltregel mit Priorität 30 weiterhin zu. Ein optionales maximales Meldealter gilt für Quellen, die sich regelmässig melden.
+Neue Regeln sind zunächst deaktiviert. Eine neue Last wird erst nach **Last aktiv steuern** von Open HEMS geschaltet. Mit **Mit aktuellen Werten prüfen** siehst du die Entscheidungen und Sperren für den Entwurf. Die Vorschau sendet keine Schaltbefehle.
 
-Beim Update werden bereits eingerichtete Eingangsbeschränkungen als Freigaberegel mit bisheriger Polarität und Priorität übernommen. Alte Diagnosewerte und der bisherige Meldungsmodus entfallen.
+Eine **Eingangsfreigabe** gibt die gewünschte Stellung eines Eingangs vor. Ein abweichender oder fehlender Wert pausiert die betreffende Steuerung ab dieser Priorität abwärts. Für die automatische Batteriesteuerung gilt die Freigabegrenze unter **Batterie → Steuerung**. Bei einer Eingangsfreigabe auf der höchsten Prioritätsstufe kann sie auch Handvorgaben blockieren. Das optionale Meldealter gilt für Quellen, die sich regelmässig melden.
+
+### Bedingungen aufbauen
+
+| Logik | Die Regel gilt, wenn … |
+| --- | --- |
+| AND (UND) | alle Bedingungen zutreffen |
+| OR (ODER) | mindestens eine Bedingung zutrifft |
+| NAND | mindestens eine Bedingung sicher falsch ist |
+| NOR | alle Bedingungen sicher falsch sind |
+| XOR | eine ungerade Anzahl Bedingungen zutrifft |
+| XNOR (XAND) | eine gerade Anzahl Bedingungen zutrifft, einschliesslich null |
+| Genau eine | exakt eine Bedingung zutrifft |
+
+Bei genau zwei Bedingungen bedeutet XNOR, dass beide denselben Wahrheitswert haben. Eine Bedingungsgruppe erlaubt gemischte Logik wie `(A AND B) OR C`. Wähle dafür **OR** auf Regelebene und **AND** für die Gruppe mit A und B. Fehlende Messwerte lassen sich nicht durch eine Negation als bestätigte Bedingung verwenden. Eine Regel ohne Bedingungen gilt jederzeit.
+
+Als Quellen stehen Entitätszustände und einzelne Attribute, Strompreis, Tariffenster, Uhrzeit, Zeitfenster und Wochentage zur Auswahl. Unter der gewählten Entität steht ihr aktueller Wert mit Einheit. Ein Zeitfenster von 22:00 bis 06:00 läuft über Mitternacht. Wochentage beziehen sich auf das aktuelle lokale Datum.
+
+Mit **Mehrere Entitäten berechnen** kannst du zum Beispiel die Leistungen zweier MPPT-Sensoren addieren und prüfen, ob die Summe grösser als 1’500 W ist. Zur Wahl stehen Summe, Differenz, Mittelwert, Minimum, Maximum, Produkt und Quotient. Bei einer Differenz oder einem Quotienten beginnt die Berechnung mit dem ersten Wert. Leistung wird in W, Energie in kWh, Strom in A, Spannung in V und Frequenz in Hz vereinheitlicht. Bei einer Summe, Differenz oder einem Vergleich der Einzelwerte müssen die Einheiten zusammenpassen. Das angezeigte Ergebnis zeigt, in welcher Einheit du den Grenzwert eingibst.
 
 ## Fronius direkt aus Open HEMS steuern
 
-Unter **Konfiguration → Regeln → Fronius-Ladevorlage** findest du einen vorbereiteten Geräteablauf. Wähle die Entitäten deiner Fronius-Integration unter **Zielentität**. Die Vorlage verwendet das günstige Tariffenster als Bedingung.
+Unter **Konfiguration → Regeln → Regel hinzufügen → Fronius-Ladevorlage** findest du einen vorbereiteten Geräteablauf. Wähle die Entitäten deiner Fronius-Integration unter **Zielentität**. Die Vorlage verwendet das günstige Tariffenster als Bedingung.
 
 | Zeitpunkt | Fronius-Entität | Wert |
 | --- | --- | --- |
@@ -59,7 +77,7 @@ Unter **Konfiguration → Regeln → Fronius-Ladevorlage** findest du einen vorb
 
 Die Netzladung muss am Fronius erlaubt und die Modbus-Netzladefreigabe aktiv sein. Falls der Ablauf die Freigabe beim Start einschaltet, kannst du als letzten Endschritt den Schalter wieder ausschalten. Die Betriebsart Automatik hebt die Modbus-Leistungsvorgaben auf. Das Ladeziel überwacht die Fronius-Integration. Open HEMS sendet den Start einmal je erfüllter Bedingung und führt die konfigurierten Ende-Aktionen aus, sobald die Regel endet. Ein Neustart oder Neuladen wertet die Bedingungen neu aus.
 
-Mit **Geräteablauf hinzufügen** kannst du dieselben Aktionen frei kombinieren. Wähle beispielsweise einen Watt- oder Prozentwert für die AC-Grenze, eine Betriebsart für die Batterie oder eine Taste zum Aufheben von Vorgaben. Eigene Aktionen werden über die bereitgestellten Fronius-Entitäten ausgeführt. Eine Automation in Home Assistant ist dafür nicht erforderlich.
+Mit **Regel hinzufügen → Geräteablauf** kannst du dieselben Aktionen frei kombinieren. Wähle beispielsweise einen Watt- oder Prozentwert für die AC-Grenze, eine Betriebsart für die Batterie oder eine Taste zum Aufheben von Vorgaben. Eigene Aktionen werden über die bereitgestellten Fronius-Entitäten ausgeführt. Eine Automation in Home Assistant ist dafür nicht erforderlich.
 
 Wenn mehrere Geräteabläufe dieselbe Entität oder dasselbe in Home Assistant registrierte Gerät bedienen, gewinnt die höhere Priorität. Konfigurierte Eingangsfreigaben und die vorhandene Netzüberwachung können einen Ablauf blockieren oder beenden. Wähle Ende-Aktionen so, dass sie den Auftrag sicher zurücknehmen. Bei einem fehlerhaften Startschritt stoppt die Startfolge. Ein bereits begonnener Ablauf versucht seine Ende-Aktionen auszuführen.
 
@@ -68,8 +86,8 @@ Wenn mehrere Geräteabläufe dieselbe Entität oder dasselbe in Home Assistant r
 Starte Home Assistant nach einem Update der Integration vollständig neu und öffne danach Open HEMS erneut. So lädt Home Assistant auch die neue Unterstützung für Batterieregeln im Hintergrund.
 
 1. Lege unter **Batterie → Entladeprofile** ein Profil an, zum Beispiel **Grundverbrauch** mit **300 W**.
-2. Füge unter **Regeln → Batterieregeln** eine Regel mit der Aktion **Entladeprofil** hinzu und wähle das Profil aus. **Von 22:00 bis 06:00** läuft über Mitternacht. Optional kannst du weitere Bedingungen hinzufügen, etwa ob die Wärmepumpe läuft. Die höchste Priorität gewinnt. Bei Gleichstand gilt der erste Eintrag.
-3. Der **Batteriezyklus nach Ladezustand** erscheint automatisch in **Regeln**, sobald die PV-Batteriesteuerung aktiviert ist. Er entscheidet mit höchster Priorität über die Betriebsart. Seine Prioritätsgrenze für Eingangsfreigaben lässt sich in dieser Zeile einstellen. Separate Regeln mit der Aktion **Betriebsart** können übernehmen, wenn der automatische Zyklus deaktiviert ist. Endet eine solche Betriebsartregel ohne Nachfolger, gibt Open HEMS die Batterie an die Fronius-Automatik zurück.
+2. Füge unter **Regeln → Regel hinzufügen** eine Regel vom Typ **Batterie-Entladeprofil** hinzu und wähle das Profil aus. **Von 22:00 bis 06:00** läuft über Mitternacht. Optional kannst du weitere Bedingungen hinzufügen, etwa ob die Wärmepumpe läuft. Das oberste passende Entladeprofil gewinnt.
+3. Der **Batteriezyklus nach Ladezustand** erscheint automatisch in **Regeln**, sobald die PV-Batteriesteuerung aktiviert ist. Er entscheidet mit höchster Priorität über die Betriebsart. Seine Prioritätsgrenze für Eingangsfreigaben kannst du unter **Batterie → Steuerung** einstellen. Separate Regeln mit der Aktion **Betriebsart** können übernehmen, wenn der automatische Zyklus deaktiviert ist. Endet eine solche Betriebsartregel ohne Nachfolger, gibt Open HEMS die Batterie an die Fronius-Automatik zurück.
 
 Das Entladeprofil wirkt bei **Nur Entladen**. Beim Laden oder Halten bleibt die Entladung gesperrt. Nach Ende des Profils gilt wieder die normale Entladeleistung des Wechselrichters. Die Systemübersicht zeigt die Regel, den angeforderten Wert und das bestätigte Limit. Der bestätigte Wert kann wegen der Auflösung des Fronius kleiner ausfallen.
 

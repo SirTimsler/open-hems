@@ -36,7 +36,7 @@ from .readings import (
 from .settings import async_register_settings
 from .solar_forecast import FORECAST_METRICS
 from .tariff_source import TARIFF_SOURCE_AGE
-from .workspace import FREQUENCY_UNITS, VOLTAGE_UNITS
+from .workspace import FREQUENCY_UNITS, VOLTAGE_UNITS, condition_entities
 
 _PANEL_PATH = "open-hems"
 _MODULE_PATH = "/open_hems_static/overview.js"
@@ -530,10 +530,11 @@ def overview_snapshot(
         *workspace.get("device_rules", []),
         *workspace.get("battery_rules", []),
     ):
-        for condition in rule["conditions"]:
-            if condition["source"] != "entity":
-                continue
-            entity = condition["entity"]
+        for entity in dict.fromkeys(
+            entity
+            for condition in rule["conditions"]
+            for entity in condition_entities(condition)
+        ):
             if not any(
                 row.get("entity") == entity for rows in groups.values() for row in rows
             ):

@@ -21,12 +21,13 @@ from .config_flow import (
     _load_options_error,
     pv_sources_error,
 )
-from .const import CONF_PV_POWER, DOMAIN
+from .const import CONF_PV_POWER, DOMAIN, MAX_SAMPLE_AGE
 from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX
 from .readings import pv_sources
 from .solar_forecast import SolarForecast, forecast_entries
 from .tariff_source import async_fetch_prices
 from .workspace import (
+    CALCULATION_UNITS,
     PHASE_WARNING,
     WORKSPACE,
     valid_tariff_url,
@@ -80,6 +81,9 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
         "phase_warning": PHASE_WARNING,
         "forecast_solar_entries": forecast_entries(hass) if hass else [],
         "battery_rules_supported": True,
+        "flat_rules_supported": True,
+        "rule_calculation_units": CALCULATION_UNITS,
+        "rule_sample_age_seconds": MAX_SAMPLE_AGE.total_seconds(),
     }
 
 

@@ -4,13 +4,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
-from math import isfinite
+from math import isfinite, prod
 from operator import eq, ge, gt, le, lt, ne
 from typing import Any
 from urllib.parse import urlsplit
 
 import voluptuous as vol
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import (
+    ATTR_UNIT_OF_MEASUREMENT,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 
@@ -31,12 +35,25 @@ from .efficiency_monitor import (
     POWER_SIGN_DISCHARGE,
 )
 from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX, PriceSlot
-from .readings import BINARY_DOMAINS, input_state, reading
+from .readings import BINARY_DOMAINS, POWER_TO_WATTS, input_state, reading
 
 WORKSPACE = "workspace"
 VOLTAGE_UNITS = {"V": 1.0, "kV": 1000.0}
 FREQUENCY_UNITS = {"Hz": 1.0, "kHz": 1000.0}
 COMPARATORS = {"eq": eq, "ne": ne, "lt": lt, "le": le, "gt": gt, "ge": ge}
+CONDITION_LOGIC = ("all", "any", "nand", "nor", "xor", "xnor", "one")
+CALCULATIONS = ("sum", "difference", "average", "min", "max", "product", "quotient")
+CALCULATION_UNITS = {
+    **{unit: ("W", factor) for unit, factor in POWER_TO_WATTS.items() if unit},
+    "Wh": ("kWh", 0.001),
+    "kWh": ("kWh", 1),
+    "MWh": ("kWh", 1000),
+    "mA": ("A", 0.001),
+    "A": ("A", 1),
+    "mV": ("V", 0.001),
+    **{unit: ("V", factor) for unit, factor in VOLTAGE_UNITS.items()},
+    **{unit: ("Hz", factor) for unit, factor in FREQUENCY_UNITS.items()},
+}
 DEVICE_ACTIONS = {
     "switch": ("turn_on", "turn_off"),
     "number": ("set_value",),
@@ -78,9 +95,6 @@ _SENSOR = domain("sensor")
 _SWITCH = domain("switch")
 _NUMBER = domain("number")
 _REQUEST = domain("sensor", "binary_sensor", "input_boolean")
-_SIGNAL = domain(
-    "sensor", "binary_sensor", "input_boolean", "switch", "number", "select"
-)
 _OUTPUT = domain(*DEVICE_ACTIONS)
 _ID = vol.Match(r"^[a-zA-Z0-9_-]{1,64}$")
 _DURATION = bounded(0, 1440)
@@ -146,14 +160,44 @@ _LOAD = vol.Schema(
         ),
     }
 )
+_OPERAND = vol.Schema(
+    {vol.Required("entity"): cv.entity_id, vol.Optional("attribute"): text(120)}
+)
 _CONDITION = vol.Schema(
     {
-        vol.Required("source"): vol.In(("entity", "price", "window", "time")),
+        vol.Required("source"): vol.In(
+            (
+                "entity",
+                "calculation",
+                "price",
+                "window",
+                "time",
+                "time_range",
+                "weekday",
+            )
+        ),
         vol.Required("op"): vol.In(COMPARATORS),
-        vol.Required("value"): vol.Any(str, float, int),
-        vol.Optional("entity"): _SIGNAL,
+        vol.Required("value"): vol.Any(str, float, int, [vol.In(range(7))]),
+        vol.Optional("entity"): cv.entity_id,
+        vol.Optional("attribute"): text(120),
+        vol.Optional("end_time"): str,
+        vol.Optional("calculation"): vol.In(CALCULATIONS),
+        vol.Optional("operands"): vol.All([_OPERAND], vol.Length(min=2, max=12)),
     }
 )
+_CONDITION_GROUP = vol.Schema(
+    {
+        vol.Required("source"): vol.In(("group",)),
+        vol.Optional("logic"): vol.In(CONDITION_LOGIC),
+        vol.Required("conditions"): vol.All([_CONDITION], vol.Length(min=1, max=12)),
+    }
+)
+_RULE_CONDITIONS = {
+    vol.Optional("logic"): vol.In(CONDITION_LOGIC),
+    vol.Optional("conditions", default=list): vol.All(
+        [vol.Any(_CONDITION, _CONDITION_GROUP)], vol.Length(max=12)
+    ),
+}
 _RULE = vol.Schema(
     {
         **_META,
@@ -161,9 +205,7 @@ _RULE = vol.Schema(
         vol.Required("action"): vol.In(("on", "off")),
         vol.Optional("priority", default=0): _PRIORITY,
         vol.Optional("enabled", default=False): bool,
-        vol.Optional("conditions", default=list): vol.All(
-            [_CONDITION], vol.Length(max=12)
-        ),
+        **_RULE_CONDITIONS,
     }
 )
 _DEVICE_ACTION = vol.Schema(
@@ -181,9 +223,7 @@ _DEVICE_RULE = vol.Schema(
         vol.Optional("group"): _ID,
         vol.Optional("priority", default=0): _PRIORITY,
         vol.Optional("enabled", default=False): bool,
-        vol.Optional("conditions", default=list): vol.All(
-            [_CONDITION], vol.Length(max=12)
-        ),
+        **_RULE_CONDITIONS,
         vol.Required("start"): vol.All([_DEVICE_ACTION], vol.Length(min=1, max=12)),
         vol.Optional("stop", default=list): vol.All(
             [_DEVICE_ACTION], vol.Length(max=12)
@@ -198,9 +238,7 @@ _BATTERY_RULE = vol.Schema(
         vol.Required("target"): _ID,
         vol.Optional("priority", default=0): _PRIORITY,
         vol.Optional("enabled", default=False): bool,
-        vol.Optional("conditions", default=list): vol.All(
-            [_CONDITION], vol.Length(max=12)
-        ),
+        **_RULE_CONDITIONS,
         vol.Optional("start_time"): str,
         vol.Optional("end_time"): str,
     }
@@ -496,25 +534,11 @@ def validate_workspace(raw: dict, options: dict) -> dict:
             )
     for rule in (*config["rules"], *config["device_rules"], *battery_rules):
         for condition in rule["conditions"]:
-            source = condition["source"]
-            if source == "entity" and not condition.get("entity"):
-                raise vol.Invalid(f"{rule['name']}: Entität für die Bedingung fehlt")
-            if source == "time" and not isinstance(condition["value"], str):
-                raise vol.Invalid(f"{rule['name']}: Uhrzeit im Format HH:MM angeben")
-            if source == "time" and not _valid_time(condition["value"]):
-                raise vol.Invalid(f"{rule['name']}: Uhrzeit im Format HH:MM angeben")
-            if source == "window" and condition["value"] not in ("on", "off"):
-                raise vol.Invalid(
-                    f"{rule['name']}: Tarifstatus als on oder off angeben"
-                )
-            if (
-                source == "price"
-                or condition["op"] not in ("eq", "ne")
-                and source == "entity"
-            ) and _finite(condition["value"]) is None:
-                raise vol.Invalid(
-                    f"{rule['name']}: Zahlenwert für den Vergleich angeben"
-                )
+            if condition["source"] == "group":
+                for member in condition["conditions"]:
+                    _validate_condition(rule["name"], member)
+            else:
+                _validate_condition(rule["name"], condition)
     forecasts = set()
     for source in config["forecasts"]:
         sensors = [
@@ -587,6 +611,50 @@ def _check_device_action(name: str, action: dict, used_outputs: set) -> None:
         raise vol.Invalid(f"{name}: {entity} erwartet bei dieser Aktion keinen Wert")
 
 
+def _validate_condition(name: str, condition: dict) -> None:
+    source, target = condition["source"], condition["value"]
+    if source == "entity" and not condition.get("entity"):
+        raise vol.Invalid(f"{name}: Entität für die Bedingung fehlt")
+    if source == "calculation" and (
+        not condition.get("calculation") or not condition.get("operands")
+    ):
+        raise vol.Invalid(f"{name}: Rechenart und mindestens zwei Entitäten wählen")
+    if source in ("time", "time_range"):
+        if not isinstance(target, str) or not _valid_time(target):
+            raise vol.Invalid(f"{name}: Uhrzeit im Format HH:MM angeben")
+        if source == "time_range" and (
+            not (end := condition.get("end_time"))
+            or not _valid_time(end)
+            or target == end
+        ):
+            raise vol.Invalid(f"{name}: Zwei unterschiedliche Uhrzeiten angeben")
+    if source == "weekday" and (not isinstance(target, list) or not target):
+        raise vol.Invalid(f"{name}: Mindestens einen Wochentag wählen")
+    if isinstance(target, list) and source != "weekday":
+        raise vol.Invalid(f"{name}: Einzelnen Vergleichswert angeben")
+    if source == "window" and target not in ("on", "off"):
+        raise vol.Invalid(f"{name}: Tarifstatus als on oder off angeben")
+    numeric = source in ("price", "calculation") or (
+        source == "entity" and condition["op"] not in ("eq", "ne")
+    )
+    if numeric and _finite(target) is None:
+        raise vol.Invalid(f"{name}: Zahlenwert für den Vergleich angeben")
+
+
+def condition_entities(condition: dict) -> tuple[str, ...]:
+    """Return the Home Assistant inputs used by a condition."""
+    source = condition["source"]
+    if source == "group":
+        return tuple(
+            entity
+            for member in condition["conditions"]
+            for entity in condition_entities(member)
+        )
+    if source == "calculation":
+        return tuple(operand["entity"] for operand in condition["operands"])
+    return (condition["entity"],) if source == "entity" else ()
+
+
 def _valid_time(value: str) -> bool:
     try:
         return time.fromisoformat(value).strftime("%H:%M") == value
@@ -597,7 +665,7 @@ def _valid_time(value: str) -> bool:
 def _finite(value: Any) -> float | None:
     try:
         value = float(value)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return None
     return value if isfinite(value) else None
 
@@ -767,11 +835,87 @@ def decide(
 
 
 def matches_conditions(hass, config, rule, now, local, price, window) -> bool:
+    if not rule["conditions"]:
+        return True
     polarities = config.get("input_polarities", {})
-    return all(
+    results = [
         _matches(hass, row, now, local, price, window, polarities)
         for row in rule["conditions"]
+    ]
+    return _combine_conditions(rule.get("logic", "all"), results) is True
+
+
+def _combine_conditions(logic: str, results: list[bool | None]) -> bool | None:
+    matched = results.count(True)
+    unknown = results.count(None)
+    maximum = matched + unknown
+    if logic in ("all", "nand"):
+        result = (
+            True
+            if matched == len(results)
+            else (False if maximum < len(results) else None)
+        )
+    elif logic in ("any", "nor"):
+        result = True if matched > 0 else False if maximum == 0 else None
+    elif logic == "one":
+        result = matched == 1 if not unknown else False if matched > 1 else None
+    else:
+        result = None if unknown else matched % 2 == 1
+    if result is not None and logic in ("nand", "nor", "xnor"):
+        return not result
+    return result
+
+
+def _condition_value(hass: HomeAssistant, row: dict, now: datetime) -> tuple[Any, str]:
+    entity = row["entity"]
+    state = (
+        reading(hass, entity, now, MAX_SAMPLE_AGE)
+        if entity.startswith("sensor.")
+        else hass.states.get(entity)
     )
+    if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+        return None, ""
+    if attribute := row.get("attribute"):
+        value = state.attributes.get(attribute)
+        return (value, "") if isinstance(value, (str, int, float)) else (None, "")
+    return state.state, state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) or ""
+
+
+def _calculate_condition(hass: HomeAssistant, row: dict, now: datetime) -> float | None:
+    values = []
+    units = []
+    operation = row["calculation"]
+    for operand in row["operands"]:
+        raw, unit = _condition_value(hass, operand, now)
+        value = None if isinstance(raw, bool) else _finite(raw)
+        if value is None:
+            return None
+        unit, factor = CALCULATION_UNITS.get(unit, (unit, 1))
+        values.append(value * factor)
+        units.append(unit)
+    if operation not in ("product", "quotient") and len(set(units)) != 1:
+        return None
+
+    first, *rest = values
+    if operation == "product":
+        value = prod(values)
+    elif operation == "quotient":
+        for divisor in rest:
+            if divisor == 0:
+                return None
+            first /= divisor
+        value = first
+    elif operation == "difference":
+        value = first - sum(rest)
+    elif operation == "average":
+        value = sum(values) / len(values)
+    elif operation == "min":
+        value = min(values)
+    elif operation == "max":
+        value = max(values)
+    else:
+        value = sum(values)
+    return _finite(value)
 
 
 def _matches(
@@ -782,31 +926,52 @@ def _matches(
     price: float | None,
     window: bool,
     polarities: dict[str, bool],
-) -> bool:
+) -> bool | None:
     source = row["source"]
-    if source == "entity":
-        entity = row["entity"]
-        state = (
-            hass.states.get(entity)
-            if not entity.startswith("sensor.")
-            else reading(hass, entity, now, MAX_SAMPLE_AGE)
+    if source == "group":
+        return _combine_conditions(
+            row.get("logic", "all"),
+            [
+                _matches(hass, member, now, local, price, window, polarities)
+                for member in row["conditions"]
+            ],
         )
-        if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
-            return False
-        value = input_state(state.state, polarities.get(entity, True))
+    target = row["value"]
+    if source == "weekday":
+        return local.weekday() in target
+    if source == "time_range":
+        clock, end = local.strftime("%H:%M"), row["end_time"]
+        return target <= clock < end if target < end else clock >= target or clock < end
+    if source == "entity":
+        value, _ = _condition_value(hass, row, now)
+        if value is not None and not row.get("attribute"):
+            value = input_state(value, polarities.get(row["entity"], True))
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+    elif source == "calculation":
+        value = _calculate_condition(hass, row, now)
     elif source == "price":
         value = price
     elif source == "time":
         value = local.strftime("%H:%M")
     else:
         value = "on" if window else "off"
-    target = row["value"]
-    if (
-        source == "price"
-        or source == "entity"
+    if source in ("price", "calculation") or (
+        source == "entity"
         and (row["op"] not in ("eq", "ne") or not isinstance(target, str))
     ):
         value, target = _finite(value), _finite(target)
+    elif source == "entity" and value is not None:
+        numeric_state = row.get("attribute") or row["entity"].split(".", 1)[0] in (
+            "sensor",
+            "number",
+            "input_number",
+        )
+        numeric_value, numeric_target = _finite(value), _finite(target)
+        if numeric_state and numeric_value is not None and numeric_target is not None:
+            value, target = numeric_value, numeric_target
+        else:
+            value = str(value)
     if value is None or target is None:
-        return False
+        return None
     return COMPARATORS[row["op"]](value, target)
