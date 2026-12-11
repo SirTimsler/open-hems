@@ -455,7 +455,7 @@ def overview_snapshot(
                     }
                 )
     cycle = load.battery_cycle
-    if cycle.enabled:
+    if cycle.active:
         groups.setdefault("battery_cycle", []).append(
             {
                 "name": None,
@@ -466,9 +466,29 @@ def overview_snapshot(
                 else None,
                 "status": cycle.status or "battery_applying",
                 "command_status": cycle.command_status,
+                "rule_name": cycle.mode_rule,
             }
         )
-        if cycle.config.get("pv_release") != "none" and "min_surplus_w" in cycle.config:
+        if cycle.profile:
+            groups["battery_cycle"].append(
+                {
+                    "name": cycle.profile["name"],
+                    "role": "battery_discharge_profile",
+                    "virtual": True,
+                    "value": cycle.confirmed_watts,
+                    "unit": "W",
+                    "status": "battery_profile_active"
+                    if cycle.confirmed_watts is not None
+                    else "battery_profile_pending",
+                    "rule_name": cycle.profile_rule,
+                    "requested_watts": cycle.profile["watts"],
+                }
+            )
+        if (
+            cycle.enabled
+            and cycle.config.get("pv_release") != "none"
+            and "min_surplus_w" in cycle.config
+        ):
             groups["battery_cycle"].append(
                 {
                     "role": "battery_available_pv",
@@ -505,7 +525,11 @@ def overview_snapshot(
                     actuator=True,
                     load_group=rule.get("group"),
                 )
-    for rule in (*workspace.get("rules", []), *workspace.get("device_rules", [])):
+    for rule in (
+        *workspace.get("rules", []),
+        *workspace.get("device_rules", []),
+        *workspace.get("battery_rules", []),
+    ):
         for condition in rule["conditions"]:
             if condition["source"] != "entity":
                 continue

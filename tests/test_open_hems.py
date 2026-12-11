@@ -1594,6 +1594,191 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 load.battery_cycle.status, "battery_grid_measurement_missing"
             )
 
+    async def test_battery_rules_apply_a_verified_night_limit_without_overriding_the_cycle(
+        self,
+    ):
+        entry = await self.add_open_hems()
+        registry = entity_registry.async_get(self.hass)
+        select_mode = registry.async_get_or_create(
+            "select", "fronius_modbus", "test_battery_battery_mode"
+        ).entity_id
+        limit = registry.async_get_or_create(
+            "number", "fronius_modbus", "test_battery_discharge_limit_watts"
+        ).entity_id
+        feedback = registry.async_get_or_create(
+            "binary_sensor", "fronius_modbus", "test_battery_battery_control_active"
+        ).entity_id
+        grid_charge = "switch.test_grid_charge"
+        soc = "sensor.test_soc"
+        options = [
+            "automatic",
+            "hold",
+            "discharge_only",
+            "charge_only",
+            "custom_limits",
+        ]
+
+        def report(mode, raw_mode, maximum):
+            self.hass.states.async_set(select_mode, mode, {"options": options})
+            self.hass.states.async_set(
+                limit,
+                maximum,
+                {
+                    "unit_of_measurement": "W",
+                    "device_step": 2.0,
+                    "max": 10000,
+                    "limit_active": raw_mode == 3,
+                },
+            )
+            self.hass.states.async_set(
+                feedback,
+                "on" if raw_mode else "off",
+                {
+                    "storage_control_mode": raw_mode,
+                    "charge_limit_percent": 0,
+                },
+            )
+
+        report("discharge_only", 1, 10000)
+        self.hass.states.async_set(grid_charge, "off")
+        self.hass.states.async_set(soc, 82, {"unit_of_measurement": "%"})
+        calls = []
+
+        @callback
+        def select(call):
+            mode = call.data["option"]
+            calls.append(mode)
+            report(
+                mode,
+                {"hold": 3, "discharge_only": 1, "charge_only": 2, "automatic": 0}[
+                    mode
+                ],
+                0 if mode == "hold" else 10000,
+            )
+
+        @callback
+        def set_limit(call):
+            watts = call.data["value"]
+            calls.append(watts)
+            self.assertEqual(self.hass.states.get(select_mode).state, "hold")
+            report("custom_limits", 3, int(watts // 2) * 2)
+
+        self.hass.services.async_register("select", "select_option", select)
+        self.hass.services.async_register("number", "set_value", set_limit)
+        draft = _snapshot(entry)
+        draft["data"]["battery_soc_entity"] = soc
+        draft["options"] = {
+            "workspace": {
+                "battery_cycle": {
+                    "enabled": True,
+                    "mode_entity": select_mode,
+                    "grid_charge_switch": grid_charge,
+                    "pv_release": "none",
+                    "discharge_profiles": [
+                        {"id": "night", "name": "Grundverbrauch", "watts": 299},
+                        {"id": "evening", "name": "Reduziert", "watts": 600},
+                    ],
+                },
+                "battery_rules": [
+                    {
+                        "id": "evening",
+                        "name": "Abends",
+                        "action": "profile",
+                        "target": "evening",
+                        "priority": 0,
+                        "enabled": True,
+                        "start_time": "20:00",
+                        "end_time": "23:00",
+                    },
+                    {
+                        "id": "night",
+                        "name": "Nachtgrundverbrauch",
+                        "action": "profile",
+                        "target": "night",
+                        "priority": 10,
+                        "enabled": True,
+                        "start_time": "22:00",
+                        "end_time": "06:00",
+                    },
+                    {
+                        "id": "manual",
+                        "name": "Manuell halten",
+                        "action": "mode",
+                        "target": "hold",
+                        "priority": 10000,
+                        "enabled": True,
+                        "start_time": "22:00",
+                        "end_time": "06:00",
+                    },
+                ],
+            }
+        }
+        core, settings = _validated(entry, draft, [])
+        self.hass.config_entries.async_update_entry(entry, data=core, options=settings)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        load = coordinator.load
+        cycle = load.battery_cycle
+
+        async def tick(hour):
+            with patch.object(
+                dt_util,
+                "as_local",
+                return_value=datetime(2026, 12, 12, hour, 30, tzinfo=UTC),
+            ):
+                await load.async_update(dt_util.utcnow())
+            if task := cycle._task:
+                await task
+
+        with patch.object(
+            HomeAssistant, "is_running", new_callable=PropertyMock, return_value=True
+        ):
+            await tick(22)
+            self.assertEqual(calls, ["hold"])
+            await tick(22)
+            await tick(2)
+            self.assertEqual(calls, ["hold", 299])
+            self.assertEqual(cycle.confirmed_watts, 298)
+            self.assertEqual(cycle.profile_rule, "Nachtgrundverbrauch")
+            self.assertTrue(load.commands[limit].confirmed)
+            rows = overview_snapshot(coordinator, dt_util.utcnow())["groups"][
+                "battery_cycle"
+            ]
+            self.assertTrue(
+                any(row.get("rule_name") == "Nachtgrundverbrauch" for row in rows)
+            )
+
+            self.hass.states.async_set(feedback, "unavailable")
+            await tick(2)
+            self.assertEqual(cycle.status, "battery_profile_unavailable")
+            self.assertEqual(calls[-1], "hold")
+            await tick(2)
+            self.assertEqual(calls[-1], 299)
+            await tick(6)
+            self.assertEqual(calls[-1], "discharge_only")
+            self.assertIsNone(cycle.profile)
+            self.hass.states.async_set(soc, 33, {"unit_of_measurement": "%"})
+            await tick(22)
+            self.assertEqual(
+                calls, ["hold", 299, "hold", 299, "discharge_only", "charge_only"]
+            )
+
+        draft = _snapshot(entry)
+        draft["options"]["workspace"]["battery_cycle"]["enabled"] = False
+        core, settings = _validated(entry, draft, [])
+        self.hass.config_entries.async_update_entry(entry, data=core, options=settings)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        load = self.hass.data[DOMAIN][entry.entry_id].load
+        cycle = load.battery_cycle
+        with patch.object(
+            HomeAssistant, "is_running", new_callable=PropertyMock, return_value=True
+        ):
+            await tick(22)
+            self.assertEqual(cycle.mode_rule, "Manuell halten")
+            self.assertIsNone(cycle.profile)
+            await tick(6)
+            self.assertEqual(calls[-1], "automatic")
+
     async def test_saving_pv_thresholds_while_charging_rechecks_without_reload(self):
         self.set_measurements(grid=-0.5)
         pv_unit = {"unit_of_measurement": "W"}

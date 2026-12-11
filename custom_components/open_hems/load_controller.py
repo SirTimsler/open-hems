@@ -16,6 +16,11 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from .battery_cycle import BatteryCycle
+from .battery_rules import (
+    AUTOMATIC_BATTERY_PRIORITY,
+    has_battery_mode_rule,
+    plan_battery_rules,
+)
 from .const import DOMAIN
 from .device_rules import DeviceRules, device_targets, plan_device_rules
 from .load_management import (
@@ -59,12 +64,18 @@ class LoadCommand:
     result: str = "sending"
     confirmed: bool = False
     tolerance: float = 1e-6
+    rounds_down: bool = False
 
     def observe(self, state: str | None) -> bool:
         matches = state == self.target
         if isinstance(self.target, float) and state is not None:
             try:
-                matches = abs(float(state) - self.target) <= self.tolerance
+                difference = self.target - float(state)
+                matches = (
+                    -1e-6 <= difference <= self.tolerance
+                    if self.rounds_down
+                    else abs(difference) <= self.tolerance
+                )
             except ValueError:
                 matches = False
         self.confirmed |= self.result == "accepted" and matches
@@ -207,7 +218,13 @@ class LoadController:
         return command
 
     async def _command(
-        self, entity_id: str, service: str, *, wait_seconds: int = 3, **data: Any
+        self,
+        entity_id: str,
+        service: str,
+        *,
+        wait_seconds: int = 3,
+        rounds_down: bool = False,
+        **data: Any,
     ) -> bool:
         domain = entity_id.split(".", 1)[0]
         if service == "set_value":
@@ -217,6 +234,7 @@ class LoadController:
         else:
             target = service.removeprefix("turn_")
         command = self.record_command(entity_id, target)
+        command.rounds_down = rounds_down
         try:
             async with timeout(wait_seconds):
                 await self.hass.services.async_call(
@@ -240,7 +258,9 @@ class LoadController:
                 and isfinite(resolution)
                 and resolution > 0
             ):
-                command.tolerance = resolution / 2 + 1e-6
+                command.tolerance = (
+                    resolution if rounds_down else resolution / 2
+                ) + 1e-6
             command.observe(state.state)
         return True
 
@@ -445,7 +465,7 @@ class LoadController:
                     )
 
             if self.hass.is_running and (
-                self.battery_cycle.enabled or self.workspace.get("device_rules")
+                self.battery_cycle.active or self.workspace.get("device_rules")
             ):
                 # Measurements and inputs can change while load commands are awaited.
                 decision_time = max(now, dt_util.utcnow())
@@ -456,6 +476,8 @@ class LoadController:
                     decision_time,
                     block_priority=device_block_priority,
                     grid_block=grid_block,
+                    price=price,
+                    window=planned,
                 )
                 if self.workspace.get("device_rules"):
                     self.device_rules.update(
@@ -494,7 +516,12 @@ class LoadController:
             now = dt_util.utcnow()
             priority, grid_block = self._battery_and_rule_guards(now)
             self.battery_cycle.update(
-                now, block_priority=priority, grid_block=grid_block, pv_config=config
+                now,
+                block_priority=priority,
+                grid_block=grid_block,
+                pv_config=config,
+                price=self.current_price,
+                window=self.current_window,
             )
             return True
 
@@ -571,6 +598,48 @@ class LoadController:
                 }
             )
         cycle = config.get("battery_cycle", {})
+        grid_block = self._device_grid_block(amps, amps, grid["fuse_a"])
+        if cycle.get("enabled"):
+            plan.append(
+                {
+                    "name": "Batteriezyklus nach Ladezustand",
+                    "action": "battery_cycle",
+                    "reason": grid_block
+                    or (
+                        "input_permission"
+                        if cycle["priority"] <= block_priority
+                        else "battery_cycle_priority"
+                    ),
+                    "priority": AUTOMATIC_BATTERY_PRIORITY,
+                }
+            )
+        profiles = {
+            profile["id"]: profile for profile in cycle.get("discharge_profiles", ())
+        }
+        for rule, reason in plan_battery_rules(
+            self.hass,
+            config,
+            now,
+            price=price,
+            window=window,
+            block_priority=block_priority,
+            grid_block=grid_block,
+        ):
+            profile = (
+                profiles.get(rule["target"]) if rule["action"] == "profile" else None
+            )
+            plan.append(
+                {
+                    "name": rule["name"],
+                    "action": "blocked" if reason else f"battery_{rule['action']}",
+                    "reason": reason or "device_rule_matches",
+                    "priority": rule["priority"],
+                    "battery_target": rule["target"]
+                    if profile is None
+                    else profile["name"],
+                    "battery_watts": profile["watts"] if profile else None,
+                }
+            )
         plan.extend(
             {
                 "name": rule["name"],
@@ -587,11 +656,11 @@ class LoadController:
                 price=price,
                 window=window,
                 block_priority=block_priority,
-                grid_block=self._device_grid_block(amps, amps, grid["fuse_a"]),
+                grid_block=grid_block,
                 reserved=device_targets(
                     self.hass,
                     (cycle["mode_entity"], cycle["grid_charge_switch"])
-                    if cycle.get("enabled")
+                    if cycle.get("enabled") or has_battery_mode_rule(config)
                     else (),
                 ),
             )

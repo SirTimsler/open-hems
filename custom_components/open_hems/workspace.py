@@ -190,6 +190,21 @@ _DEVICE_RULE = vol.Schema(
         ),
     }
 )
+BATTERY_MODES = ("automatic", "hold", "charge_only", "discharge_only")
+_BATTERY_RULE = vol.Schema(
+    {
+        **_META,
+        vol.Required("action"): vol.In(("mode", "profile")),
+        vol.Required("target"): _ID,
+        vol.Optional("priority", default=0): _PRIORITY,
+        vol.Optional("enabled", default=False): bool,
+        vol.Optional("conditions", default=list): vol.All(
+            [_CONDITION], vol.Length(max=12)
+        ),
+        vol.Optional("start_time"): str,
+        vol.Optional("end_time"): str,
+    }
+)
 _BATTERY_CYCLE = vol.Schema(
     {
         vol.Optional("enabled", default=False): bool,
@@ -205,6 +220,9 @@ _BATTERY_CYCLE = vol.Schema(
         vol.Optional("combination", default="all"): vol.In(("all", "any")),
         vol.Optional("stability_seconds", default=30): bounded(0, 3600),
         vol.Optional("priority", default=0): _PRIORITY,
+        vol.Optional("discharge_profiles"): vol.All(
+            [{**_META, vol.Required("watts"): bounded(1, 1000000)}], vol.Length(max=40)
+        ),
     }
 )
 _WEEKLY = vol.Schema(
@@ -262,6 +280,7 @@ _SCHEMA = vol.Schema(
             [_PERMISSION], vol.Length(max=40)
         ),
         vol.Optional("battery_cycle", default=dict): _BATTERY_CYCLE,
+        vol.Optional("battery_rules"): vol.All([_BATTERY_RULE], vol.Length(max=40)),
         vol.Optional("forecasts", default=list): vol.All(
             [_FORECAST], vol.Length(max=12)
         ),
@@ -444,7 +463,38 @@ def validate_workspace(raw: dict, options: dict) -> dict:
             raise vol.Invalid(
                 "Batterie: Netzladefreigabe wird bereits durch die Laststeuerung bedient"
             )
-    for rule in (*config["rules"], *config["device_rules"]):
+    battery_rules = config.get("battery_rules", ())
+    discharge_profiles = cycle.get("discharge_profiles", ())
+    profile_ids = {profile["id"] for profile in discharge_profiles}
+    if len(profile_ids) != len(discharge_profiles) or len(
+        {rule["id"] for rule in battery_rules}
+    ) != len(battery_rules):
+        raise vol.Invalid("Batterie: Doppelte Kennung bei Regeln oder Entladeprofilen")
+    if any(rule["enabled"] and rule["action"] == "mode" for rule in battery_rules):
+        if not cycle.get("mode_entity") or not cycle.get("grid_charge_switch"):
+            raise vol.Invalid("Batterie: Betriebsart und Netzladefreigabe zuordnen")
+        if cycle["grid_charge_switch"] in used_outputs:
+            raise vol.Invalid(
+                "Batterie: Netzladefreigabe wird bereits durch die Laststeuerung bedient"
+            )
+    for rule in battery_rules:
+        allowed = BATTERY_MODES if rule["action"] == "mode" else profile_ids
+        if rule["target"] not in allowed:
+            raise vol.Invalid(
+                f"{rule['name']}: Gültige Betriebsart oder vorhandenes Entladeprofil wählen"
+            )
+        start, end = rule.get("start_time"), rule.get("end_time")
+        if (start is not None or end is not None) and (
+            not start
+            or not end
+            or not _valid_time(start)
+            or not _valid_time(end)
+            or start == end
+        ):
+            raise vol.Invalid(
+                f"{rule['name']}: Zwei unterschiedliche Uhrzeiten im Format HH:MM angeben"
+            )
+    for rule in (*config["rules"], *config["device_rules"], *battery_rules):
         for condition in rule["conditions"]:
             source = condition["source"]
             if source == "entity" and not condition.get("entity"):

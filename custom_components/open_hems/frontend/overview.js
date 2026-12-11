@@ -91,6 +91,14 @@ const de = {
   battery_controls_unavailable: "Fronius-Batteriesteuerung nicht verfügbar",
   battery_applying: "Batteriesteuerung wird aktualisiert",
   battery_unconfirmed: "Fronius-Batteriebefehl noch nicht bestätigt",
+  battery_profile_pending: "Entladelimit wartet auf Rückmeldung",
+  battery_profile_active: "Entladelimit bestätigt",
+  battery_profile_invalid: "Entladelimit ausserhalb des zulässigen Bereichs",
+  battery_profile_unavailable: "Fronius-Entladelimit oder Rückmeldung nicht verfügbar",
+  battery_discharge_profile: "Entladeprofil",
+  battery_profile_max: "max.", battery_profile_requested: "Vorgabe", battery_rule: "Regel",
+  battery_mode_automatic: "Automatik", battery_mode_hold: "Halten",
+  battery_mode_charge_only: "Nur Laden", battery_mode_discharge_only: "Nur Entladen",
   press: "Auslösen",
   changed: "Zustand hat sich seither geändert",
   unconfirmed: "Befehl ohne passende Rückmeldung",
@@ -198,6 +206,14 @@ const en = {
   battery_controls_unavailable: "Fronius battery control unavailable",
   battery_applying: "Updating battery control",
   battery_unconfirmed: "Fronius battery command not confirmed yet",
+  battery_profile_pending: "Discharge limit awaiting feedback",
+  battery_profile_active: "Discharge limit confirmed",
+  battery_profile_invalid: "Discharge limit outside the allowed range",
+  battery_profile_unavailable: "Fronius discharge limit or feedback unavailable",
+  battery_discharge_profile: "Discharge profile",
+  battery_profile_max: "max.", battery_profile_requested: "Requested", battery_rule: "Rule",
+  battery_mode_automatic: "Automatic", battery_mode_hold: "Hold",
+  battery_mode_charge_only: "Charge only", battery_mode_discharge_only: "Discharge only",
   press: "Press",
   changed: "State has changed since confirmation",
   unconfirmed: "Command has no matching feedback",
@@ -218,6 +234,7 @@ const errors = new Set([
   "missing_measurement", "unavailable_output", "imbalance_or_voltage", "phase_confirmation", "service_overload",
   "battery_missing_measurement", "battery_controls_unavailable", "battery_unconfirmed",
   "battery_grid_measurement_missing", "battery_grid_charge_unavailable",
+  "battery_profile_invalid", "battery_profile_unavailable",
 ]);
 
 function faultReason(row) {
@@ -656,8 +673,13 @@ class OpenHemsOverview extends HTMLElement {
 
   categoryStatus(id, rows, summary) {
     const t = this.strings;
-    const phase = rows.find(row => row.role === "battery_cycle")?.value;
-    if (phase && t[phase]) return t[phase];
+    const cycle = rows.find(row => row.role === "battery_cycle");
+    const profile = rows.find(row => row.role === "battery_discharge_profile");
+    const phase = t[cycle?.value] || t[cycle?.status];
+    if (profile && typeof profile.value === "number") {
+      return [phase, `${t.battery_profile_max} ${this.power(profile.value)}`, `${t.battery_rule} ${profile.rule_name}`].filter(Boolean).join(" · ");
+    }
+    if (phase) return phase;
     switch (id) {
       case "pv": return this.power(summary.pv_power);
       case "battery_cycle": return this.percent(summary.battery_soc);
@@ -786,6 +808,10 @@ class OpenHemsOverview extends HTMLElement {
       const role = t[row.role] || row.role.toUpperCase();
       point.append(element("strong", row.name || role));
       if (row.name && row.name !== role) point.append(element("small", role));
+      if (row.rule_name) point.append(element("small", `${t.battery_rule} · ${row.rule_name}`));
+      if (typeof row.requested_watts === "number") {
+        point.append(element("small", `${t.battery_profile_requested} · ${this.power(row.requested_watts)}`));
+      }
       if (row.entity && row.entity !== row.name) point.title = row.entity;
       const reading = element("td");
       if (row.entity || row.reported_at || row.virtual) {

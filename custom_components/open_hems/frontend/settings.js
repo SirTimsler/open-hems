@@ -20,6 +20,7 @@ const deviceActions = {
   select_option: ["select", "Auswahl setzen"],
   press: ["button", "Taste auslösen"],
 };
+const batteryModes = [["automatic", "Automatik"], ["hold", "Halten"], ["charge_only", "Nur Laden"], ["discharge_only", "Nur Entladen"]];
 const days = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
 const fallbackWarning = "Die Aussenleiter von Netz-Messpunkten, Verbraucher-Messpunkten und Sollwerten müssen physisch übereinstimmen. L1 muss an allen Geräten derselbe Aussenleiter sein, ebenso L2 und L3.";
 const labels = {
@@ -175,6 +176,7 @@ export class OpenHemsSettings extends HTMLElement {
     const work = this.config.options.workspace;
     for (const key of ["groups", "points", "loads", "rules", "device_rules", "permissions", "profiles", "weekly"]) work[key] ||= [];
     work.battery_cycle ||= {};
+    work.battery_rules ||= [];
     work.forecasts ||= [];
     const data = this.config.data;
     if (!Array.isArray(data.pv_power_entity)) {
@@ -210,7 +212,9 @@ export class OpenHemsSettings extends HTMLElement {
   }
 
   payload() {
-    return {entry: this.entry, configuration: {data: this.config.data, options: this.config.options}, confirmations: [...this.confirmations]};
+    const options = {...this.config.options, workspace: {...this.work}};
+    if (!options.workspace.battery_rules.length) delete options.workspace.battery_rules;
+    return {entry: this.entry, configuration: {data: this.config.data, options}, confirmations: [...this.confirmations]};
   }
 
   async save() {
@@ -389,7 +393,7 @@ export class OpenHemsSettings extends HTMLElement {
     for (const [title, status, tab] of [
       ["Zuleitung", phases.map(p => this.config.options.grid_limits[p]).filter(Boolean).length + " Strommesspunkte", "grid"],
       ["Lasten", this.work.loads.length + " konfiguriert", "loads"],
-      ["Regeln", [...this.work.rules, ...this.work.device_rules].filter(row => row.enabled).length + " aktiv", "rules"],
+      ["Regeln", ([...this.work.rules, ...this.work.device_rules, ...this.work.battery_rules].filter(row => row.enabled).length + Number(Boolean(this.work.battery_cycle.enabled))) + " aktiv", "rules"],
       ["Stromtarife", this.work.tariff_mode === "weekly" ? "Wochentarif" : this.config.options.tariff.price_url || this.config.options.tariff.price_source ? "Preisquelle zugeordnet" : "Keine Preisquelle", "tariffs"],
     ]) {
       const card = el("div", null, "card");
@@ -490,10 +494,10 @@ export class OpenHemsSettings extends HTMLElement {
       ...this.work.loads.flatMap(load => load.phases.map(row => row.current)),
       ...this.work.profiles.flatMap(profile => ["ac", "dc", "power", "soc", "charged", "discharged", "electric", "thermal", "room"].map(key => profile[key])),
       ...Object.values(options.inverter || {}), ...Object.values(options.battery || {}), ...Object.values(options.heating || {}),
-      ...[...this.work.rules, ...this.work.device_rules].flatMap(rule => rule.conditions.map(condition => condition.entity)),
+      ...[...this.work.rules, ...this.work.device_rules, ...this.work.battery_rules].flatMap(rule => rule.conditions.map(condition => condition.entity)),
     ].filter(value => typeof value === "string" && value.startsWith("sensor.")))];
     if (kind === "input") return [...new Set([wallbox.request, ...this.work.permissions.map(rule => rule.entity), ...this.work.loads.map(row => row.request),
-      ...[...this.work.rules, ...this.work.device_rules].flatMap(rule => rule.conditions.map(condition => condition.entity))].filter(Boolean))];
+      ...[...this.work.rules, ...this.work.device_rules, ...this.work.battery_rules].flatMap(rule => rule.conditions.map(condition => condition.entity))].filter(Boolean))];
     return [...new Set([
       ...this.work.device_rules.flatMap(rule => [...rule.start, ...rule.stop].map(step => step.entity)),
       this.work.battery_cycle.mode_entity, this.work.battery_cycle.grid_charge_switch,
@@ -613,10 +617,14 @@ export class OpenHemsSettings extends HTMLElement {
     const result = el("div");
     const preview = this.button("Mit aktuellen Werten prüfen", () => this.preview(result, "open_hems/settings/preview", this.payload(), rows => {
       if (!rows.length) return [el("p", "Noch keine Regel eingerichtet.")];
-      const states = {on: "Ein", off: "Aus", sequence: "Ablauf starten", blocked: "Wartet"};
+      const states = {on: "Ein", off: "Aus", sequence: "Ablauf starten", blocked: "Wartet", battery_cycle: "Automatischer Wechsel der Betriebsart", battery_mode: "Betriebsart", battery_profile: "In der Entladephase wirksam"};
       return rows.map(row => {
         const preview = el("div");
         preview.append(el("p", row.name + " · " + (states[row.action] || row.action) + " · " + (reasonLabels[row.reason] || row.reason)));
+        if (row.battery_target) {
+          const target = row.battery_watts != null ? `${row.battery_target} · ${row.battery_watts} W` : batteryModes.find(([key]) => key === row.battery_target)?.[1] || row.battery_target;
+          preview.append(el("small", target));
+        }
         for (const [label, steps] of [["Start", row.steps], ["Ende", row.stop_steps]]) {
           if (!steps?.length) continue;
           const detail = steps.map(step => deviceActions[step.service][1] + " " + step.entity + (step.value === undefined ? "" : " → " + step.value));
@@ -637,6 +645,7 @@ export class OpenHemsSettings extends HTMLElement {
     });
     return [
       el("p", "Eine Regel greift, wenn alle Bedingungen erfüllt sind. Höhere Zahlen haben Vorrang. Bei Lastregeln geht bei gleicher Priorität Ausschalten vor."),
+      this.batteryRules(),
       this.box("Eingangsfreigaben",
         el("p", "Eine aktive Freigaberegel pausiert die Steuerung bis zu ihrer Priorität, sobald der Eingang fehlt oder den erforderlichen Zustand nicht meldet."),
         ...this.work.permissions.map(rule => this.box(rule.name || "Freigaberegel", this.fields(
@@ -662,6 +671,30 @@ export class OpenHemsSettings extends HTMLElement {
       this.box("Regelvorschau", el("p", "Zeigt die geplante Regelentscheidung und erkannte Sperren. Die Vorschau schaltet keine Last."),
         preview, result),
     ];
+  }
+
+  batteryRules() {
+    const cycle = this.work.battery_cycle;
+    const profiles = cycle.discharge_profiles || [];
+    const automatic = cycle.enabled ? [this.box("Batteriezyklus nach Ladezustand",
+      el("p", `Automatisch · Höchste Priorität für die Betriebsart · Laden bis ${cycle.upper_soc ?? 80} %, Entladen bis ${cycle.lower_soc ?? 35} %`),
+      this.field("Prioritätsgrenze für Eingangsfreigaben", cycle, "priority", "number", {default: 0, min: -10000, max: 10000, step: 1}),
+    )] : [];
+    const cards = this.work.battery_rules.map(rule => this.box(rule.name || "Neue Batterieregel", this.fields(
+      this.field("Regelname", rule, "name"),
+      this.field("Aktion", rule, "action", [["mode", "Betriebsart"], ["profile", "Entladeprofil"]], {render: true, after: () => { delete rule.target; }}),
+      this.field(rule.action === "mode" ? "Betriebsart" : "Entladeprofil", rule, "target", [["", "Auswählen"], ...(rule.action === "mode" ? batteryModes : profiles.map(profile => [profile.id, `${profile.name} · ${profile.watts} W`]))]),
+      this.field("Priorität", rule, "priority", "number", {default: 0, min: -10000, max: 10000, step: 1}),
+      this.field("Von (optional)", rule, "start_time", "time"),
+      this.field("Bis (optional)", rule, "end_time", "time"),
+      this.field("Regel aktiv", rule, "enabled", "checkbox"),
+    ), ...this.ruleConditions(rule), this.addCondition(rule),
+    this.removeButton(this.work.battery_rules, rule, "Batterieregel entfernen")));
+    return this.box("Batterieregeln",
+      el("p", "Die Betriebsart entscheidet, ob entladen werden darf. Das passende Entladeprofil begrenzt die Leistung. Zeitfenster können über Mitternacht laufen."),
+      ...automatic, ...cards,
+      this.button("Batterieregel hinzufügen", () => this.add(this.work.battery_rules, {name: "", action: profiles.length ? "profile" : "mode", enabled: false, conditions: []})),
+    );
   }
 
   ruleConditions(rule) {
@@ -778,8 +811,13 @@ export class OpenHemsSettings extends HTMLElement {
         ), el("p", "Die Wattwerte sind Startschwellen. Ordne unter Messungen die PV-Leistung und für den Überschuss zusätzlich die Netz- und Batterieleistung zu.")]
           : [el("p", "Der Wechselrichter lädt in der Ladephase, sobald PV-Energie verfügbar ist. Als Messwert für den Zyklus genügt der Ladezustand.")]),
       ),
-      this.advanced("Priorität",
-        this.field("Priorität der Batteriesteuerung", cycle, "priority", "number", {default: 0, min: -10000, max: 10000, step: 1}),
+      this.box("Entladeprofile",
+        el("p", "Lege maximale Entladeleistungen fest. Wann ein Profil gilt, legst du unter Regeln fest."),
+        ...(cycle.discharge_profiles || []).map(profile => this.box(profile.name || "Neues Entladeprofil", this.fields(
+          this.field("Profilname", profile, "name"),
+          this.field("Maximale Entladeleistung (W)", profile, "watts", "number", {min: 1}),
+        ), this.removeButton(cycle.discharge_profiles, profile, "Entladeprofil entfernen"))),
+        this.button("Entladeprofil hinzufügen", () => this.add(cycle.discharge_profiles ||= [], {name: ""})),
       ),
     ];
   }

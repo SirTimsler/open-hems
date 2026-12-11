@@ -5,12 +5,15 @@ from __future__ import annotations
 from asyncio import Task, gather
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from math import isfinite
 from typing import TYPE_CHECKING
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry
 from homeassistant.helpers.storage import Store
 
+from .battery_rules import has_battery_mode_rule, plan_battery_rules
 from .const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SIGN,
@@ -29,6 +32,27 @@ if TYPE_CHECKING:
 _POWER_MAX_AGE = timedelta(seconds=30)
 _RETRY_INTERVAL = timedelta(seconds=30)
 _REQUIRED_MODES = {"charge_only", "discharge_only", "hold"}
+
+
+def fronius_profile_entities(hass, selector) -> tuple[str | None, str | None]:
+    """Find the watt limit and register feedback on the selected Fronius battery."""
+    registry = entity_registry.async_get(hass)
+    entry = registry.async_get(selector) if selector else None
+    if (
+        entry is None
+        or entry.platform != "fronius_modbus"
+        or not entry.unique_id.endswith("_battery_battery_mode")
+    ):
+        return None, None
+    prefix = entry.unique_id.removesuffix("_battery_mode")
+    return (
+        registry.async_get_entity_id(
+            "number", entry.platform, f"{prefix}_discharge_limit_watts"
+        ),
+        registry.async_get_entity_id(
+            "binary_sensor", entry.platform, f"{prefix}_battery_control_active"
+        ),
+    )
 
 
 def cycle_store(hass: HomeAssistant, entry_id: str) -> Store:
@@ -107,17 +131,30 @@ class BatteryCycle:
         self.status: str | None = None
         self.command_status: str | None = None
         self.surplus: float | None = None
+        self.mode_rule: str | None = None
+        self.profile_rule: str | None = None
+        self.profile: dict | None = None
+        self.confirmed_watts: float | None = None
         self._store = cycle_store(controller.hass, entry.entry_id)
         self._task: Task | None = None
         self._previous: tuple | None = None
         self._retry_at: datetime | None = None
 
     @property
+    def active(self) -> bool:
+        return self.enabled or has_battery_mode_rule(self.controller.workspace)
+
+    @property
     def outputs(self) -> tuple[str, ...]:
-        return (
-            (self.mode, self.grid_charge)
-            if self.enabled and self.mode and self.grid_charge
-            else ()
+        if not self.active:
+            return ()
+        limit, _ = (
+            fronius_profile_entities(self.controller.hass, self.mode)
+            if self.config.get("discharge_profiles")
+            else (None, None)
+        )
+        return tuple(
+            entity for entity in (self.mode, self.grid_charge, limit) if entity
         )
 
     async def async_setup(self) -> None:
@@ -135,10 +172,70 @@ class BatteryCycle:
         *,
         block_priority: int,
         grid_block: str | None,
+        price: float | None = None,
+        window: bool = False,
         pv_config: dict | None = None,
     ) -> None:
-        if not self.enabled:
+        if not self.active:
             return
+        workspace = self.controller.workspace
+        plan = list(
+            plan_battery_rules(
+                self.controller.hass,
+                workspace,
+                now,
+                price=price,
+                window=window,
+                block_priority=block_priority,
+                grid_block=grid_block,
+            )
+        )
+        selected = {rule["action"]: rule for rule, reason in plan if reason is None}
+        self.profile = self.profile_rule = self.confirmed_watts = None
+        self.mode_rule = None
+        if self.enabled:
+            mode = self._cycle_mode(now, block_priority, grid_block, pv_config)
+        elif rule := selected.get("mode"):
+            self.mode_rule = rule["name"]
+            mode = rule["target"]
+            self.status = f"battery_mode_{mode}"
+        else:
+            reason = grid_block or next(
+                (
+                    reason
+                    for rule, reason in plan
+                    if rule["action"] == "mode" and reason == "input_permission"
+                ),
+                None,
+            )
+            mode = "hold" if reason else "automatic"
+            self.status = reason or "battery_mode_automatic"
+
+        if mode == "discharge_only" and (rule := selected.get("profile")):
+            self.profile = next(
+                profile
+                for profile in self.config["discharge_profiles"]
+                if profile["id"] == rule["target"]
+            )
+            self.profile_rule = rule["name"]
+        self.command_status = None
+        change = self._next_change(mode, now, self.profile)
+        if self._task is not None and not self._task.done():
+            self.command_status = "battery_applying"
+            return
+        if change is None:
+            self._previous = self._retry_at = None
+        elif change == self._previous and self._retry_at and now < self._retry_at:
+            self.command_status = "battery_unconfirmed"
+        else:
+            self._previous = change
+            self._retry_at = now + _RETRY_INTERVAL
+            self.command_status = "battery_applying"
+            self._task = self.entry.async_create_background_task(
+                self.controller.hass, self._apply(change), "Open HEMS battery cycle"
+            )
+
+    def _cycle_mode(self, now, block_priority, grid_block, pv_config):
         hass = self.controller.hass
         core = self.entry.data
         keep_charging = False
@@ -195,22 +292,7 @@ class BatteryCycle:
         )
         if self.state.phase != old_phase:
             self._store.async_delay_save(self._stored_state, 1)
-        self.command_status = None
-        change = self._next_change(mode)
-        if self._task is not None and not self._task.done():
-            self.command_status = "battery_applying"
-            return
-        if change is None:
-            self._previous = self._retry_at = None
-        elif change == self._previous and self._retry_at and now < self._retry_at:
-            self.command_status = "battery_unconfirmed"
-        else:
-            self._previous = change
-            self._retry_at = now + _RETRY_INTERVAL
-            self.command_status = "battery_applying"
-            self._task = self.entry.async_create_background_task(
-                hass, self._apply(change), "Open HEMS battery cycle"
-            )
+        return mode
 
     def _stored_state(self) -> dict:
         return {"entity": self.mode, "phase": self.state.phase}
@@ -219,16 +301,16 @@ class BatteryCycle:
     def _signed(value, positive):
         return -value if value is not None and not positive else value
 
-    def _next_change(self, mode: str) -> tuple | None:
+    def _next_change(self, mode: str, now=None, profile=None) -> tuple | None:
         hass = self.controller.hass
         selector = hass.states.get(self.mode)
         if selector is None or selector.state == "unavailable":
             self.command_status = "battery_controls_unavailable"
             return None
         options = selector.attributes.get("options", ())
-        if not isinstance(options, (list, tuple)) or not _REQUIRED_MODES <= set(
-            options
-        ):
+        if not isinstance(options, (list, tuple)) or not (
+            _REQUIRED_MODES | {mode}
+        ) <= set(options):
             self.command_status = "battery_controls_unavailable"
             return None
 
@@ -244,17 +326,78 @@ class BatteryCycle:
                 if selector.state == "hold":
                     return self.grid_charge, "turn_off", None
                 mode = "hold"
+        if profile:
+            return self._profile_change(now, selector.state, profile["watts"])
         if mode != selector.state:
             return self.mode, "select_option", mode
         return None
 
+    def _profile_change(self, now, mode, watts):
+        hass = self.controller.hass
+        limit, feedback = fronius_profile_entities(hass, self.mode)
+        limit_state = reading(hass, limit, now, _POWER_MAX_AGE)
+        storage = reading(hass, feedback, now, _POWER_MAX_AGE)
+        hold = (self.mode, "select_option", "hold") if mode != "hold" else None
+        if (
+            limit_state is None
+            or limit_state.state == "unavailable"
+            or storage is None
+            or storage.state not in {"on", "off"}
+        ):
+            self.status = "battery_profile_unavailable"
+            return hold
+        maximum = limit_state.attributes.get("max")
+        if (
+            not isinstance(maximum, (int, float))
+            or not isfinite(maximum)
+            or watts > maximum
+        ):
+            self.status = "battery_profile_invalid"
+            return hold
+        registers = storage.attributes
+        charge_blocked = (
+            registers.get("storage_control_mode") == 3
+            and registers.get("charge_limit_percent") == 0
+        )
+        actual = number(limit_state, {"W": 1.0}, minimum=0)
+        step = limit_state.attributes.get("device_step")
+        if not isinstance(step, (int, float)) or not isfinite(step) or step <= 0:
+            self.status = "battery_profile_unavailable"
+            return hold
+        self.status = "battery_profile_pending"
+        if (
+            charge_blocked
+            and actual is not None
+            and limit_state.attributes.get("limit_active") is True
+        ):
+            if -1e-6 <= watts - actual <= step + 1e-6:
+                self.confirmed_watts = actual
+                self.status = "battery_profile_active"
+                return None
+            if actual <= watts:
+                return limit, "set_value", watts
+        if mode == "hold":
+            self.status = "battery_profile_unavailable"
+        return hold
+
     async def _apply(self, change: tuple) -> None:
         entity, service, option = change
-        data = {"option": option} if option is not None else {}
-        await self.controller._command(entity, service, wait_seconds=90, **data)
+        data = (
+            {"value" if service == "set_value" else "option": option}
+            if option is not None
+            else {}
+        )
+        applied = await self.controller._command(
+            entity, service, wait_seconds=90, rounds_down=service == "set_value", **data
+        )
+        if service == "set_value" and not applied:
+            # A failed Fronius write may already have released its previous window.
+            await self.controller._command(
+                self.mode, "select_option", wait_seconds=90, option="hold"
+            )
 
     async def close(self) -> None:
-        if not self.enabled:
+        if not self.active:
             return
         if self._task:
             await gather(self._task, return_exceptions=True)

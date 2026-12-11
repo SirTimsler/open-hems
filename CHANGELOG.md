@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.0
+
+- Add named battery discharge caps and battery rules with priority and overnight windows. The automatic SoC cycle is listed as the highest-priority mode rule.
+- Verify the Fronius discharge cap and charge block before reporting the profile as active.
+
 ## 0.9.9
 
 - Surface actionable issues, current energy flows, and per-phase headroom in the system overview. Collapsed categories show a short status and issues link to their affected points.
