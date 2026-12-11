@@ -1860,8 +1860,15 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         core, options = _validated(entry, draft, [], self.hass)
         self.hass.config_entries.async_update_entry(entry, data=core, options=options)
         self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
-        load = self.hass.data[DOMAIN][entry.entry_id].load
+        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        load = coordinator.load
         cycle = load.battery_cycle
+
+        def overview_cycle():
+            rows = overview_snapshot(coordinator, dt_util.utcnow())["groups"][
+                "battery_cycle"
+            ]
+            return next(row for row in rows if row["role"] == "battery_cycle")
 
         async def tick(hour, block_priority=-10002, grid_block=None):
             local = datetime(2026, 12, 12, hour, 35, tzinfo=ZoneInfo("Europe/Zurich"))
@@ -1873,8 +1880,14 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 await cycle._task
             return {row["name"]: row for row in preview}
 
+        await tick(6)
+        self.assertTrue(overview_cycle()["cycle_selected"])
+        self.assertEqual(overview_cycle()["value"], "battery_phase_charge")
         preview = await tick(0)
         self.assertEqual(preview["Gute Prognose"]["action"], "battery_mode")
+        self.assertEqual(overview_cycle()["rule_name"], "Gute Prognose")
+        self.assertIsNone(overview_cycle()["value"])
+        self.assertFalse(overview_cycle()["cycle_selected"])
         self.assertEqual(
             preview["Batteriezyklus nach Ladezustand"]["overridden_by"], "Gute Prognose"
         )

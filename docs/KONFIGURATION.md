@@ -91,6 +91,8 @@ Starte Home Assistant nach einem Update der Integration vollständig neu und öf
 
 Mit **Automatik** übernimmt Fronius die Wahl zwischen Laden und Entladen. Wähle **Nur Entladen**, wenn die Regel ausschliesslich die Entladung erlauben soll.
 
+Unter **Systemübersicht → Leistung jetzt → Batterie** siehst du die gerade ausgewählte Betriebsart-Regel und gegebenenfalls die Entladeregel. Die Rückmeldung des Fronius steht unter **Batterie** in der Kategorienliste.
+
 Das Entladeprofil wirkt bei **Nur Entladen**. Beim Laden oder Halten bleibt die Entladung gesperrt. Nach Ende des Profils gilt wieder die normale Entladeleistung des Wechselrichters. Die Systemübersicht zeigt die Regel, den angeforderten Wert und das bestätigte Limit. Der bestätigte Wert kann wegen der Auflösung des Fronius kleiner ausfallen.
 
 Open HEMS findet **Max. Entladeleistung (W)** und die zugehörige Modbus-Rückmeldung anhand der ausgewählten Betriebsart derselben Batterie in der Fronius-Modbus-Integration. Beide Entitäten müssen verfügbar sein. Bei fehlender Rückmeldung zum Entladeprofil fordert Open HEMS **Halten** an.

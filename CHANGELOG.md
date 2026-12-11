@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.2
+
+- Show the selected battery operating-mode and discharge rules on the overview battery card, including when the detail group is collapsed.
+
 ## 0.11.1
 
 - Allow higher-priority battery mode rules to temporarily take over from the state-of-charge cycle.

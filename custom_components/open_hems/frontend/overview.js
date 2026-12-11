@@ -97,6 +97,10 @@ const de = {
   battery_profile_unavailable: "Fronius-Entladelimit oder Rückmeldung nicht verfügbar",
   battery_discharge_profile: "Entladeprofil",
   battery_profile_max: "max.", battery_profile_requested: "Vorgabe", battery_rule: "Regel",
+  battery_mode_rule: "Betriebsart-Regel",
+  battery_profile_rule: "Entladeregel",
+  battery_auto_cycle: "Batteriezyklus nach Ladezustand",
+  battery_no_rule: "Fronius-Automatik",
   battery_mode_automatic: "Automatik", battery_mode_hold: "Halten",
   battery_mode_charge_only: "Nur Laden", battery_mode_discharge_only: "Nur Entladen",
   press: "Auslösen",
@@ -212,6 +216,10 @@ const en = {
   battery_profile_unavailable: "Fronius discharge limit or feedback unavailable",
   battery_discharge_profile: "Discharge profile",
   battery_profile_max: "max.", battery_profile_requested: "Requested", battery_rule: "Rule",
+  battery_mode_rule: "Operating mode rule",
+  battery_profile_rule: "Discharge rule",
+  battery_auto_cycle: "Battery state-of-charge cycle",
+  battery_no_rule: "Fronius automatic mode",
   battery_mode_automatic: "Automatic", battery_mode_hold: "Hold",
   battery_mode_charge_only: "Charge only", battery_mode_discharge_only: "Discharge only",
   press: "Press",
@@ -363,6 +371,8 @@ template.innerHTML = `
     small { color: var(--hems-muted); }
     .metric small { font-size: 12px; font-weight: 550; }
     .metric-detail { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+    .metric-rule { display: block; margin-top: 6px; overflow-wrap: anywhere; }
+    .metric-rule strong { color: var(--hems-ink); }
     .reserve-label { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
     .reserve-label strong { font-weight: 650; }
     .phase-reserves {
@@ -631,17 +641,37 @@ class OpenHemsOverview extends HTMLElement {
     return watts < 0 ? t.gridExport : watts > 0 ? t.gridImport : t.noGridFlow;
   }
 
-  renderPower(summary) {
+  batteryModeRule(cycle) {
+    if (cycle?.rule_name) return cycle.rule_name;
+    return cycle?.cycle_selected ? this.strings.battery_auto_cycle : null;
+  }
+
+  renderPower(summary, cycle, profile) {
     const t = this.strings;
     const {pv_power, pv_source_count, house_load, grid_power, battery_power, battery_soc} = summary;
     const batteryDetail = battery_power < 0 ? `${t.chargingWith} ${this.power(-battery_power)}`
       : battery_power > 0 ? `${t.dischargingWith} ${this.power(battery_power)}`
         : battery_power === 0 ? t.batteryIdle : null;
+    const battery = this.metric(t.battery, this.percent(battery_soc), batteryDetail);
+    const modeRule = this.batteryModeRule(cycle);
+    for (const [label, name] of [[t.battery_mode_rule, modeRule], [t.battery_profile_rule, profile?.rule_name]]) {
+      if (!name) continue;
+      const line = element("small", label + " · ", "metric-rule");
+      line.append(element("strong", name));
+      battery.append(line);
+    }
+    if (!modeRule && cycle?.status === "battery_mode_automatic") {
+      battery.append(element("small", t.battery_no_rule, "metric-detail"));
+    }
+    if (cycle?.command_status) {
+      battery.append(element("small", t[cycle.command_status], errors.has(cycle.command_status) ? "metric-detail warning" : "metric-detail"));
+    }
+
     const metrics = element("div", null, "metrics");
     metrics.append(
       this.metric(t.pvGeneration, this.power(pv_power), pv_source_count > 1 ? `${pv_source_count} ${t.pvSources}` : null),
       this.metric(t.houseLoad, this.power(house_load), house_load != null ? t.calculated : null),
-      this.metric(t.battery, this.percent(battery_soc), batteryDetail),
+      battery,
       this.metric(t.grid, this.power(typeof grid_power === "number" ? Math.abs(grid_power) : null), this.gridDirection(grid_power)),
     );
     return this.section(t.livePower, metrics);
@@ -673,16 +703,15 @@ class OpenHemsOverview extends HTMLElement {
 
   categoryStatus(id, rows, summary) {
     const t = this.strings;
-    const cycle = rows.find(row => row.role === "battery_cycle");
-    const profile = rows.find(row => row.role === "battery_discharge_profile");
-    const phase = t[cycle?.value] || t[cycle?.status];
-    if (profile && typeof profile.value === "number") {
-      return [phase, `${t.battery_profile_max} ${this.power(profile.value)}`, `${t.battery_rule} ${profile.rule_name}`].filter(Boolean).join(" · ");
-    }
-    if (phase) return phase;
     switch (id) {
       case "pv": return this.power(summary.pv_power);
-      case "battery_cycle": return this.percent(summary.battery_soc);
+      case "battery_cycle": {
+        const cycle = rows.find(row => row.role === "battery_cycle");
+        const profile = rows.find(row => row.role === "battery_discharge_profile");
+        const mode = this.batteryModeRule(cycle) || t[cycle?.value] || t[cycle?.status];
+        const limit = typeof profile?.value === "number" ? `${t.battery_profile_max} ${this.power(profile.value)}` : null;
+        return [mode, profile?.rule_name, limit].filter(Boolean).join(" · ") || this.percent(summary.battery_soc);
+      }
       case "mains": return this.percent(summary.reserve_percent);
       case "energy": return typeof summary.grid_power === "number"
         ? `${this.power(Math.abs(summary.grid_power))} · ${this.gridDirection(summary.grid_power)}` : "–";
@@ -726,7 +755,10 @@ class OpenHemsOverview extends HTMLElement {
         issues.push({reason, name, groupTitle, category, index});
       });
     }
-    installation.append(this.renderHealth(issues, notices), this.renderPower(summary));
+    const batteryRows = groups.battery_cycle ?? [];
+    const cycle = batteryRows.find(row => row.role === "battery_cycle");
+    const profile = batteryRows.find(row => row.role === "battery_discharge_profile");
+    installation.append(this.renderHealth(issues, notices), this.renderPower(summary, cycle, profile));
     if (summary.mains) installation.append(this.renderReserve(summary));
     if (categories.length) {
       const list = element("div");
@@ -808,7 +840,8 @@ class OpenHemsOverview extends HTMLElement {
       const role = t[row.role] || row.role.toUpperCase();
       point.append(element("strong", row.name || role));
       if (row.name && row.name !== role) point.append(element("small", role));
-      if (row.rule_name) point.append(element("small", `${t.battery_rule} · ${row.rule_name}`));
+      const rule = row.role === "battery_cycle" ? this.batteryModeRule(row) : row.rule_name;
+      if (rule) point.append(element("small", `${t.battery_rule} · ${rule}`));
       if (typeof row.requested_watts === "number") {
         point.append(element("small", `${t.battery_profile_requested} · ${this.power(row.requested_watts)}`));
       }

@@ -467,11 +467,14 @@ def overview_snapshot(
                 "role": "battery_cycle",
                 "virtual": True,
                 "value": f"battery_phase_{cycle.state.phase}"
-                if cycle.state.phase
+                if cycle.state.phase and not cycle.mode_rule
                 else None,
                 "status": cycle.status or "battery_applying",
                 "command_status": cycle.command_status,
                 "rule_name": cycle.mode_rule,
+                "cycle_selected": cycle.enabled
+                and cycle.status is not None
+                and not cycle.mode_rule,
             }
         )
         if cycle.profile:
