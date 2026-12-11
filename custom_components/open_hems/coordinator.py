@@ -14,11 +14,8 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_BATTERY_POWER,
-    CONF_BATTERY_SIGN,
     CONF_BATTERY_SOC,
     CONF_EXPORT_LIMIT,
-    CONF_GRID_POWER,
-    CONF_GRID_SIGN,
     CONF_NOTIFY_ENABLED,
     CONF_WASHER_MIN_WINDOW,
     CONF_WASHER_POWER,
@@ -32,7 +29,7 @@ from .const import (
 from .efficiency_monitor import EfficiencyMonitor, EfficiencyValue
 from .energy import SustainedCondition, energy_balance
 from .load_controller import LoadController
-from .readings import PERCENT, POWER_TO_WATTS, number, pv_power, reading
+from .readings import PERCENT, energy_readings, number, reading
 from .solar_forecast import SolarForecast
 from .workspace import WORKSPACE, profile_options
 
@@ -125,25 +122,9 @@ class OpenHemsCoordinator(DataUpdateCoordinator[dict[str, EfficiencyValue | bool
         now = dt_util.utcnow()
         sample_time = monotonic()
 
-        pv = pv_power(self.hass, config, now)
-        grid = number(
-            reading(self.hass, config.get(CONF_GRID_POWER), now), POWER_TO_WATTS
-        )
-        battery = number(
-            reading(self.hass, config.get(CONF_BATTERY_POWER), now), POWER_TO_WATTS
-        )
-        soc = number(
-            reading(self.hass, config.get(CONF_BATTERY_SOC), now),
-            PERCENT,
-            minimum=0,
-            maximum=100,
-        )
+        pv, grid, battery, soc = energy_readings(self.hass, config, now)
         forecast = await self.forecast.update(now)
 
-        if grid is not None and not config.get(CONF_GRID_SIGN, True):
-            grid = -grid
-        if battery is not None and not config.get(CONF_BATTERY_SIGN, True):
-            battery = -battery
         balance = energy_balance(
             pv=pv,
             grid=grid,

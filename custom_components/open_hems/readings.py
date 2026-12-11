@@ -4,11 +4,20 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from math import isfinite
+from typing import NamedTuple
 
 from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT
 from homeassistant.core import HomeAssistant, State
 
-from .const import CONF_PV_POWER, MAX_SAMPLE_AGE
+from .const import (
+    CONF_BATTERY_POWER,
+    CONF_BATTERY_SIGN,
+    CONF_BATTERY_SOC,
+    CONF_GRID_POWER,
+    CONF_GRID_SIGN,
+    CONF_PV_POWER,
+    MAX_SAMPLE_AGE,
+)
 
 POWER_TO_WATTS = {None: 1.0, "W": 1.0, "kW": 1000.0, "MW": 1_000_000.0}
 ENERGY_TO_KWH = {None: 1.0, "Wh": 0.001, "kWh": 1.0, "MWh": 1000.0}
@@ -83,3 +92,29 @@ def pv_power(
             return None
         total += value
     return total if isfinite(total) else None
+
+
+class EnergyReadings(NamedTuple):
+    pv: float | None
+    grid: float | None
+    battery: float | None
+    soc: float | None
+
+
+def energy_readings(hass: HomeAssistant, config, now: datetime) -> EnergyReadings:
+    """Read PV, signed powers in watts and battery state of charge in percent."""
+    grid = number(reading(hass, config.get(CONF_GRID_POWER), now), POWER_TO_WATTS)
+    battery = number(reading(hass, config.get(CONF_BATTERY_POWER), now), POWER_TO_WATTS)
+    return EnergyReadings(
+        pv_power(hass, config, now),
+        -grid if grid is not None and not config.get(CONF_GRID_SIGN, True) else grid,
+        -battery
+        if battery is not None and not config.get(CONF_BATTERY_SIGN, True)
+        else battery,
+        number(
+            reading(hass, config.get(CONF_BATTERY_SOC), now),
+            PERCENT,
+            minimum=0,
+            maximum=100,
+        ),
+    )

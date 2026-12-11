@@ -20,7 +20,9 @@ Für die Entitätsauswahl suche nach dem Anzeigenamen oder der Entitäts-ID. Die
 
 Unter **Messungen**, **Eingänge** und **Ausgänge** kannst du eine bereits verwendete Entität direkt aus der Liste übernehmen und ihr einen Anzeigenamen und eine Gruppe geben. Verwendet eine Last oder Berechnung dieselbe Entität, erscheint sie mit ihrer Funktion in der Gruppe. Die Übersicht zeigt den letzten Befehl, den gemeldeten Zustand und den Grund für die Entscheidung. Die letzten Entscheidungen sind bis zum Neustart oder Neuladen in der Ansicht verfügbar.
 
-Tippe in der **Systemübersicht** auf eine Kategorie, um sie ein- oder auszuklappen. Eingeklappte Kategorien zeigen ihre Auffälligkeiten in der Kopfzeile. Die Auswahl bleibt beim Aktualisieren der Messwerte erhalten.
+Die **Systemübersicht** zeigt zuerst die Auffälligkeiten. Mit **Details anzeigen** gelangst du direkt zur betroffenen Zeile. Darunter stehen PV-Erzeugung, berechneter Hausverbrauch, Ladezustand und Batterieleistung sowie Netzbezug oder Einspeisung. Bei konfigurierten Phasenmessungen folgt die Stromreserve pro Aussenleiter.
+
+Unter **Geräte und Messungen** siehst du die Kategorien mit Kurzstatus. Auffällige Kategorien starten aufgeklappt. Tippe auf einen Titel, um die Kategorie ein- oder auszuklappen. Deine Auswahl bleibt beim Aktualisieren der Messwerte erhalten.
 
 Unter **Messungen → PV-Erzeugung** kannst du mehrere Leistungssensoren hinzufügen, zum Beispiel die DC-Leistung von MPPT 1 und MPPT 2. Wähle je Messpfad entweder den Gesamtwert oder seine einzelnen Eingänge, damit deren Leistung einmal gezählt wird. Open HEMS zeigt die Quellen und ihre Summe in der Übersicht und nutzt sie für die Energiebilanz und die PV-Freigabe der Batterie. Die Summe ist verfügbar, sobald alle ausgewählten Quellen gültige aktuelle Werte melden. Eine bestehende Einzelquelle steht bereits in der Liste.
 

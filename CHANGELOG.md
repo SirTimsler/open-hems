@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.9
+
+- Surface actionable issues, current energy flows, and per-phase headroom in the system overview. Collapsed categories show a short status and issues link to their affected points.
+
 ## 0.9.8
 
 - Collapse categories in the system overview while keeping their issue counts visible.

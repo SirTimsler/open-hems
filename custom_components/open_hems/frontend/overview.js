@@ -22,6 +22,12 @@ const de = {
   oneIssue: "1 Auffälligkeit",
   issues: "Auffälligkeiten",
   energy: "Energiemessung",
+  pv: "PV-Anlage", battery: "Batterie", livePower: "Leistung jetzt",
+  houseLoad: "Hausverbrauch", grid: "Netz", pvGeneration: "PV-Erzeugung", pvSources: "PV-Quellen",
+  gridImport: "Bezug", gridExport: "Einspeisung", noGridFlow: "Kein Netzfluss",
+  chargingWith: "Lädt mit", dischargingWith: "Entlädt mit", batteryIdle: "Batterie ruht",
+  serviceEntrance: "Hausanschluss", phaseReserve: "Stromreserve je Phase", tariffTitle: "Stromtarif",
+  categories: "Geräte und Messungen", showDetails: "Details anzeigen", pointCount: "Mess- und Schaltpunkte",
   mains: "Hausanschluss und Lastabwurf",
   wallbox: "Ladestation",
   tariff: "Tarife und Verbraucher",
@@ -50,7 +56,6 @@ const de = {
   thermal_kwh: "Abgegebene Wärme",
   room_temperature: "Raumtemperatur",
   fuse: "Hauptsicherung je Phase",
-  margin: "Stromreserve zur Hauptsicherung",
   chargeLimit: "Berechneter Ladestrom",
   price: "Aktueller Tarif",
   window: "Günstiges Tariffenster",
@@ -124,6 +129,12 @@ const en = {
   oneIssue: "1 issue",
   issues: "issues",
   energy: "Energy monitoring",
+  pv: "PV system", battery: "Battery", livePower: "Power now",
+  houseLoad: "Home consumption", grid: "Grid", pvGeneration: "PV generation", pvSources: "PV sources",
+  gridImport: "Import", gridExport: "Export", noGridFlow: "No grid flow",
+  chargingWith: "Charging at", dischargingWith: "Discharging at", batteryIdle: "Battery idle",
+  serviceEntrance: "Service entrance", phaseReserve: "Current headroom by phase", tariffTitle: "Electricity tariff",
+  categories: "Devices and measurements", showDetails: "Show details", pointCount: "measurement and control points",
   mains: "Service entrance and load shedding",
   wallbox: "EV charger",
   tariff: "Tariffs and controlled loads",
@@ -152,7 +163,6 @@ const en = {
   thermal_kwh: "Heat output",
   room_temperature: "Room temperature",
   fuse: "Main fuse per phase",
-  margin: "Current headroom to the main fuse limit",
   chargeLimit: "Calculated charging current",
   price: "Current tariff",
   window: "Low-cost window",
@@ -210,9 +220,9 @@ const errors = new Set([
   "battery_grid_measurement_missing", "battery_grid_charge_unavailable",
 ]);
 
-function hasFault(row) {
-  return [row.status, row.command_status, row.command?.status, row.load_status?.reason]
-    .some(status => errors.has(status));
+function faultReason(row) {
+  return [row.command?.status, row.command_status, row.status, row.load_status?.reason]
+    .find(status => errors.has(status));
 }
 
 function frontendAsset(path) {
@@ -299,12 +309,34 @@ template.innerHTML = `
       background: var(--hems-surface);
       border-radius: var(--ha-border-radius-md, 8px);
     }
-    .alert { border-inline-start-color: var(--hems-error); background: var(--hems-error-surface); }
+    .alert { border-inline-start-color: var(--hems-warning); background: var(--hems-warning-surface); }
     .quiet { color: var(--hems-muted); }
     .warning { color: var(--hems-error); font-weight: 700; }
     .positive { color: var(--hems-success); font-weight: 650; }
-    .health .quiet { font-size: 13px; }
-    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: 8px; margin-top: 12px; }
+    .health > .warning { color: var(--hems-ink); }
+    .issues-list { flex-basis: 100%; margin: 2px 0 6px; padding: 0; list-style: none; }
+    .issues-list li + li { border-top: 1px solid var(--hems-line); }
+    .issue-link {
+      color: inherit;
+      background: transparent;
+      border: 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 6px 12px;
+      flex-wrap: wrap;
+      padding: 7px 0;
+      width: 100%;
+      text-align: start;
+      cursor: pointer;
+      font: inherit;
+      overflow-wrap: anywhere;
+    }
+    .issue-link span:last-child { text-decoration: underline; text-underline-offset: 3px; }
+    .issue-link:focus-visible { outline: 2px solid var(--hems-focus); outline-offset: 2px; }
+    .overview-section { margin-top: 18px; }
+    .overview-section h2 { margin-bottom: 8px; }
+    .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
     .metric {
       background: var(--hems-surface);
       border: 1px solid var(--hems-line);
@@ -313,14 +345,20 @@ template.innerHTML = `
     }
     small { color: var(--hems-muted); }
     .metric small { font-size: 12px; font-weight: 550; }
+    .metric-detail { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+    .reserve-label { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+    .reserve-label strong { font-weight: 650; }
     .phase-reserves {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 4px 12px;
-      margin-top: 6px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 74px), 1fr));
+      gap: 6px 12px;
+      margin-top: 8px;
       font-variant-numeric: tabular-nums;
     }
-    .metric strong {
+    .phase-label { display: flex; justify-content: space-between; gap: 4px; font-size: 12px; }
+    .phase-track { display: block; width: 100%; height: 6px; margin-top: 4px; border-radius: 6px; overflow: hidden; background: var(--hems-line); }
+    .phase-track span { display: block; height: 100%; background: var(--hems-primary); border-radius: inherit; }
+    .metric > strong {
       display: block;
       margin-top: 3px;
       font: var(--hems-heading-weight) var(--ha-font-size-2xl, 24px)/1.15 var(--hems-heading-font);
@@ -328,7 +366,7 @@ template.innerHTML = `
       overflow-wrap: anywhere;
     }
     .group {
-      margin-top: 14px;
+      margin-top: 7px;
       border: 1px solid var(--hems-line);
       border-radius: var(--hems-radius);
       background: var(--hems-surface);
@@ -358,7 +396,9 @@ template.innerHTML = `
     }
     .group[open] > summary::before { transform: translateY(-2px) rotate(45deg); }
     .group-title { min-width: 0; overflow-wrap: anywhere; }
-    .group-issues { margin-inline-start: auto; font-size: 12px; text-align: end; }
+    .group-detail { margin-inline-start: auto; font-size: 12px; text-align: end; overflow-wrap: anywhere; }
+    .group[data-issue] { border-color: color-mix(in srgb, var(--hems-error) 42%, var(--hems-line)); }
+    .group tr:focus { outline: 2px solid var(--hems-focus); outline-offset: -2px; }
     table {
       width: 100%;
       border-collapse: collapse;
@@ -385,6 +425,7 @@ template.innerHTML = `
     @media (max-width: 590px) {
       main { padding: 18px 12px 32px; }
       h1 { font-size: var(--ha-font-size-2xl, 24px); margin-bottom: 12px; }
+      .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       table, tbody { display: block; }
       thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
       tr {
@@ -421,7 +462,7 @@ class OpenHemsOverview extends HTMLElement {
     this.navigation.addEventListener("click", () => this.switchPage());
     this.strings = de;
     this.language = "de-CH";
-    this.collapsedGroups = new Set();
+    this.groupChoices = new Map();
   }
 
   set hass(hass) {
@@ -514,17 +555,31 @@ class OpenHemsOverview extends HTMLElement {
     return unit ? `${value} ${unit}` : String(value);
   }
 
-  metric(label, value, unit) {
+  power(watts) {
+    if (typeof watts !== "number") return "–";
+    const inKilowatts = Math.abs(watts) >= 1000;
+    const format = new Intl.NumberFormat(this.language, {maximumFractionDigits: inKilowatts ? 2 : 1});
+    return `${format.format(watts / (inKilowatts ? 1000 : 1))} ${inKilowatts ? "kW" : "W"}`;
+  }
+
+  percent(value) {
+    if (typeof value !== "number") return "–";
+    return new Intl.NumberFormat(this.language, {style: "percent", maximumFractionDigits: 1}).format(value / 100);
+  }
+
+  metric(label, value, detail) {
     const node = element("div", null, "metric");
-    node.append(element("small", label), element("strong", this.value(value, unit)));
+    node.append(element("small", label), element("strong", value));
+    if (detail) node.append(element("small", detail, "metric-detail"));
     return node;
   }
 
   render() {
     const t = this.strings;
-    for (const summary of this.content.querySelectorAll("summary[data-group-key]")) {
-      if (summary.parentElement.open) this.collapsedGroups.delete(summary.dataset.groupKey);
-      else this.collapsedGroups.add(summary.dataset.groupKey);
+    for (const group of this.content.querySelectorAll("details[data-group-key]")) {
+      const key = group.dataset.groupKey;
+      const previous = this.groupChoices.get(key) ?? group.hasAttribute("data-issue");
+      if (group.open !== previous) this.groupChoices.set(key, group.open);
     }
     this.navigation.textContent = this.settingsShown ? t.overview : t.settings;
     this.navigation.disabled = !this.entries?.length && !this.settingsShown;
@@ -534,16 +589,84 @@ class OpenHemsOverview extends HTMLElement {
       else if (!this.settings) this.content.replaceChildren(element("p", t.loading));
       return;
     }
-    const focusedGroup = this.shadowRoot.activeElement?.dataset.groupKey;
+    const focusedKey = this.shadowRoot.activeElement?.dataset.focusKey;
     if (this.disconnected || !this.entries?.length) {
       this.content.replaceChildren(element("p", this.disconnected ? t.disconnected : this.entries ? t.empty : t.loading));
       return;
     }
     this.content.replaceChildren(...this.entries.map(entry => this.renderInstallation(entry)));
-    if (focusedGroup) {
-      const summary = [...this.content.querySelectorAll("summary[data-group-key]")]
-        .find(item => item.dataset.groupKey === focusedGroup);
-      summary?.focus({preventScroll: true});
+    if (focusedKey) {
+      const target = [...this.content.querySelectorAll("[data-focus-key]")]
+        .find(item => item.dataset.focusKey === focusedKey);
+      target?.focus({preventScroll: true});
+    }
+  }
+
+  section(title, content) {
+    const section = element("section", null, "overview-section");
+    section.append(element("h2", title), content);
+    return section;
+  }
+
+  gridDirection(watts) {
+    const t = this.strings;
+    if (typeof watts !== "number") return null;
+    return watts < 0 ? t.gridExport : watts > 0 ? t.gridImport : t.noGridFlow;
+  }
+
+  renderPower(summary) {
+    const t = this.strings;
+    const {pv_power, pv_source_count, house_load, grid_power, battery_power, battery_soc} = summary;
+    const batteryDetail = battery_power < 0 ? `${t.chargingWith} ${this.power(-battery_power)}`
+      : battery_power > 0 ? `${t.dischargingWith} ${this.power(battery_power)}`
+        : battery_power === 0 ? t.batteryIdle : null;
+    const metrics = element("div", null, "metrics");
+    metrics.append(
+      this.metric(t.pvGeneration, this.power(pv_power), pv_source_count > 1 ? `${pv_source_count} ${t.pvSources}` : null),
+      this.metric(t.houseLoad, this.power(house_load), house_load != null ? t.calculated : null),
+      this.metric(t.battery, this.percent(battery_soc), batteryDetail),
+      this.metric(t.grid, this.power(typeof grid_power === "number" ? Math.abs(grid_power) : null), this.gridDirection(grid_power)),
+    );
+    return this.section(t.livePower, metrics);
+  }
+
+  renderReserve(summary) {
+    const t = this.strings;
+    const card = element("div", null, "metric");
+    const label = element("div", null, "reserve-label");
+    label.append(element("strong", t.phaseReserve), element("small", `${t.fuse} · ${this.value(summary.fuse, "A")}`));
+    const phases = element("div", null, "phase-reserves");
+    for (const [phase, value] of Object.entries(summary.phase_reserve_percent || {})) {
+      const node = element("div");
+      const caption = element("div", null, "phase-label");
+      caption.append(element("span", phase.toUpperCase()), element("strong", this.percent(value), value < 0 ? "warning" : null));
+      const track = element("span", null, "phase-track");
+      track.setAttribute("aria-hidden", "true");
+      if (typeof value === "number") {
+        const bar = element("span");
+        bar.style.width = `${Math.max(0, Math.min(value, 100))}%`;
+        track.append(bar);
+      }
+      node.append(caption, track);
+      phases.append(node);
+    }
+    card.append(label, phases);
+    return this.section(t.serviceEntrance, card);
+  }
+
+  categoryStatus(id, rows, summary) {
+    const t = this.strings;
+    const phase = rows.find(row => row.role === "battery_cycle")?.value;
+    if (phase && t[phase]) return t[phase];
+    switch (id) {
+      case "pv": return this.power(summary.pv_power);
+      case "battery_cycle": return this.percent(summary.battery_soc);
+      case "mains": return this.percent(summary.reserve_percent);
+      case "energy": return typeof summary.grid_power === "number"
+        ? `${this.power(Math.abs(summary.grid_power))} · ${this.gridDirection(summary.grid_power)}` : "–";
+      case "wallbox": return this.value(summary.charge_limit, "A");
+      case "tariff": return this.value(summary.price, "CHF/kWh");
+      default: return `${rows.length} ${t.pointCount}`;
     }
   }
 
@@ -551,57 +674,95 @@ class OpenHemsOverview extends HTMLElement {
     const t = this.strings;
     const installation = element("article", null, "installation");
     if (this.entries.length > 1) installation.append(element("h2", title));
-    const faults = Object.values(groups).flat().filter(hasFault).length
-      + notices.filter(notice => errors.has(notice)).length;
-    const health = element("div", null, faults ? "health alert" : "health");
-    health.setAttribute("role", "status");
-    const label = faults === 0 ? t.allOK : faults === 1 ? t.oneIssue : `${faults} ${t.issues}`;
-    health.append(element("strong", label, faults ? "warning" : "positive"));
-    for (const notice of notices) {
-      health.append(element("span", t[notice], errors.has(notice) || notice === "overload" ? "warning" : "quiet"));
+    const virtual = (role, value, unit, status) => ({role, value, unit, virtual: true, status: status ?? "calculated"});
+    const rowsByGroup = {...groups};
+    if (summary.wallbox) {
+      rowsByGroup.wallbox = [...(groups.wallbox || []), virtual("chargeLimit", summary.charge_limit, "A")];
     }
-    installation.append(health);
-
-    const metrics = element("div", null, "metrics");
-    if (summary.mains) {
-      const format = new Intl.NumberFormat(this.language, {style: "percent", maximumFractionDigits: 1});
-      const percent = value => typeof value === "number" ? format.format(value / 100) : "–";
-      const reserve = this.metric(t.margin, percent(summary.reserve_percent));
-      const phases = element("div", null, "phase-reserves");
-      for (const [phase, value] of Object.entries(summary.phase_reserve_percent || {})) {
-        phases.append(element("small", `${phase.toUpperCase()} ${percent(value)}`));
-      }
-      if (phases.childElementCount) reserve.append(phases);
-      metrics.append(this.metric(t.fuse, summary.fuse, "A"), reserve);
-    }
-    if (summary.wallbox) metrics.append(this.metric(t.chargeLimit, summary.charge_limit, "A"));
     if (summary.tariff) {
-      const window = summary.window_start
-        ? `${this.time(summary.window_start)} – ${this.time(summary.window_end)}`
-        : null;
-      metrics.append(this.metric(t.price, summary.price, "CHF/kWh"), this.metric(t.window, window));
+      const window = summary.window_start && summary.window_end
+        ? `${this.time(summary.window_start)} – ${this.time(summary.window_end)}` : null;
+      rowsByGroup.tariff = [...(groups.tariff || []),
+        virtual("price", summary.price, "CHF/kWh", summary.price == null ? "no_current_price" : null),
+        virtual("window", window, null, window === null ? "no_tariff_window" : null)];
     }
-    if (metrics.childElementCount) installation.append(metrics);
-    const groupsInOrder = new Set(["mains", ...Object.keys(group_names), "loads", "wallbox", "tariff", "energy", "efficiency", ...Object.keys(groups)]);
-    for (const group of groupsInOrder) {
-      if (groups[group]?.length) {
-        const key = JSON.stringify([entry, group]);
-        installation.append(this.renderGroup(key, group_names[group] || t[group] || group, groups[group]));
-      }
+    const titles = {...t, battery_cycle: t.battery, energy: t.grid, tariff: t.tariffTitle, ...group_names};
+    const order = new Set(["mains", "pv", "battery_cycle", "wallbox", "tariff", ...Object.keys(group_names), ...Object.keys(rowsByGroup)]);
+    const categories = [];
+    const issues = [];
+    for (const id of order) {
+      const rows = rowsByGroup[id];
+      if (!rows?.length) continue;
+      const key = JSON.stringify([entry, id]);
+      const groupTitle = titles[id] || id;
+      const category = this.renderGroup(key, groupTitle, rows, this.categoryStatus(id, rows, summary));
+      categories.push(category);
+      rows.forEach((row, index) => {
+        const reason = faultReason(row);
+        if (!reason) return;
+        const name = row.name || t[row.role] || row.role;
+        issues.push({reason, name, groupTitle, category, index});
+      });
+    }
+    installation.append(this.renderHealth(issues, notices), this.renderPower(summary));
+    if (summary.mains) installation.append(this.renderReserve(summary));
+    if (categories.length) {
+      const list = element("div");
+      list.append(...categories.filter(category => category.hasAttribute("data-issue")),
+        ...categories.filter(category => !category.hasAttribute("data-issue")));
+      installation.append(this.section(t.categories, list));
     }
     return installation;
   }
 
-  renderGroup(key, title, rows) {
+  renderHealth(issues, notices) {
+    const t = this.strings;
+    const shownNotices = notices.filter(notice => !issues.some(issue =>
+      issue.reason === notice || (notice === "overload" && issue.reason === "phase_overload")));
+    const faults = issues.length + shownNotices.length;
+    const health = element("div", null, faults ? "health alert" : "health");
+    const label = faults === 0 ? t.allOK : faults === 1 ? t.oneIssue : `${faults} ${t.issues}`;
+    const count = element("strong", label, faults ? "warning" : "positive");
+    count.setAttribute("role", "status");
+    health.append(count);
+    if (faults === 0) return health;
+    const list = element("ul", null, "issues-list");
+    for (const {name, groupTitle, reason, category, index} of issues) {
+      const issue = element("li");
+      const button = element("button", null, "issue-link");
+      const row = category.querySelector("tbody").rows[index];
+      button.type = "button";
+      button.dataset.focusKey = `${row.dataset.focusKey}:issue`;
+      button.append(element("span", `${name === groupTitle ? name : `${groupTitle} · ${name}`} · ${t[reason] || reason}`),
+        element("span", t.showDetails));
+      button.addEventListener("click", () => {
+        category.open = true;
+        this.groupChoices.set(category.dataset.groupKey, true);
+        row.focus({preventScroll: true});
+        row.scrollIntoView({block: "nearest"});
+      });
+      issue.append(button);
+      list.append(issue);
+    }
+    for (const notice of shownNotices) list.append(element("li", t[notice] || notice, "warning"));
+    health.append(list);
+    return health;
+  }
+
+  renderGroup(key, title, rows, detail) {
     const t = this.strings;
     const group = element("details", null, "group");
-    group.open = !this.collapsedGroups.has(key);
+    const faults = rows.filter(faultReason).length;
+    group.dataset.groupKey = key;
+    group.toggleAttribute("data-issue", faults > 0);
+    group.open = this.groupChoices.get(key) ?? (faults > 0);
     const summary = element("summary");
-    summary.dataset.groupKey = key;
+    summary.dataset.focusKey = key;
     summary.append(element("span", title, "group-title"));
-    const faults = rows.filter(hasFault).length;
     if (faults) {
-      summary.append(element("span", faults === 1 ? t.oneIssue : `${faults} ${t.issues}`, "group-issues warning"));
+      summary.append(element("span", faults === 1 ? t.oneIssue : `${faults} ${t.issues}`, "group-detail warning"));
+    } else if (detail) {
+      summary.append(element("span", detail, "group-detail quiet"));
     }
     const table = element("table");
     table.setAttribute("aria-label", title);
@@ -614,9 +775,13 @@ class OpenHemsOverview extends HTMLElement {
     }
     head.append(headings);
     const body = element("tbody");
-    for (const row of rows) {
-      const problem = hasFault(row);
+    for (const [index, row] of rows.entries()) {
+      const problem = faultReason(row);
       const tr = element("tr", null, problem ? "problem" : null);
+      if (problem) {
+        tr.tabIndex = -1;
+        tr.dataset.focusKey = JSON.stringify([key, row.role, row.entity, row.name, index]);
+      }
       const point = element("td");
       const role = t[row.role] || row.role.toUpperCase();
       point.append(element("strong", row.name || role));

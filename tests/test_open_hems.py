@@ -403,7 +403,15 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         connection.send_error.assert_not_called()
         self.assertEqual(self.get_state(entry, "sensor", "pv_power"), "5500.0")
         coordinator = self.hass.data[DOMAIN][entry.entry_id]
-        rows = overview_snapshot(coordinator, dt_util.utcnow())["groups"]["energy"]
+        snapshot = overview_snapshot(coordinator, dt_util.utcnow())
+        summary = snapshot["summary"]
+        self.assertEqual(summary["pv_power"], 5500)
+        self.assertEqual(summary["pv_source_count"], 2)
+        self.assertEqual(summary["grid_power"], -2400)
+        self.assertEqual(summary["battery_power"], 200)
+        self.assertEqual(summary["battery_soc"], 55)
+        self.assertEqual(summary["house_load"], 3300)
+        rows = snapshot["groups"]["pv"]
         self.assertEqual(
             [row["value"] for row in rows if row["role"] == "pv_power_total"], [5500.0]
         )
@@ -431,6 +439,9 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             await cycle._task
             self.assertEqual(self.get_state(entry, "sensor", "pv_power"), "unavailable")
             self.assertEqual(self.hass.states.get(mode).state, "hold")
+            summary = overview_snapshot(coordinator, dt_util.utcnow())["summary"]
+            self.assertIsNone(summary["pv_power"])
+            self.assertIsNone(summary["house_load"])
 
     async def test_advisory_transitions(self):
         self.set_measurements(grid=2)
@@ -1040,9 +1051,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(switch["command"]["target"], "off")
         self.assertEqual(switch["command"]["status"], "pending")
         forecast = next(
-            row
-            for row in snapshot["groups"]["energy"]
-            if row["role"] == "forecast_power"
+            row for row in snapshot["groups"]["pv"] if row["role"] == "forecast_power"
         )
         self.assertEqual(forecast["status"], "unavailable")
 

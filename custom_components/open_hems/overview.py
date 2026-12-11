@@ -21,15 +21,16 @@ from .const import (
 )
 from .coordinator import OpenHemsCoordinator
 from .efficiency_monitor import HEATING_SOURCE_AGE, INVERTER_SOURCE_AGE
+from .energy import energy_balance
 from .load_controller import CURRENT_SOURCE_AGE, CURRENT_UNITS, LoadCommand
 from .load_management import price_slots
 from .readings import (
     ENERGY_TO_KWH,
     PERCENT,
     POWER_TO_WATTS,
+    energy_readings,
     input_state,
     number,
-    pv_power,
     pv_sources,
 )
 from .settings import async_register_settings
@@ -199,26 +200,28 @@ def overview_snapshot(
         return numeric if status in {"ok", "phase_overload"} else None
 
     sources = pv_sources(config)
+    pv, grid, battery, soc = energy_readings(coordinator.hass, config, now)
     if len(sources) > 1:
-        total = pv_power(coordinator.hass, config, now)
-        groups.setdefault("energy", []).append(
+        groups.setdefault("pv", []).append(
             {
                 "role": "pv_power_total",
                 "virtual": True,
-                "value": round(total, 2) if total is not None else None,
+                "value": round(pv, 2) if pv is not None else None,
                 "unit": "W",
-                "status": "calculated" if total is not None else "unavailable",
+                "status": "calculated" if pv is not None else "unavailable",
             }
         )
     for entity in sources:
-        point("energy", "pv_power", entity, units=POWER_TO_WATTS, minimum=0)
-    for role, key in (
-        ("grid_power", CONF_GRID_POWER),
-        ("battery_power", CONF_BATTERY_POWER),
-    ):
-        point("energy", role, config.get(key), units=POWER_TO_WATTS)
+        point("pv", "pv_power", entity, units=POWER_TO_WATTS, minimum=0)
+    point("energy", "grid_power", config.get(CONF_GRID_POWER), units=POWER_TO_WATTS)
     point(
-        "energy",
+        "battery_cycle",
+        "battery_power",
+        config.get(CONF_BATTERY_POWER),
+        units=POWER_TO_WATTS,
+    )
+    point(
+        "battery_cycle",
         "battery_soc",
         config.get(CONF_BATTERY_SOC),
         units=PERCENT,
@@ -228,7 +231,7 @@ def overview_snapshot(
     for source in coordinator.forecast.sources:
         for field, entity_id in coordinator.forecast.entities(source).items():
             point(
-                "energy",
+                "pv",
                 f"forecast_{field}",
                 entity_id,
                 age=MAX_FORECAST_AGE,
@@ -240,7 +243,7 @@ def overview_snapshot(
         for source in coordinator.forecast.sources
     ):
         tomorrow = (coordinator.data or {}).get("forecast_tomorrow")
-        groups.setdefault("energy", []).append(
+        groups.setdefault("pv", []).append(
             {
                 "role": "forecast_tomorrow_total",
                 "virtual": True,
@@ -576,6 +579,16 @@ def overview_snapshot(
     if tariff and data.get("tariff_window_start") is None:
         notices.append("no_tariff_window")
 
+    house_load = energy_balance(
+        pv=pv,
+        grid=grid,
+        battery=battery,
+        has_battery=bool(
+            config.get(CONF_BATTERY_POWER) or config.get(CONF_BATTERY_SOC)
+        ),
+        forecast=None,
+        export_limit=0,
+    )["house_load"]
     return {
         "entry": coordinator.entry.entry_id,
         "title": coordinator.entry.title,
@@ -583,6 +596,14 @@ def overview_snapshot(
         "groups": groups,
         "notices": notices,
         "summary": {
+            "pv_power": pv,
+            "pv_source_count": len(sources),
+            "house_load": house_load
+            if house_load is not None and house_load >= 0
+            else None,
+            "grid_power": grid,
+            "battery_power": battery,
+            "battery_soc": soc,
             "mains": bool(load.phases),
             "fuse": load.fuse,
             "margin": data.get("service_margin"),
