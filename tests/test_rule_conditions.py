@@ -3,11 +3,13 @@
 import unittest
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import voluptuous as vol
 
 from custom_components.open_hems.workspace import (
-    condition_entities,
+    condition_readings,
+    evaluate_conditions,
     matches_conditions,
     validate_workspace,
 )
@@ -18,6 +20,13 @@ class RuleConditionsTest(unittest.TestCase):
         self.now = datetime(2026, 12, 12, 1, tzinfo=UTC)
         self.states = {}
         self.hass = SimpleNamespace(states=self.states)
+        self.registry = {}
+        registry = patch(
+            "custom_components.open_hems.workspace.er.async_get",
+            return_value=SimpleNamespace(async_get=self.registry.get),
+        )
+        registry.start()
+        self.addCleanup(registry.stop)
 
     def report(self, entity, state, **attributes):
         self.states[entity] = SimpleNamespace(
@@ -93,7 +102,7 @@ class RuleConditionsTest(unittest.TestCase):
         }
         rule = self.rule([condition])
         self.assertEqual(
-            condition_entities(rule["conditions"][0]),
+            tuple(row["entity"] for row in condition_readings(rule["conditions"][0])),
             ("sensor.mppt_no", "sensor.mppt_sw"),
         )
         self.assertTrue(self.matches(rule))
@@ -120,6 +129,40 @@ class RuleConditionsTest(unittest.TestCase):
         self.assertFalse(self.matches(self.rule([condition], logic="nand")))
         with self.assertRaises(vol.Invalid):
             self.rule([{**condition, "operands": condition["operands"][:1]}])
+
+    def test_forecast_sum_has_a_longer_default_age_and_reports_stale_operands(self):
+        no, sw = "sensor.forecast_no", "sensor.forecast_sw"
+        for entity, value in ((no, "2.92"), (sw, "2.101")):
+            self.report(entity, value, unit_of_measurement="kWh")
+            self.registry[entity] = SimpleNamespace(platform="forecast_solar")
+        self.now += timedelta(minutes=35)
+        condition = {
+            "source": "calculation",
+            "calculation": "sum",
+            "operands": [{"entity": no}, {"entity": sw}],
+            "op": "ge",
+            "value": 3,
+        }
+        self.assertTrue(self.matches(self.rule([condition])))
+        self.registry.pop(sw)
+        issues = []
+        self.assertIsNone(
+            evaluate_conditions(
+                self.hass,
+                {},
+                self.rule([condition]),
+                self.now,
+                self.now,
+                None,
+                False,
+                issues,
+            )
+        )
+        self.assertEqual(issues, [{"entity": sw, "reason": "rule_input_stale"}])
+        operands = [{"entity": no}, {"entity": sw, "max_age": 3600}]
+        self.assertTrue(self.matches(self.rule([{**condition, "operands": operands}])))
+        self.now += timedelta(hours=2)
+        self.assertFalse(self.matches(self.rule([condition], logic="nor")))
 
     def test_weekday_uses_local_date_and_overnight_ranges_exclude_end(self):
         overnight = {

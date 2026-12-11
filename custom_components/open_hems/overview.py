@@ -36,7 +36,12 @@ from .readings import (
 from .settings import async_register_settings
 from .solar_forecast import FORECAST_METRICS
 from .tariff_source import TARIFF_SOURCE_AGE
-from .workspace import FREQUENCY_UNITS, VOLTAGE_UNITS, condition_entities
+from .workspace import (
+    FREQUENCY_UNITS,
+    VOLTAGE_UNITS,
+    condition_max_age,
+    condition_readings,
+)
 
 _PANEL_PATH = "open-hems"
 _MODULE_PATH = "/open_hems_static/overview.js"
@@ -525,25 +530,24 @@ def overview_snapshot(
                     actuator=True,
                     load_group=rule.get("group"),
                 )
+    rule_readings = {}
     for rule in (
         *workspace.get("rules", []),
         *workspace.get("device_rules", []),
         *workspace.get("battery_rules", []),
     ):
-        for entity in dict.fromkeys(
-            entity
-            for condition in rule["conditions"]
-            for entity in condition_entities(condition)
+        for condition in rule["conditions"]:
+            for row in condition_readings(condition):
+                entity = row["entity"]
+                age = condition_max_age(coordinator.hass, row)
+                previous = rule_readings.get(entity)
+                if previous is None or age is not None and age < previous:
+                    rule_readings[entity] = age
+    for entity, age in rule_readings.items():
+        if not any(
+            row.get("entity") == entity for rows in groups.values() for row in rows
         ):
-            if not any(
-                row.get("entity") == entity for rows in groups.values() for row in rows
-            ):
-                point(
-                    "input",
-                    "input",
-                    entity,
-                    age=MAX_SAMPLE_AGE if entity.startswith("sensor.") else None,
-                )
+            point("input", "input", entity, age=age)
     for rule in workspace.get("permissions", ()):
         entity = rule["entity"]
         if any(row.get("entity") == entity for rows in groups.values() for row in rows):

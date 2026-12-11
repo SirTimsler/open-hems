@@ -17,12 +17,14 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 
 from .const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_GRID_POWER,
     CONF_PV_POWER,
+    MAX_FORECAST_AGE,
     MAX_SAMPLE_AGE,
 )
 from .efficiency_monitor import (
@@ -36,8 +38,10 @@ from .efficiency_monitor import (
 )
 from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX, PriceSlot
 from .readings import BINARY_DOMAINS, POWER_TO_WATTS, input_state, reading
+from .solar_forecast import FORECAST_SOLAR
 
 WORKSPACE = "workspace"
+AUTOMATIC_BATTERY_PRIORITY = 10001
 VOLTAGE_UNITS = {"V": 1.0, "kV": 1000.0}
 FREQUENCY_UNITS = {"Hz": 1.0, "kHz": 1000.0}
 COMPARATORS = {"eq": eq, "ne": ne, "lt": lt, "le": le, "gt": gt, "ge": ge}
@@ -160,9 +164,11 @@ _LOAD = vol.Schema(
         ),
     }
 )
-_OPERAND = vol.Schema(
-    {vol.Required("entity"): cv.entity_id, vol.Optional("attribute"): text(120)}
-)
+_CONDITION_READING = {
+    vol.Optional("attribute"): text(120),
+    vol.Optional("max_age"): bounded(1, 86400),
+}
+_OPERAND = vol.Schema({vol.Required("entity"): cv.entity_id, **_CONDITION_READING})
 _CONDITION = vol.Schema(
     {
         vol.Required("source"): vol.In(
@@ -179,7 +185,7 @@ _CONDITION = vol.Schema(
         vol.Required("op"): vol.In(COMPARATORS),
         vol.Required("value"): vol.Any(str, float, int, [vol.In(range(7))]),
         vol.Optional("entity"): cv.entity_id,
-        vol.Optional("attribute"): text(120),
+        **_CONDITION_READING,
         vol.Optional("end_time"): str,
         vol.Optional("calculation"): vol.In(CALCULATIONS),
         vol.Optional("operands"): vol.All([_OPERAND], vol.Length(min=2, max=12)),
@@ -258,6 +264,9 @@ _BATTERY_CYCLE = vol.Schema(
         vol.Optional("combination", default="all"): vol.In(("all", "any")),
         vol.Optional("stability_seconds", default=30): bounded(0, 3600),
         vol.Optional("priority", default=0): _PRIORITY,
+        vol.Optional("rule_priority"): vol.All(
+            vol.Coerce(int), vol.Range(min=-10000, max=AUTOMATIC_BATTERY_PRIORITY)
+        ),
         vol.Optional("discharge_profiles"): vol.All(
             [{**_META, vol.Required("watts"): bounded(1, 1000000)}], vol.Length(max=40)
         ),
@@ -641,18 +650,30 @@ def _validate_condition(name: str, condition: dict) -> None:
         raise vol.Invalid(f"{name}: Zahlenwert für den Vergleich angeben")
 
 
-def condition_entities(condition: dict) -> tuple[str, ...]:
-    """Return the Home Assistant inputs used by a condition."""
+def condition_readings(condition: dict) -> tuple[dict, ...]:
+    """Return the Home Assistant readings used by a condition."""
     source = condition["source"]
     if source == "group":
         return tuple(
-            entity
+            row
             for member in condition["conditions"]
-            for entity in condition_entities(member)
+            for row in condition_readings(member)
         )
     if source == "calculation":
-        return tuple(operand["entity"] for operand in condition["operands"])
-    return (condition["entity"],) if source == "entity" else ()
+        return tuple(condition["operands"])
+    return (condition,) if source == "entity" else ()
+
+
+def condition_max_age(hass: HomeAssistant, row: dict) -> timedelta | None:
+    if "max_age" in row:
+        return timedelta(seconds=row["max_age"])
+    entity = row["entity"]
+    if not entity.startswith("sensor."):
+        return None
+    registered = er.async_get(hass).async_get(entity)
+    if registered is not None and registered.platform == FORECAST_SOLAR:
+        return MAX_FORECAST_AGE
+    return MAX_SAMPLE_AGE
 
 
 def _valid_time(value: str) -> bool:
@@ -835,14 +856,21 @@ def decide(
 
 
 def matches_conditions(hass, config, rule, now, local, price, window) -> bool:
+    return evaluate_conditions(hass, config, rule, now, local, price, window) is True
+
+
+def evaluate_conditions(
+    hass, config, rule, now, local, price, window, issues=None
+) -> bool | None:
+    """Return an indeterminate result when unavailable inputs prevent evaluation."""
     if not rule["conditions"]:
         return True
     polarities = config.get("input_polarities", {})
     results = [
-        _matches(hass, row, now, local, price, window, polarities)
+        _matches(hass, row, now, local, price, window, polarities, issues)
         for row in rule["conditions"]
     ]
-    return _combine_conditions(rule.get("logic", "all"), results) is True
+    return _combine_conditions(rule.get("logic", "all"), results)
 
 
 def _combine_conditions(logic: str, results: list[bool | None]) -> bool | None:
@@ -866,34 +894,57 @@ def _combine_conditions(logic: str, results: list[bool | None]) -> bool | None:
     return result
 
 
-def _condition_value(hass: HomeAssistant, row: dict, now: datetime) -> tuple[Any, str]:
+def _condition_issue(issues: list | None, reason: str, entity: str | None = None):
+    if issues is not None:
+        issue = {"reason": reason}
+        if entity is not None:
+            issue["entity"] = entity
+        if issue not in issues:
+            issues.append(issue)
+
+
+def _condition_value(
+    hass: HomeAssistant, row: dict, now: datetime, issues: list | None
+) -> tuple[Any, str]:
     entity = row["entity"]
-    state = (
-        reading(hass, entity, now, MAX_SAMPLE_AGE)
-        if entity.startswith("sensor.")
-        else hass.states.get(entity)
-    )
+    state = hass.states.get(entity)
     if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+        _condition_issue(issues, "rule_input_unavailable", entity)
+        return None, ""
+    max_age = condition_max_age(hass, row)
+    if max_age is not None and not timedelta() <= now - state.last_reported <= max_age:
+        _condition_issue(issues, "rule_input_stale", entity)
         return None, ""
     if attribute := row.get("attribute"):
         value = state.attributes.get(attribute)
-        return (value, "") if isinstance(value, (str, int, float)) else (None, "")
+        if not isinstance(value, (str, int, float)):
+            _condition_issue(issues, "rule_input_invalid", entity)
+            return None, ""
+        return value, ""
     return state.state, state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) or ""
 
 
-def _calculate_condition(hass: HomeAssistant, row: dict, now: datetime) -> float | None:
+def _calculate_condition(
+    hass: HomeAssistant, row: dict, now: datetime, issues: list | None
+) -> float | None:
     values = []
     units = []
     operation = row["calculation"]
     for operand in row["operands"]:
-        raw, unit = _condition_value(hass, operand, now)
+        raw, unit = _condition_value(hass, operand, now, issues)
+        if raw is None:
+            continue
         value = None if isinstance(raw, bool) else _finite(raw)
         if value is None:
-            return None
+            _condition_issue(issues, "rule_input_invalid", operand["entity"])
+            continue
         unit, factor = CALCULATION_UNITS.get(unit, (unit, 1))
         values.append(value * factor)
         units.append(unit)
+    if len(values) != len(row["operands"]):
+        return None
     if operation not in ("product", "quotient") and len(set(units)) != 1:
+        _condition_issue(issues, "rule_unit_mismatch")
         return None
 
     first, *rest = values
@@ -902,6 +953,7 @@ def _calculate_condition(hass: HomeAssistant, row: dict, now: datetime) -> float
     elif operation == "quotient":
         for divisor in rest:
             if divisor == 0:
+                _condition_issue(issues, "rule_division_zero")
                 return None
             first /= divisor
         value = first
@@ -915,7 +967,10 @@ def _calculate_condition(hass: HomeAssistant, row: dict, now: datetime) -> float
         value = max(values)
     else:
         value = sum(values)
-    return _finite(value)
+    result = _finite(value)
+    if result is None:
+        _condition_issue(issues, "rule_input_invalid")
+    return result
 
 
 def _matches(
@@ -926,13 +981,14 @@ def _matches(
     price: float | None,
     window: bool,
     polarities: dict[str, bool],
+    issues: list | None,
 ) -> bool | None:
     source = row["source"]
     if source == "group":
         return _combine_conditions(
             row.get("logic", "all"),
             [
-                _matches(hass, member, now, local, price, window, polarities)
+                _matches(hass, member, now, local, price, window, polarities, issues)
                 for member in row["conditions"]
             ],
         )
@@ -943,13 +999,13 @@ def _matches(
         clock, end = local.strftime("%H:%M"), row["end_time"]
         return target <= clock < end if target < end else clock >= target or clock < end
     if source == "entity":
-        value, _ = _condition_value(hass, row, now)
+        value, _ = _condition_value(hass, row, now, issues)
         if value is not None and not row.get("attribute"):
             value = input_state(value, polarities.get(row["entity"], True))
         if isinstance(value, bool):
             value = "true" if value else "false"
     elif source == "calculation":
-        value = _calculate_condition(hass, row, now)
+        value = _calculate_condition(hass, row, now, issues)
     elif source == "price":
         value = price
     elif source == "time":
@@ -960,7 +1016,12 @@ def _matches(
         source == "entity"
         and (row["op"] not in ("eq", "ne") or not isinstance(target, str))
     ):
+        original = value
         value, target = _finite(value), _finite(target)
+        if source == "entity" and original is not None and value is None:
+            _condition_issue(issues, "rule_input_invalid", row["entity"])
+        elif source == "price" and value is None:
+            _condition_issue(issues, "rule_price_unavailable")
     elif source == "entity" and value is not None:
         numeric_state = row.get("attribute") or row["entity"].split(".", 1)[0] in (
             "sensor",

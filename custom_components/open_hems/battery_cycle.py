@@ -192,13 +192,19 @@ class BatteryCycle:
         )
         selected = {rule["action"]: rule for rule, reason in plan if reason is None}
         self.profile = self.profile_rule = self.confirmed_watts = None
-        self.mode_rule = None
-        if self.enabled:
-            mode = self._cycle_mode(now, block_priority, grid_block, pv_config)
-        elif rule := selected.get("mode"):
+        previous_rule, self.mode_rule = self.mode_rule, None
+        if rule := selected.get("mode"):
+            if self.enabled:
+                if previous_rule is None or pv_config is not None:
+                    self.state.stable = SustainedCondition()
+                if pv_config is not None:
+                    self.config = pv_config
+                self.surplus = None
             self.mode_rule = rule["name"]
             mode = rule["target"]
             self.status = f"battery_mode_{mode}"
+        elif self.enabled:
+            mode = self._cycle_mode(now, block_priority, grid_block, pv_config)
         else:
             reason = grid_block or next(
                 (

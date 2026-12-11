@@ -68,6 +68,16 @@ const reasonLabels = {
   device_rule_disabled: "Regel deaktiviert", device_rule_no_match: "Bedingungen nicht erfüllt",
   device_rule_priority: "Eine andere Regel hat Vorrang", device_rule_matches: "Bedingungen erfüllt",
   battery_cycle_priority: "Die PV-Batteriesteuerung hat Vorrang",
+  battery_cycle_selected: "Der Batteriezyklus steuert die Betriebsart",
+  battery_rule_priority: "Eine höhere Batterieregel steuert die Betriebsart",
+  battery_rule_outside_time: "Ausserhalb des eingestellten Zeitfensters",
+  rule_inputs_invalid: "Bedingung konnte nicht ausgewertet werden",
+  rule_input_stale: "Letzte Meldung ist älter als das erlaubte Meldealter",
+  rule_input_unavailable: "Entität nicht verfügbar",
+  rule_input_invalid: "Wert fehlt oder ist ungültig",
+  rule_unit_mismatch: "Einheiten passen für die Berechnung nicht zusammen",
+  rule_division_zero: "Division durch null",
+  rule_price_unavailable: "Aktueller Strompreis fehlt",
 };
 
 function el(tag, value, className) {
@@ -85,8 +95,9 @@ function finiteNumber(value) {
 }
 
 function priorityAfterMove(rows, to, batteryPriority) {
-  const priorities = rows.map(({rule, bucket}) => rule.priority ?? (bucket === "permissions" ? rulePriorityLimit : 0));
-  const ceiling = (priorities[to - 1] ?? rulePriorityLimit + 1) - 1;
+  const priorities = rows.map(row => row.priority);
+  const highest = row => rulePriorityLimit + (row.bucket === "battery_cycle" ? 1 : 0);
+  const ceiling = Math.min(highest(rows[to]), (priorities[to - 1] ?? Infinity) - 1);
   const floor = (priorities[to + 1] ?? -rulePriorityLimit - 1) + 1;
   if (floor <= ceiling) {
     priorities[to] = Math.max(floor, Math.min(ceiling, priorities[to]));
@@ -109,7 +120,8 @@ function priorityAfterMove(rows, to, batteryPriority) {
       [0, batteryPriority].some(level => (value >= level) !== (priorities[i] >= level));
     return total + Math.abs(value - priorities[i]) + (shiftsPermission ? rulePriorityLimit : 0);
   }, 0);
-  const valid = [above, below].filter(values => values[0] <= rulePriorityLimit && values.at(-1) >= -rulePriorityLimit);
+  const valid = [above, below].filter(values =>
+    values.every((value, index) => value <= highest(rows[index]) && value >= -rulePriorityLimit));
   return valid.sort((a, b) => change(a) - change(b))[0];
 }
 
@@ -189,7 +201,6 @@ const style = `
   .rule-item { position: relative; margin: 8px 0; }
   .rule-item details { margin: 0; border: 1px solid var(--hems-line); border-radius: var(--ha-border-radius-md, 8px); }
   .rule-item summary { padding: 9px 100px 9px 52px; min-height: 30px; line-height: 1.35; overflow-wrap: anywhere; }
-  .rule-item:has(details[data-rule-key="battery-cycle"]) summary { padding-inline: 12px; }
   .rule-item summary small { display: block; margin-inline-start: 1em; }
   .rule-body { padding: 0 12px 12px; }
   .rule-grip, .rule-arrows { position: absolute; inset-block-start: 7px; }
@@ -225,8 +236,8 @@ export class OpenHemsSettings extends HTMLElement {
     for (const picker of this.content.querySelectorAll("ha-entity-picker")) {
       if ("hass" in picker) picker.hass = this.hass;
     }
-    this.updateConditionValues();
     this.entries = context.entries;
+    this.updateConditionValues();
     if (!this.entry && this.entries.length) this.open(this.entries[0].entry);
   }
 
@@ -703,7 +714,7 @@ export class OpenHemsSettings extends HTMLElement {
   }
 
   rules() {
-    if (this.config.flat_rules_supported !== true) {
+    if (this.config.battery_rule_priorities_supported !== true) {
       return [el("p", "Für den neuen Regeleditor muss die aktuelle Open-HEMS-Version laufen. Starte Home Assistant nach der Aktualisierung vollständig neu.")];
     }
     const result = el("div");
@@ -713,6 +724,15 @@ export class OpenHemsSettings extends HTMLElement {
       return [...rows].sort((a, b) => b.priority - a.priority).map(row => {
         const preview = el("div");
         preview.append(el("p", row.name + " · " + (states[row.action] || row.action) + " · " + (reasonLabels[row.reason] || row.reason)));
+        if (row.overridden_by) preview.append(el("small", row.overridden_by));
+        if (row.condition_issues?.length) {
+          const issues = el("ul");
+          issues.append(...row.condition_issues.map(issue => {
+            const entity = this.hass?.states?.[issue.entity]?.attributes?.friendly_name || issue.entity;
+            return el("li", [entity, reasonLabels[issue.reason]].filter(Boolean).join(" · "));
+          }));
+          preview.append(issues);
+        }
         if (row.battery_target) {
           const target = row.battery_watts != null ? `${row.battery_target} · ${row.battery_watts} W` : batteryModes.find(([key]) => key === row.battery_target)?.[1] || row.battery_target;
           preview.append(el("small", target));
@@ -727,20 +747,7 @@ export class OpenHemsSettings extends HTMLElement {
     }));
     const rows = this.ruleRows();
     const list = el("div");
-    const cycle = this.work.battery_cycle;
-    if (cycle.enabled) {
-      const automatic = el("article", null, "rule-item");
-      const details = this.advanced("Batteriezyklus nach Ladezustand",
-        el("p", `Laden bis ${cycle.upper_soc ?? 80} %, Entladen bis ${cycle.lower_soc ?? 35} %`, "rule-body"));
-      details.dataset.ruleKey = "battery-cycle";
-      details.open = this.openRules.has(details.dataset.ruleKey);
-      details.firstChild.append(el("small", "Automatisch · Oberste Priorität für die Betriebsart"));
-      automatic.append(details);
-      list.append(automatic);
-    }
-    const sortable = el("div");
-    sortable.append(...rows.map((row, index) => this.ruleCard(rows, row, index, sortable)));
-    list.append(sortable);
+    list.append(...rows.map((row, index) => this.ruleCard(rows, row, index, list)));
     const choice = {kind: "rules"};
     return [
       el("p", "Ziehe Regeln am Griff nach oben oder unten. Weiter oben hat eine Regel Vorrang. Die Pfeile verschieben sie um eine Position."),
@@ -753,11 +760,17 @@ export class OpenHemsSettings extends HTMLElement {
   }
 
   ruleRows() {
-    return ruleBuckets.flatMap(bucket => this.work[bucket].map(rule => ({
+    const rows = ruleBuckets.flatMap(bucket => this.work[bucket].map(rule => ({
       bucket, rule, key: bucket + ":" + rule.id,
       priority: rule.priority ?? (bucket === "permissions" ? rulePriorityLimit : 0),
       tie: bucket === "permissions" ? 2 : bucket === "rules" && rule.action === "off" ? 1 : 0,
-    }))).sort((a, b) => b.priority - a.priority || b.tie - a.tie);
+    })));
+    const cycle = this.work.battery_cycle;
+    if (cycle.enabled) rows.push({
+      bucket: "battery_cycle", rule: cycle, key: "battery-cycle",
+      priority: cycle.rule_priority ?? rulePriorityLimit + 1, tie: 3,
+    });
+    return rows.sort((a, b) => b.priority - a.priority || b.tie - a.tie);
   }
 
   addRule(kind) {
@@ -783,8 +796,9 @@ export class OpenHemsSettings extends HTMLElement {
     const {bucket, rule, key} = row;
     const card = el("article", null, "rule-item");
     const kind = bucket === "battery_rules" ? "battery_" + rule.action : bucket;
-    const name = rule.name || "Neue Regel";
-    const type = ruleTypes.find(([value]) => value === kind)[1];
+    const automatic = bucket === "battery_cycle";
+    const name = automatic ? "Batteriezyklus nach Ladezustand" : rule.name || "Neue Regel";
+    const type = automatic ? "Automatische Batterie-Betriebsart" : ruleTypes.find(([value]) => value === kind)[1];
     const title = el("span", name);
     const subtitle = el("small", type + (rule.enabled ? "" : " · Deaktiviert"));
     const details = el("details");
@@ -795,6 +809,10 @@ export class OpenHemsSettings extends HTMLElement {
     const body = el("div", null, "rule-body");
     const build = () => {
       if (!details.open || body.childNodes.length) return;
+      if (automatic) {
+        body.append(el("p", `Laden bis ${rule.upper_soc ?? 80} %, Entladen bis ${rule.lower_soc ?? 35} %`));
+        return;
+      }
       body.append(this.fields(
         this.field("Regelname", rule, "name", "text", {after: value => { title.textContent = value || "Neue Regel"; }}),
         this.field("Regel aktiv", rule, "enabled", "checkbox", {after: enabled => { subtitle.textContent = type + (enabled ? "" : " · Deaktiviert"); }}),
@@ -832,7 +850,8 @@ export class OpenHemsSettings extends HTMLElement {
     const priorities = priorityAfterMove(reordered, to, this.work.battery_cycle.priority ?? 0);
     if (!priorities) return;
     for (const [index, row] of reordered.entries()) {
-      if (row.priority !== priorities[index]) row.rule.priority = priorities[index];
+      if (row.priority === priorities[index]) continue;
+      row.rule[row.bucket === "battery_cycle" ? "rule_priority" : "priority"] = priorities[index];
     }
     this.changed();
     this.render();
@@ -964,7 +983,7 @@ export class OpenHemsSettings extends HTMLElement {
   conditionEditor(list, condition, removable) {
     const source = condition.source;
     const fields = [this.field("Quelle", condition, "source", conditionSources, {render: true, after: next => {
-      for (const key of ["entity", "attribute", "end_time", "calculation", "operands"]) delete condition[key];
+      for (const key of ["entity", "attribute", "max_age", "end_time", "calculation", "operands"]) delete condition[key];
       condition.op = "eq";
       condition.value = {window: "on", time: "00:00", time_range: "00:00", weekday: []}[next] ?? "";
       if (next === "calculation") {
@@ -993,14 +1012,22 @@ export class OpenHemsSettings extends HTMLElement {
   }
 
   conditionEntity(operand) {
-    const entity = this.field("Entität", operand, "entity", "entity", {domains: [], render: true, after: () => { delete operand.attribute; }});
+    const entity = this.field("Entität", operand, "entity", "entity", {domains: [], render: true, after: () => {
+      delete operand.attribute;
+      delete operand.max_age;
+    }});
     if (!operand.entity) return entity;
     const attributes = this.hass?.states?.[operand.entity]?.attributes || {};
     const keys = new Set(Object.keys(attributes).filter(key => ["number", "string", "boolean"].includes(typeof attributes[key])));
     if (operand.attribute) keys.add(operand.attribute);
     const attribute = this.field("Wertquelle", operand, "attribute", [["", "Zustand der Entität"], ...[...keys].sort().map(key => [key, key])],
       {after: () => this.updateConditionValues()});
-    return this.fields(entity, attribute);
+    const maxAge = this.defaultConditionAge(operand.entity);
+    const age = this.field("Maximales Meldealter (s)", operand, "max_age", "number", {
+      min: 1, max: 86400, after: () => this.updateConditionValues(),
+    });
+    if (maxAge != null) age.querySelector("input").placeholder = maxAge;
+    return this.fields(entity, attribute, age);
   }
 
   calculationEditor(condition) {
@@ -1026,6 +1053,23 @@ export class OpenHemsSettings extends HTMLElement {
     return node;
   }
 
+  defaultConditionAge(entity) {
+    if (!entity.startsWith("sensor.")) return null;
+    return this.config.rule_forecast_entities?.includes(entity)
+      ? this.config.rule_forecast_age_seconds : this.config.rule_sample_age_seconds;
+  }
+
+  reportedConditionAt(entity, state) {
+    const reported = Date.parse(state.last_reported);
+    if (Number.isFinite(reported)) return reported;
+    const entry = this.entries?.find(value => value.entry === this.entry);
+    const point = Object.values(entry?.groups ?? {}).flat().find(row => row.entity === entity);
+    const fromOverview = Date.parse(point?.reported_at);
+    const updated = Date.parse(state.last_updated);
+    return Number.isFinite(fromOverview) && Number.isFinite(updated)
+      ? Math.max(fromOverview, updated) : fromOverview;
+  }
+
   currentConditionValue(row) {
     if (!row.entity) return {status: "Entität auswählen"};
     const state = this.hass?.states?.[row.entity];
@@ -1033,9 +1077,9 @@ export class OpenHemsSettings extends HTMLElement {
     const value = row.attribute ? state.attributes?.[row.attribute] : state.state;
     const unit = row.attribute ? "" : state.attributes?.unit_of_measurement || "";
     if (!["number", "string", "boolean"].includes(typeof value)) return {status: "Wert fehlt"};
-    const maxAge = row.max_age ?? (row.entity.startsWith("sensor.") ? this.config.rule_sample_age_seconds : null);
-    const age = (Date.now() - Date.parse(state.last_reported)) / 1000;
-    return {value, unit, stale: maxAge != null && (age > maxAge || age < 0)};
+    const maxAge = row.max_age ?? this.defaultConditionAge(row.entity);
+    const age = (Date.now() - this.reportedConditionAt(row.entity, state)) / 1000;
+    return {value, unit, stale: maxAge != null && age > maxAge};
   }
 
   updateConditionValues() {

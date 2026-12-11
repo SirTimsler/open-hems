@@ -13,6 +13,7 @@ from aiohttp import ClientError
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .config_flow import (
@@ -21,10 +22,10 @@ from .config_flow import (
     _load_options_error,
     pv_sources_error,
 )
-from .const import CONF_PV_POWER, DOMAIN, MAX_SAMPLE_AGE
+from .const import CONF_PV_POWER, DOMAIN, MAX_FORECAST_AGE, MAX_SAMPLE_AGE
 from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX
 from .readings import pv_sources
-from .solar_forecast import SolarForecast, forecast_entries
+from .solar_forecast import FORECAST_SOLAR, SolarForecast, forecast_entries
 from .tariff_source import async_fetch_prices
 from .workspace import (
     CALCULATION_UNITS,
@@ -82,6 +83,15 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
         "forecast_solar_entries": forecast_entries(hass) if hass else [],
         "battery_rules_supported": True,
         "flat_rules_supported": True,
+        "battery_rule_priorities_supported": True,
+        "rule_forecast_age_seconds": MAX_FORECAST_AGE.total_seconds(),
+        "rule_forecast_entities": [
+            item.entity_id
+            for item in er.async_get(hass).entities.values()
+            if item.domain == "sensor" and item.platform == FORECAST_SOLAR
+        ]
+        if hass
+        else [],
         "rule_calculation_units": CALCULATION_UNITS,
         "rule_sample_age_seconds": MAX_SAMPLE_AGE.total_seconds(),
     }

@@ -1801,6 +1801,109 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             await tick(6)
             self.assertEqual(calls[-1], "automatic")
 
+    async def test_higher_battery_mode_rule_temporarily_overrides_cycle(self):
+        entry = await self.add_open_hems()
+        mode, grid_charge, soc = (
+            "select.fronius_mode",
+            "switch.grid_charge",
+            "sensor.soc",
+        )
+        forecast = (
+            entity_registry.async_get(self.hass)
+            .async_get_or_create("sensor", "forecast_solar", "roof_south_tomorrow")
+            .entity_id
+        )
+        modes = ["automatic", "hold", "charge_only", "discharge_only"]
+        self.hass.states.async_set(mode, "charge_only", {"options": modes})
+        self.hass.states.async_set(grid_charge, "off")
+        self.hass.states.async_set(soc, 40, {"unit_of_measurement": "%"})
+        self.hass.states.async_set(forecast, 5.021, {"unit_of_measurement": "kWh"})
+
+        @callback
+        def select(call):
+            self.hass.states.async_set(mode, call.data["option"], {"options": modes})
+
+        self.hass.services.async_register("select", "select_option", select)
+        draft = _snapshot(entry, self.hass)
+        self.assertIn(forecast, draft["rule_forecast_entities"])
+        self.assertTrue(draft["battery_rule_priorities_supported"])
+        draft["data"]["battery_soc_entity"] = soc
+        draft["options"]["workspace"] = {
+            "battery_cycle": {
+                "enabled": True,
+                "mode_entity": mode,
+                "grid_charge_switch": grid_charge,
+                "pv_release": "none",
+                "rule_priority": 5,
+            },
+            "battery_rules": [
+                {
+                    "id": "tomorrow",
+                    "name": "Gute Prognose",
+                    "enabled": True,
+                    "action": "mode",
+                    "target": "automatic",
+                    "priority": 10,
+                    "start_time": "22:00",
+                    "end_time": "06:00",
+                    "conditions": [
+                        {
+                            "source": "entity",
+                            "entity": forecast,
+                            "op": "ge",
+                            "value": 3,
+                        }
+                    ],
+                }
+            ],
+        }
+        core, options = _validated(entry, draft, [], self.hass)
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        load = self.hass.data[DOMAIN][entry.entry_id].load
+        cycle = load.battery_cycle
+
+        async def tick(hour, block_priority=-10002, grid_block=None):
+            local = datetime(2026, 12, 12, hour, 35, tzinfo=ZoneInfo("Europe/Zurich"))
+            now = dt_util.utcnow()
+            with patch.object(dt_util, "as_local", return_value=local):
+                preview = load.preview(load.workspace, options, now)
+                cycle.update(now, block_priority=block_priority, grid_block=grid_block)
+            if cycle._task:
+                await cycle._task
+            return {row["name"]: row for row in preview}
+
+        preview = await tick(0)
+        self.assertEqual(preview["Gute Prognose"]["action"], "battery_mode")
+        self.assertEqual(
+            preview["Batteriezyklus nach Ladezustand"]["overridden_by"], "Gute Prognose"
+        )
+        self.assertEqual(cycle.mode_rule, "Gute Prognose")
+        self.assertEqual(self.hass.states.get(mode).state, "automatic")
+
+        await tick(0, block_priority=0)
+        self.assertIsNone(cycle.mode_rule)
+        self.assertEqual(self.hass.states.get(mode).state, "hold")
+        await tick(0, grid_block="service_overload")
+        self.assertIsNone(cycle.mode_rule)
+
+        preview = await tick(6)
+        self.assertEqual(
+            preview["Gute Prognose"]["reason"], "battery_rule_outside_time"
+        )
+        self.assertEqual(self.hass.states.get(mode).state, "charge_only")
+        self.assertIsNone(cycle.mode_rule)
+
+        self.hass.states.async_set(forecast, "unavailable")
+        preview = await tick(0)
+        self.assertEqual(
+            preview["Gute Prognose"]["condition_issues"],
+            [
+                {"entity": forecast, "reason": "rule_input_unavailable"},
+            ],
+        )
+        self.assertIsNone(cycle.mode_rule)
+
     async def test_saving_pv_thresholds_while_charging_rechecks_without_reload(self):
         self.set_measurements(grid=-0.5)
         pv_unit = {"unit_of_measurement": "W"}

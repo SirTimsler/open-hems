@@ -599,32 +599,48 @@ class LoadController:
             )
         cycle = config.get("battery_cycle", {})
         grid_block = self._device_grid_block(amps, amps, grid["fuse_a"])
+        diagnostics = {}
+        battery_plan = list(
+            plan_battery_rules(
+                self.hass,
+                config,
+                now,
+                price=price,
+                window=window,
+                block_priority=block_priority,
+                grid_block=grid_block,
+                diagnostics=diagnostics,
+            )
+        )
         if cycle.get("enabled"):
+            mode_rule = next(
+                (
+                    rule["name"]
+                    for rule, reason in battery_plan
+                    if rule["action"] == "mode" and reason is None
+                ),
+                None,
+            )
             plan.append(
                 {
                     "name": "Batteriezyklus nach Ladezustand",
-                    "action": "battery_cycle",
+                    "action": "blocked" if mode_rule else "battery_cycle",
                     "reason": grid_block
                     or (
                         "input_permission"
                         if cycle["priority"] <= block_priority
-                        else "battery_cycle_priority"
+                        else "battery_rule_priority"
+                        if mode_rule
+                        else "battery_cycle_selected"
                     ),
-                    "priority": AUTOMATIC_BATTERY_PRIORITY,
+                    "priority": cycle.get("rule_priority", AUTOMATIC_BATTERY_PRIORITY),
+                    "overridden_by": mode_rule,
                 }
             )
         profiles = {
             profile["id"]: profile for profile in cycle.get("discharge_profiles", ())
         }
-        for rule, reason in plan_battery_rules(
-            self.hass,
-            config,
-            now,
-            price=price,
-            window=window,
-            block_priority=block_priority,
-            grid_block=grid_block,
-        ):
+        for rule, reason in battery_plan:
             profile = (
                 profiles.get(rule["target"]) if rule["action"] == "profile" else None
             )
@@ -638,6 +654,7 @@ class LoadController:
                     if profile is None
                     else profile["name"],
                     "battery_watts": profile["watts"] if profile else None,
+                    "condition_issues": diagnostics.get(rule["id"], []),
                 }
             )
         plan.extend(

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.1
+
+- Allow higher-priority battery mode rules to temporarily take over from the state-of-charge cycle.
+- Apply the forecast freshness window to Forecast.Solar readings in rules and support a configurable maximum age per condition input.
+- Distinguish closed battery-rule time windows, unmet conditions and unavailable or stale inputs in the preview.
+
 ## 0.11.0
 
 - Put load, device, battery and input permission rules in one list with drag and arrow controls for priority.
