@@ -65,6 +65,8 @@ Wenn mehrere Geräteabläufe dieselbe Entität oder dasselbe in Home Assistant r
 
 ## Batterieregeln und Entladeprofile
 
+Starte Home Assistant nach einem Update der Integration vollständig neu und öffne danach Open HEMS erneut. So lädt Home Assistant auch die neue Unterstützung für Batterieregeln im Hintergrund.
+
 1. Lege unter **Batterie → Entladeprofile** ein Profil an, zum Beispiel **Grundverbrauch** mit **300 W**.
 2. Füge unter **Regeln → Batterieregeln** eine Regel mit der Aktion **Entladeprofil** hinzu und wähle das Profil aus. **Von 22:00 bis 06:00** läuft über Mitternacht. Optional kannst du weitere Bedingungen hinzufügen, etwa ob die Wärmepumpe läuft. Die höchste Priorität gewinnt. Bei Gleichstand gilt der erste Eintrag.
 3. Der **Batteriezyklus nach Ladezustand** erscheint automatisch in **Regeln**, sobald die PV-Batteriesteuerung aktiviert ist. Er entscheidet mit höchster Priorität über die Betriebsart. Seine Prioritätsgrenze für Eingangsfreigaben lässt sich in dieser Zeile einstellen. Separate Regeln mit der Aktion **Betriebsart** können übernehmen, wenn der automatische Zyklus deaktiviert ist. Endet eine solche Betriebsartregel ohne Nachfolger, gibt Open HEMS die Batterie an die Fronius-Automatik zurück.

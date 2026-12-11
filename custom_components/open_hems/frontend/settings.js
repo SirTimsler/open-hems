@@ -21,6 +21,7 @@ const deviceActions = {
   press: ["button", "Taste auslösen"],
 };
 const batteryModes = [["automatic", "Automatik"], ["hold", "Halten"], ["charge_only", "Nur Laden"], ["discharge_only", "Nur Entladen"]];
+const batteryRulesUnavailable = "Der laufende Open-HEMS-Stand unterstützt Batterieregeln hier noch nicht. Aktualisiere Open HEMS und starte Home Assistant vollständig neu.";
 const days = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
 const fallbackWarning = "Die Aussenleiter von Netz-Messpunkten, Verbraucher-Messpunkten und Sollwerten müssen physisch übereinstimmen. L1 muss an allen Geräten derselbe Aussenleiter sein, ebenso L2 und L3.";
 const labels = {
@@ -674,6 +675,9 @@ export class OpenHemsSettings extends HTMLElement {
   }
 
   batteryRules() {
+    if (this.config.battery_rules_supported !== true) {
+      return this.box("Batterieregeln", el("p", batteryRulesUnavailable));
+    }
     const cycle = this.work.battery_cycle;
     const profiles = cycle.discharge_profiles || [];
     const automatic = cycle.enabled ? [this.box("Batteriezyklus nach Ladezustand",
@@ -811,13 +815,16 @@ export class OpenHemsSettings extends HTMLElement {
         ), el("p", "Die Wattwerte sind Startschwellen. Ordne unter Messungen die PV-Leistung und für den Überschuss zusätzlich die Netz- und Batterieleistung zu.")]
           : [el("p", "Der Wechselrichter lädt in der Ladephase, sobald PV-Energie verfügbar ist. Als Messwert für den Zyklus genügt der Ladezustand.")]),
       ),
-      this.box("Entladeprofile",
+      this.config.battery_rules_supported === true ? this.box("Entladeprofile",
         el("p", "Lege maximale Entladeleistungen fest. Wann ein Profil gilt, legst du unter Regeln fest."),
         ...(cycle.discharge_profiles || []).map(profile => this.box(profile.name || "Neues Entladeprofil", this.fields(
           this.field("Profilname", profile, "name"),
           this.field("Maximale Entladeleistung (W)", profile, "watts", "number", {min: 1}),
         ), this.removeButton(cycle.discharge_profiles, profile, "Entladeprofil entfernen"))),
         this.button("Entladeprofil hinzufügen", () => this.add(cycle.discharge_profiles ||= [], {name: ""})),
+      ) : this.box("Entladeprofile",
+        el("p", batteryRulesUnavailable),
+        this.field("Prioritätsgrenze für Eingangsfreigaben", cycle, "priority", "number", {default: 0, min: -10000, max: 10000, step: 1}),
       ),
     ];
   }

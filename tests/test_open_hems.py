@@ -30,7 +30,12 @@ from custom_components.open_hems.overview import (
     overview_snapshot,
     websocket_overview,
 )
-from custom_components.open_hems.settings import _snapshot, _validated, websocket_save
+from custom_components.open_hems.settings import (
+    _snapshot,
+    _validated,
+    websocket_get,
+    websocket_save,
+)
 from custom_components.open_hems.tariff_source import TariffSource
 from custom_components.open_hems.workspace import blocked_priority, decide, weekly_slots
 
@@ -1665,7 +1670,10 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
 
         self.hass.services.async_register("select", "select_option", select)
         self.hass.services.async_register("number", "set_value", set_limit)
-        draft = _snapshot(entry)
+        connection = MagicMock()
+        unwrap(websocket_get)(self.hass, connection, {"id": 1, "entry": entry.entry_id})
+        draft = connection.send_result.call_args.args[1]
+        self.assertTrue(draft["battery_rules_supported"])
         draft["data"]["battery_soc_entity"] = soc
         draft["options"] = {
             "workspace": {
@@ -1713,9 +1721,23 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 ],
             }
         }
-        core, settings = _validated(entry, draft, [])
-        self.hass.config_entries.async_update_entry(entry, data=core, options=settings)
-        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        await unwrap(websocket_save)(
+            self.hass,
+            connection,
+            {
+                "id": 2,
+                "entry": entry.entry_id,
+                "revision": draft["revision"],
+                "configuration": {"data": draft["data"], "options": draft["options"]},
+                "confirmations": [],
+            },
+        )
+        connection.send_error.assert_not_called()
+        saved = connection.send_result.call_args.args[1]
+        self.assertTrue(saved["battery_rules_supported"])
+        self.assertEqual(
+            saved["options"]["workspace"]["battery_rules"][2]["target"], "hold"
+        )
         coordinator = self.hass.data[DOMAIN][entry.entry_id]
         load = coordinator.load
         cycle = load.battery_cycle

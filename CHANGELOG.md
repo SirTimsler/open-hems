@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.1
+
+- Show an update and restart message when the running backend does not yet support battery rules or discharge profiles.
+
 ## 0.10.0
 
 - Add named battery discharge caps and battery rules with priority and overnight windows. The automatic SoC cycle is listed as the highest-priority mode rule.

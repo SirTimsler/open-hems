@@ -79,6 +79,7 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
         "options": deepcopy(dict(entry.options)),
         "phase_warning": PHASE_WARNING,
         "forecast_solar_entries": forecast_entries(hass) if hass else [],
+        "battery_rules_supported": True,
     }
 
 
