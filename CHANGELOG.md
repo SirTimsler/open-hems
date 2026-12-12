@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.4
+
+- Choose the battery operating mode after the cycle reaches the upper state-of-charge threshold. New cycles default to Automatic.
+
 ## 0.11.3
 
 - Show active load rules, device sequences, input blocks and battery rules in a dedicated overview card.

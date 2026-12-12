@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
 _POWER_MAX_AGE = timedelta(seconds=30)
 _RETRY_INTERVAL = timedelta(seconds=30)
-_REQUIRED_MODES = {"charge_only", "discharge_only", "hold"}
+_REQUIRED_MODES = {"charge_only", "hold"}
 
 
 def fronius_profile_entities(hass, selector) -> tuple[str | None, str | None]:
@@ -88,7 +88,12 @@ class CycleState:
             self.stable.progress(False, now, 1, 1)
             if blocked or soc is None:
                 return "hold", blocked or "battery_missing_measurement"
-            return "discharge_only", "battery_discharging"
+            mode = config.get("after_upper_soc_mode", "discharge_only")
+            return mode, (
+                "battery_discharging"
+                if mode == "discharge_only"
+                else f"battery_mode_{mode}"
+            )
 
         checks = [
             None if value is None else value >= config[key]
@@ -174,7 +179,7 @@ class BatteryCycle:
         grid_block: str | None,
         price: float | None = None,
         window: bool = False,
-        pv_config: dict | None = None,
+        cycle_config: dict | None = None,
     ) -> None:
         if not self.active:
             return
@@ -195,16 +200,16 @@ class BatteryCycle:
         previous_rule, self.mode_rule = self.mode_rule, None
         if rule := selected.get("mode"):
             if self.enabled:
-                if previous_rule is None or pv_config is not None:
+                if previous_rule is None or cycle_config is not None:
                     self.state.stable = SustainedCondition()
-                if pv_config is not None:
-                    self.config = pv_config
+                if cycle_config is not None:
+                    self.config = cycle_config
                 self.surplus = None
             self.mode_rule = rule["name"]
             mode = rule["target"]
             self.status = f"battery_mode_{mode}"
         elif self.enabled:
-            mode = self._cycle_mode(now, block_priority, grid_block, pv_config)
+            mode = self._cycle_mode(now, block_priority, grid_block, cycle_config)
         else:
             reason = grid_block or next(
                 (
@@ -225,7 +230,14 @@ class BatteryCycle:
             )
             self.profile_rule = rule["name"]
         self.command_status = None
-        change = self._next_change(mode, now, self.profile)
+        change = self._next_change(
+            mode,
+            now,
+            self.profile,
+            cycle_automatic=mode == "automatic"
+            and self.enabled
+            and self.mode_rule is None,
+        )
         if self._task is not None and not self._task.done():
             self.command_status = "battery_applying"
             return
@@ -241,11 +253,11 @@ class BatteryCycle:
                 self.controller.hass, self._apply(change), "Open HEMS battery cycle"
             )
 
-    def _cycle_mode(self, now, block_priority, grid_block, pv_config):
+    def _cycle_mode(self, now, block_priority, grid_block, cycle_config):
         hass = self.controller.hass
         core = self.entry.data
         keep_charging = False
-        if pv_config is not None:
+        if cycle_config is not None:
             last_sample = self.state.stable.last_sample
             keep_charging = (
                 self.status == "battery_charging"
@@ -253,7 +265,7 @@ class BatteryCycle:
                 and last_sample is not None
                 and 0 <= now.timestamp() - last_sample <= DEFAULT_UPDATE_INTERVAL * 3
             )
-            self.config = pv_config
+            self.config = cycle_config
             self.state.stable = SustainedCondition()
         soc = number(
             reading(hass, core.get(CONF_BATTERY_SOC), now),
@@ -307,27 +319,34 @@ class BatteryCycle:
     def _signed(value, positive):
         return -value if value is not None and not positive else value
 
-    def _next_change(self, mode: str, now=None, profile=None) -> tuple | None:
+    def _next_change(
+        self, mode: str, now=None, profile=None, *, cycle_automatic=False
+    ) -> tuple | None:
         hass = self.controller.hass
         selector = hass.states.get(self.mode)
         if selector is None or selector.state == "unavailable":
             self.command_status = "battery_controls_unavailable"
             return None
         options = selector.attributes.get("options", ())
-        if not isinstance(options, (list, tuple)) or not (
-            _REQUIRED_MODES | {mode}
-        ) <= set(options):
+        if not isinstance(options, (list, tuple)) or "hold" not in options:
             self.command_status = "battery_controls_unavailable"
             return None
+        if not (_REQUIRED_MODES | {mode}) <= set(options):
+            self.command_status = "battery_controls_unavailable"
+            return (
+                (self.mode, "select_option", "hold")
+                if selector.state != "hold"
+                else None
+            )
 
-        if mode == "charge_only":
+        if mode == "charge_only" or cycle_automatic:
             grid_charge = hass.states.get(self.grid_charge)
             if grid_charge is None or grid_charge.state not in {"off", "on"}:
                 self.status = "battery_grid_charge_unavailable"
                 mode = "hold"
             elif grid_charge.state == "on":
                 # Suspend any active charging before removing the grid
-                # permission. Enable charging only after it is confirmed off.
+                # permission. Resume only after it is confirmed off.
                 self.status = "battery_disabling_grid_charge"
                 if selector.state == "hold":
                     return self.grid_charge, "turn_off", None

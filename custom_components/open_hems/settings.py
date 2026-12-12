@@ -41,7 +41,8 @@ _READ = "open_hems/settings"
 _SAVE = "open_hems/settings/save"
 _PREVIEW = "open_hems/settings/preview"
 _API_TEST = "open_hems/settings/test_tariff"
-_BATTERY_PV_SETTINGS = {
+_BATTERY_CONTROL_SETTINGS = {
+    "after_upper_soc_mode",
     "pv_release",
     "min_pv_w",
     "min_surplus_w",
@@ -82,6 +83,7 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
         "phase_warning": PHASE_WARNING,
         "forecast_solar_entries": forecast_entries(hass) if hass else [],
         "battery_rules_supported": True,
+        "battery_after_upper_soc_supported": True,
         "flat_rules_supported": True,
         "battery_rule_priorities_supported": True,
         "rule_forecast_age_seconds": MAX_FORECAST_AGE.total_seconds(),
@@ -97,7 +99,7 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
     }
 
 
-def _only_battery_pv_changed(previous: dict, updated: dict) -> bool:
+def _only_battery_control_changed(previous: dict, updated: dict) -> bool:
     old_workspace = previous.get(WORKSPACE, {})
     old_cycle = old_workspace.get("battery_cycle", {})
     if not old_cycle.get("enabled"):
@@ -106,10 +108,10 @@ def _only_battery_pv_changed(previous: dict, updated: dict) -> bool:
     expected_cycle = {
         key: value
         for key, value in old_cycle.items()
-        if key not in _BATTERY_PV_SETTINGS
+        if key not in _BATTERY_CONTROL_SETTINGS
     }
     expected_cycle.update(
-        (key, new_cycle[key]) for key in new_cycle.keys() & _BATTERY_PV_SETTINGS
+        (key, new_cycle[key]) for key in new_cycle.keys() & _BATTERY_CONTROL_SETTINGS
     )
     return updated == {
         **previous,
@@ -169,7 +171,35 @@ def _validated(
             raise vol.Invalid(
                 "PV-Prognosen: Dieselbe Entität ist in mehreren Quellen enthalten"
             )
-    validate_battery_sources(workspace["battery_cycle"], core)
+    old = entry.options.get(WORKSPACE, {})
+    cycle = workspace["battery_cycle"]
+    previous_cycle = old.get("battery_cycle", {})
+    if cycle["enabled"]:
+        selector = hass.states.get(cycle["mode_entity"]) if hass else None
+        supported = selector.attributes.get("options") if selector else None
+        known_options = isinstance(supported, (list, tuple)) and bool(supported)
+        new_cycle = not previous_cycle.get("enabled")
+        if new_cycle:
+            default_mode = (
+                "discharge_only"
+                if known_options and "automatic" not in supported
+                else "automatic"
+            )
+            cycle.setdefault("after_upper_soc_mode", default_mode)
+        if (
+            known_options
+            and (mode := cycle.get("after_upper_soc_mode"))
+            and mode not in supported
+            and (
+                new_cycle
+                or mode != previous_cycle.get("after_upper_soc_mode")
+                or cycle["mode_entity"] != previous_cycle.get("mode_entity")
+            )
+        ):
+            raise vol.Invalid(
+                "Batterie: Die gewählte Betriebsart nach der Ladegrenze wird vom Betriebsart-Selektor nicht angeboten."
+            )
+    validate_battery_sources(cycle, core)
     tariff = options[TARIFF]
     mode = workspace["tariff_mode"]
     if mode in ("weekly", "off", "sensor"):
@@ -191,7 +221,6 @@ def _validated(
             "Stromtarife: Tarifsteuerung der Verbraucher oder der Ladestation zuerst deaktivieren"
         )
 
-    old = entry.options.get(WORKSPACE, {})
     old_loads = {load["id"]: load for load in old.get("loads", [])}
     for load in workspace["loads"]:
         if load["mode"] != "asymmetric":
@@ -278,8 +307,8 @@ async def websocket_save(
         if (
             changed
             and core == previous_data
-            and _only_battery_pv_changed(previous_options, options)
-            and await coordinator.load.async_apply_battery_pv_config(
+            and _only_battery_control_changed(previous_options, options)
+            and await coordinator.load.async_apply_battery_cycle_config(
                 options[WORKSPACE]["battery_cycle"]
             )
         ):

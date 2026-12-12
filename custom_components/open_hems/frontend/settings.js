@@ -269,6 +269,7 @@ export class OpenHemsSettings extends HTMLElement {
     const work = this.config.options.workspace;
     for (const key of ["groups", "points", "loads", "rules", "device_rules", "permissions", "profiles", "weekly"]) work[key] ||= [];
     work.battery_cycle ||= {};
+    this.savedBatteryCycleEnabled = work.battery_cycle.enabled === true;
     work.battery_rules ||= [];
     work.forecasts ||= [];
     const data = this.config.data;
@@ -720,7 +721,7 @@ export class OpenHemsSettings extends HTMLElement {
     const result = el("div");
     const preview = this.button("Mit aktuellen Werten prüfen", () => this.preview(result, "open_hems/settings/preview", this.payload(), rows => {
       if (!rows.length) return [el("p", "Noch keine Regel eingerichtet.")];
-      const states = {on: "Ein", off: "Aus", sequence: "Ablauf starten", blocked: "Wartet", battery_cycle: "Automatischer Wechsel der Betriebsart", battery_mode: "Betriebsart", battery_profile: "In der Entladephase wirksam"};
+      const states = {on: "Ein", off: "Aus", sequence: "Ablauf starten", blocked: "Wartet", battery_cycle: "Automatischer Wechsel der Betriebsart", battery_mode: "Betriebsart", battery_profile: "Bei «Nur Entladen» wirksam"};
       return [...rows].sort((a, b) => b.priority - a.priority).map(row => {
         const preview = el("div");
         preview.append(el("p", row.name + " · " + (states[row.action] || row.action) + " · " + (reasonLabels[row.reason] || row.reason)));
@@ -810,7 +811,8 @@ export class OpenHemsSettings extends HTMLElement {
     const build = () => {
       if (!details.open || body.childNodes.length) return;
       if (automatic) {
-        body.append(el("p", `Laden bis ${rule.upper_soc ?? 80} %, Entladen bis ${rule.lower_soc ?? 35} %`));
+        const mode = batteryModes.find(([key]) => key === this.afterUpperSocMode(rule))[1];
+        body.append(el("p", `Laden bis ${rule.upper_soc ?? 80} % · Danach ${mode} · Neuer Ladezyklus bei ${rule.lower_soc ?? 35} %`));
         return;
       }
       body.append(this.fields(
@@ -1186,15 +1188,29 @@ export class OpenHemsSettings extends HTMLElement {
     }));
   }
 
+  afterUpperSocMode(cycle) {
+    if (cycle.after_upper_soc_mode) return cycle.after_upper_soc_mode;
+    if (this.savedBatteryCycleEnabled) return "discharge_only";
+    const modes = this.hass?.states?.[cycle.mode_entity]?.attributes?.options;
+    return Array.isArray(modes) && modes.length && !modes.includes("automatic") ? "discharge_only" : "automatic";
+  }
+
   batteryCycle() {
     const cycle = this.work.battery_cycle;
     const thresholds = cycle.pv_release !== "none";
+    const supportsAfterUpperSoc = this.config.battery_after_upper_soc_supported === true;
+    const hints = {
+      automatic: "Fronius entscheidet nach der Ladegrenze über Laden und Entladen. Die obere Grenze ist der Umschaltpunkt.",
+      hold: "Die Batterie hält. Ein neuer Ladezyklus beginnt, sobald der Ladezustand trotzdem die untere Grenze erreicht.",
+      charge_only: "Die Batterie darf über die obere Grenze hinaus laden. Ein neuer Zyklus beginnt erst an der unteren Grenze.",
+      discharge_only: "Die Batterie darf bis zur unteren Grenze entladen und wechselt dann zurück zur Ladephase.",
+    };
     return [
-      el("p", "Open HEMS lädt bis zur oberen Grenze. Danach versorgt die Batterie den Hausverbrauch bis zur unteren Grenze."),
+      el("p", "An der oberen Ladegrenze wechselt Open HEMS in die gewählte Betriebsart. An der unteren Grenze startet der nächste Ladezyklus."),
       this.box("Steuerung",
         this.field("PV-Batteriesteuerung aktiv", cycle, "enabled", "checkbox"),
         this.fields(
-          this.field("Fronius Betriebsart", cycle, "mode_entity", "entity", {domains: ["select"]}),
+          this.field("Fronius Betriebsart", cycle, "mode_entity", "entity", {domains: ["select"], render: supportsAfterUpperSoc}),
           this.field("Fronius Netzladefreigabe", cycle, "grid_charge_switch", "entity", {domains: ["switch"]}),
         ),
         el("p", "Open HEMS schaltet vor der Ladefreigabe die Netzladung aus und prüft die Rückmeldung von Fronius."),
@@ -1202,8 +1218,12 @@ export class OpenHemsSettings extends HTMLElement {
       ),
       this.box("Ladezustand", this.fields(
         this.field("Laden bis (%)", cycle, "upper_soc", "number", {default: 80, min: 0, max: 100}),
-        this.field("Entladen bis (%)", cycle, "lower_soc", "number", {default: 35, min: 0, max: 100}),
-      )),
+        this.field("Neuer Ladezyklus bei (%)", cycle, "lower_soc", "number", {default: 35, min: 0, max: 100}),
+      ), ...(supportsAfterUpperSoc ? [
+        this.field("Betriebsart nach der Ladegrenze", cycle, "after_upper_soc_mode", batteryModes,
+          {default: this.afterUpperSocMode(cycle), render: true}),
+        el("p", hints[this.afterUpperSocMode(cycle)]),
+      ] : [])),
       this.box("PV-Freigabe",
         this.field("Zusätzliche PV-Freigabe", cycle, "pv_release", [["thresholds", "Nach PV-Schwellen"], ["none", "Ohne zusätzliche Freigabe"]], {default: "thresholds", render: true}),
         ...(thresholds ? [this.fields(

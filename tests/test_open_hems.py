@@ -87,6 +87,27 @@ class EnergyCalculationsTest(unittest.TestCase):
         self.assertEqual(step(70, 35), "charge_only")
         self.assertEqual(step(75, 80), "discharge_only")
 
+    def test_battery_cycle_uses_configured_mode_until_lower_threshold(self):
+        config = {"upper_soc": 80, "lower_soc": 35, "pv_release": "none"}
+        for mode in ("automatic", "hold", "charge_only", "discharge_only"):
+            with self.subTest(mode=mode):
+                cycle = CycleState()
+                settings = {**config, "after_upper_soc_mode": mode}
+
+                for now, soc, blocked, expected in (
+                    (0, 79, None, "charge_only"),
+                    (5, 80, None, mode),
+                    (10, 60, None, mode),
+                    (15, 50, "input_permission", "hold"),
+                    (20, 36, None, mode),
+                    (25, 35, None, "charge_only"),
+                ):
+                    result = cycle.step(
+                        settings, now, soc=soc, pv=None, surplus=None, blocked=blocked
+                    )
+                    self.assertEqual(result[0], expected)
+                self.assertEqual(cycle.phase, "charge")
+
     def test_battery_surplus_counts_its_own_charging_and_excludes_its_export(self):
         self.assertEqual(pv_surplus(2500, 0, -700), 700)
         self.assertEqual(pv_surplus(1000, -300, 300), 0)
@@ -1529,6 +1550,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         )
         settings = {
             "enabled": True,
+            "after_upper_soc_mode": "discharge_only",
             "mode_entity": mode,
             "grid_charge_switch": grid_charge,
             "min_surplus_w": 250,
@@ -1642,6 +1664,106 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 load.battery_cycle.status, "battery_grid_measurement_missing"
             )
 
+    async def test_battery_cycle_automatic_at_upper_limit_and_mode_changes_without_reload(
+        self,
+    ):
+        entry = await self.add_open_hems()
+        mode, grid_charge, soc = (
+            "select.fronius_mode",
+            "switch.fronius_grid",
+            "sensor.battery_soc",
+        )
+        selector_attrs = {"options": ["automatic", "hold", "charge_only"]}
+        self.hass.states.async_set(mode, "charge_only", selector_attrs)
+        self.hass.states.async_set(grid_charge, "on")
+        self.hass.states.async_set(soc, 80, {"unit_of_measurement": "%"})
+        draft = _snapshot(entry, self.hass)
+        self.assertTrue(draft["battery_after_upper_soc_supported"])
+        draft["data"]["battery_soc_entity"] = soc
+        config = {
+            "enabled": True,
+            "mode_entity": mode,
+            "grid_charge_switch": grid_charge,
+            "pv_release": "none",
+        }
+        draft["options"]["workspace"] = {"battery_cycle": config}
+        with self.assertRaisesRegex(vol.Invalid, "Betriebsart nach der Ladegrenze"):
+            config["after_upper_soc_mode"] = "discharge_only"
+            _validated(entry, draft, [], self.hass)
+        del config["after_upper_soc_mode"]
+        core, options = _validated(entry, draft, [], self.hass)
+        self.assertEqual(
+            options["workspace"]["battery_cycle"]["after_upper_soc_mode"], "automatic"
+        )
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        cycle = coordinator.load.battery_cycle
+        calls = []
+
+        @callback
+        def select(call):
+            target = call.data["option"]
+            calls.append(target)
+            self.hass.states.async_set(mode, target, selector_attrs)
+
+        @callback
+        def disable_grid(_call):
+            calls.append("grid off")
+            self.hass.states.async_set(grid_charge, "off")
+
+        self.hass.services.async_register("select", "select_option", select)
+        self.hass.services.async_register("switch", "turn_off", disable_grid)
+
+        async def tick(value):
+            self.hass.states.async_set(soc, value, {"unit_of_measurement": "%"})
+            await coordinator.load.async_update(dt_util.utcnow())
+            if cycle._task:
+                await cycle._task
+
+        async def save(after_upper_soc_mode):
+            current = _snapshot(entry, self.hass)
+            current["options"]["workspace"]["battery_cycle"]["after_upper_soc_mode"] = (
+                after_upper_soc_mode
+            )
+            connection = MagicMock()
+            await unwrap(websocket_save)(
+                self.hass,
+                connection,
+                {
+                    "id": 2,
+                    "entry": entry.entry_id,
+                    "revision": current["revision"],
+                    "configuration": {
+                        "data": current["data"],
+                        "options": current["options"],
+                    },
+                    "confirmations": [],
+                },
+            )
+            connection.send_error.assert_not_called()
+            self.assertIs(self.hass.data[DOMAIN][entry.entry_id], coordinator)
+            self.assertIs(coordinator.load.battery_cycle, cycle)
+            if cycle._task:
+                await cycle._task
+
+        with patch.object(
+            HomeAssistant, "is_running", new_callable=PropertyMock, return_value=True
+        ):
+            await tick(80)
+            await tick(80)
+            await tick(80)
+            await tick(70)
+            self.assertEqual(calls, ["hold", "grid off", "automatic"])
+            self.assertEqual(cycle.status, "battery_mode_automatic")
+            await save("hold")
+            self.assertEqual(calls[-1], "hold")
+            await save("automatic")
+            self.assertEqual(calls[-1], "automatic")
+            await tick(35)
+            self.assertEqual(calls[-1], "charge_only")
+            self.assertEqual(cycle.state.phase, "charge")
+
     async def test_battery_rules_apply_a_verified_night_limit_without_overriding_the_cycle(
         self,
     ):
@@ -1722,6 +1844,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             "workspace": {
                 "battery_cycle": {
                     "enabled": True,
+                    "after_upper_soc_mode": "discharge_only",
                     "mode_entity": select_mode,
                     "grid_charge_switch": grid_charge,
                     "pv_release": "none",
@@ -1990,6 +2113,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             "workspace": {
                 "battery_cycle": {
                     "enabled": True,
+                    "after_upper_soc_mode": "discharge_only",
                     "mode_entity": mode,
                     "grid_charge_switch": grid_charge,
                     "min_surplus_w": 250,

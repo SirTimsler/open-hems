@@ -514,8 +514,8 @@ class LoadController:
             self._device_grid_block(amps, self.phases, self.fuse),
         )
 
-    async def async_apply_battery_pv_config(self, config: dict) -> bool:
-        """Re-evaluate new PV conditions without restarting the battery cycle."""
+    async def async_apply_battery_cycle_config(self, config: dict) -> bool:
+        """Re-evaluate cycle settings without restarting the battery cycle."""
         async with self._lock:
             if self._closed or not self.hass.is_running:
                 return False
@@ -526,7 +526,7 @@ class LoadController:
                 now,
                 block_priority=priority,
                 grid_block=grid_block,
-                pv_config=config,
+                cycle_config=config,
                 price=self.current_price,
                 window=self.current_window,
             )

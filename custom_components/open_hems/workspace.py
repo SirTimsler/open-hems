@@ -256,6 +256,7 @@ _BATTERY_CYCLE = vol.Schema(
         vol.Optional("grid_charge_switch"): _SWITCH,
         vol.Optional("upper_soc", default=80): bounded(0, 100),
         vol.Optional("lower_soc", default=35): bounded(0, 100),
+        vol.Optional("after_upper_soc_mode"): vol.In(BATTERY_MODES),
         vol.Optional("pv_release", default="thresholds"): vol.In(
             ("thresholds", "none")
         ),
