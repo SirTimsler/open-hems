@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.3
+
+- Show active load rules, device sequences, input blocks and battery rules in a dedicated overview card.
+
 ## 0.11.2
 
 - Show the selected battery operating-mode and discharge rules on the overview battery card, including when the detail group is collapsed.

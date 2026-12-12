@@ -43,6 +43,7 @@ from .tariff_source import TariffSource
 from .workspace import (
     WORKSPACE,
     blocked_priority,
+    blocking_permissions,
     decide,
     weekly_slots,
     with_input_polarities,
@@ -99,6 +100,7 @@ class LoadController:
         self._weekly_slots = ()
         self.current_price: float | None = None
         self.current_window = False
+        self.active_permissions: tuple[dict, ...] = ()
         self.phases = {
             phase: self.grid[phase] for phase in PHASES if self.grid.get(phase)
         }
@@ -400,7 +402,7 @@ class LoadController:
             price, planned = self._tariff_values(now)
             self.current_price, self.current_window = price, planned
             self._alert_grid(highest, amps)
-            block_priority = blocked_priority(self.hass, self.workspace, now)
+            block_priority = self._input_block_priority(now)
             measured_overload = any(
                 abs(current) > self.fuse for current in amps.values()
             )
@@ -500,10 +502,15 @@ class LoadController:
                 "tariff_window_active": planned,
             }
 
+    def _input_block_priority(self, now: datetime) -> int:
+        rules = tuple(blocking_permissions(self.hass, self.workspace, now))
+        self.active_permissions = rules if self.hass.is_running else ()
+        return max((rule["priority"] for rule in rules), default=-10002)
+
     def _battery_and_rule_guards(self, now: datetime) -> tuple[int, str | None]:
         amps, _ = self._read_currents(now)
         return (
-            blocked_priority(self.hass, self.workspace, now),
+            self._input_block_priority(now),
             self._device_grid_block(amps, self.phases, self.fuse),
         )
 

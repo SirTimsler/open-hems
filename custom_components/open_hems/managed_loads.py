@@ -10,7 +10,7 @@ from homeassistant.util import dt as dt_util
 
 from .load_management import PHASES
 from .readings import number, reading
-from .workspace import VOLTAGE_UNITS, decide
+from .workspace import VOLTAGE_UNITS, Decision, decide
 
 if TYPE_CHECKING:
     from .load_controller import LoadController
@@ -73,16 +73,15 @@ class ManagedLoads:
 
     def plan(
         self, now: datetime, price: float | None, window: bool, block_priority: int
-    ) -> list[tuple[dict, str, int, str]]:
+    ) -> list[tuple[dict, Decision]]:
         local = dt_util.as_local(now)
         plan = []
         for load in self.active:
             decision = decide(self.hass, self.config, load, now, local, price, window)
-            blocked = decision.priority <= block_priority
-            action = "off" if blocked else decision.action
-            reason = "input_permission" if blocked else decision.reason
-            plan.append((load, action, decision.priority, reason))
-        return sorted(plan, key=lambda row: (row[1] == "on", -row[2]))
+            if decision.priority <= block_priority:
+                decision = Decision("off", decision.priority, "input_permission")
+            plan.append((load, decision))
+        return sorted(plan, key=lambda row: (row[1].action == "on", -row[1].priority))
 
     def _report(
         self,
@@ -91,6 +90,8 @@ class ManagedLoads:
         reason: str,
         now: datetime,
         targets: dict | None = None,
+        *,
+        rule_id: str | None = None,
     ) -> None:
         targets = targets or {}
         limits = {row["phase"]: row["maximum"] for row in load["phases"]}
@@ -105,6 +106,8 @@ class ManagedLoads:
             "targets": targets,
             "limited": limited,
         }
+        if rule_id is not None:
+            result["rule_id"] = rule_id
         if self.status.get(load["id"]) != result:
             self.status[load["id"]] = result
             self.history.appendleft(
@@ -252,13 +255,12 @@ class ManagedLoads:
                     now,
                 )
             return
-        for load, action, _priority, reason in self.plan(
-            now, price, window, block_priority
-        ):
+        for load, decision in self.plan(now, price, window, block_priority):
+            action, reason, rule_id = decision.action, decision.reason, decision.rule_id
             switch = load["switch"]
             state = self.hass.states.get(switch)
             on = state is not None and state.state == "on"
-            if reason == "input_permission":
+            if rule_id is None and reason == "input_permission":
                 await controller._switch(switch, enable=False)
                 self._report(load, "off", reason, now)
                 continue
@@ -271,12 +273,12 @@ class ManagedLoads:
                 action == "off"
                 and on
                 and age < timedelta(minutes=load["min_on"])
-                and reason != "missing_request"
+                and (rule_id is not None or reason != "missing_request")
             ):
-                action, reason = "on", "minimum_on"
+                action, reason, rule_id = "on", "minimum_on", None
             if action == "off":
                 await controller._switch(switch, enable=False)
-                self._report(load, "off", reason, now)
+                self._report(load, "off", reason, now, rule_id=rule_id)
                 continue
 
             allow_increase = can_increase and controller._last_increase != now
@@ -309,4 +311,4 @@ class ManagedLoads:
                     continue
                 controller._last_increase = now
                 await controller._switch(switch, enable=True)
-            self._report(load, "on", reason, now, targets)
+            self._report(load, "on", reason, now, targets, rule_id=rule_id)

@@ -783,6 +783,7 @@ class Decision:
     action: str
     priority: int
     reason: str
+    rule_id: str | None = None
 
 
 def with_input_polarities(workspace: dict) -> dict:
@@ -794,9 +795,8 @@ def with_input_polarities(workspace: dict) -> dict:
     return {**workspace, "input_polarities": polarities}
 
 
-def blocked_priority(hass: HomeAssistant, config: dict, now: datetime) -> int:
-    """Find the highest priority blocked by a configured input requirement."""
-    limit = -10002
+def blocking_permissions(hass: HomeAssistant, config: dict, now: datetime):
+    """Yield the configured input rules whose release is missing."""
     polarities = config.get("input_polarities", {})
     for rule in config.get("permissions", ()):
         if not rule["enabled"]:
@@ -810,8 +810,15 @@ def blocked_priority(hass: HomeAssistant, config: dict, now: datetime) -> int:
             state is None
             or input_state(state.state, polarities.get(entity, True)) != rule["state"]
         ):
-            limit = max(limit, rule["priority"])
-    return limit
+            yield rule
+
+
+def blocked_priority(hass: HomeAssistant, config: dict, now: datetime) -> int:
+    """Find the highest priority blocked by a configured input requirement."""
+    return max(
+        (rule["priority"] for rule in blocking_permissions(hass, config, now)),
+        default=-10002,
+    )
 
 
 def decide(
@@ -852,7 +859,9 @@ def decide(
     winner = max(
         candidates, key=lambda rule: (rule["priority"], rule["action"] == "off")
     )
-    return Decision(winner["action"], winner["priority"], winner["name"])
+    return Decision(
+        winner["action"], winner["priority"], winner["name"], winner.get("id")
+    )
 
 
 def matches_conditions(hass, config, rule, now, local, price, window) -> bool:

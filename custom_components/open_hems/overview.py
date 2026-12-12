@@ -22,7 +22,12 @@ from .const import (
 from .coordinator import OpenHemsCoordinator
 from .efficiency_monitor import HEATING_SOURCE_AGE, INVERTER_SOURCE_AGE
 from .energy import energy_balance
-from .load_controller import CURRENT_SOURCE_AGE, CURRENT_UNITS, LoadCommand
+from .load_controller import (
+    CURRENT_SOURCE_AGE,
+    CURRENT_UNITS,
+    LoadCommand,
+    LoadController,
+)
 from .load_management import price_slots
 from .readings import (
     ENERGY_TO_KWH,
@@ -101,6 +106,79 @@ def _command_status(command: LoadCommand, state: str | None, now: datetime) -> s
     if now - command.waiting_since >= _COMMAND_GRACE:
         return "unconfirmed"
     return "pending"
+
+
+def _active_rules(load: LoadController, now: datetime) -> list[dict]:
+    rules = []
+    for device in load.managed.active:
+        status = load.managed.status.get(device["id"], {})
+        if status.get("rule_id") is None:
+            continue
+        action = status["action"]
+        command = load.commands.get(device["switch"])
+        state = load.hass.states.get(device["switch"])
+        rules.append(
+            {
+                "kind": "load",
+                "name": status["reason"],
+                "target": device["name"],
+                "status": action,
+                "command_status": _command_status(
+                    command, state.state if state else None, now
+                )
+                if command and command.target == action
+                else None,
+            }
+        )
+
+    for run in load.device_rules.active_runs:
+        rules.append(
+            {
+                "kind": "device",
+                "name": run.rule["name"],
+                "status": "rule_starting"
+                if run.task and not run.task.done()
+                else "rule_running",
+            }
+        )
+
+    if load.active_permissions:
+        priority = max(rule["priority"] for rule in load.active_permissions)
+        for rule in load.active_permissions:
+            if rule["priority"] == priority:
+                state = load.hass.states.get(rule["entity"])
+                rules.append(
+                    {
+                        "kind": "permission",
+                        "name": rule["name"],
+                        "target": state.name if state else rule["entity"],
+                        "status": "rule_blocking",
+                    }
+                )
+
+    cycle = load.battery_cycle
+    if cycle.active and cycle.status is not None:
+        if cycle.mode_rule or cycle.enabled:
+            rules.append(
+                {
+                    "kind": "battery_mode" if cycle.mode_rule else "battery_cycle",
+                    "name": cycle.mode_rule,
+                    "status": cycle.status,
+                    "command_status": cycle.command_status,
+                }
+            )
+        if cycle.profile and cycle.profile_rule:
+            rules.append(
+                {
+                    "kind": "battery_profile",
+                    "name": cycle.profile_rule,
+                    "target": cycle.profile["name"],
+                    "status": "battery_profile_active"
+                    if cycle.confirmed_watts is not None
+                    else "battery_profile_pending",
+                }
+            )
+    return rules
 
 
 def overview_snapshot(
@@ -627,6 +705,7 @@ def overview_snapshot(
         "group_names": group_names,
         "groups": groups,
         "notices": notices,
+        "active_rules": _active_rules(load, now),
         "summary": {
             "pv_power": pv,
             "pv_source_count": len(sources),

@@ -99,6 +99,15 @@ class DeviceRules:
         self._runs: dict[str, DeviceRun] = {}
         self._triggered: set[str] = set()
 
+    @property
+    def active_runs(self) -> tuple[DeviceRun, ...]:
+        """Expose runs that are starting or controlling a device."""
+        return tuple(
+            run
+            for run in self._runs.values()
+            if not run.stop_requested and not run.stopping
+        )
+
     def update(self, now: datetime, **conditions) -> None:
         """Schedule starts and ends without blocking the coordinator."""
         plan = list(

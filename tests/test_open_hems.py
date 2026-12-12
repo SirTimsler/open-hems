@@ -1260,7 +1260,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
                         "name": "Permit",
                         "entity": "binary_sensor.test_lock",
                         "state": "off",
-                        "priority": -1,
+                        "priority": 10,
                     }
                 ],
                 "loads": [
@@ -1336,6 +1336,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         for phase in phases:
             self.hass.states.async_set(f"number.ev_{phase}", 0, attrs)
         self.hass.states.async_set("switch.ev", "off")
+        self.hass.states.async_set("binary_sensor.test_lock", "off")
         self.hass.services.async_register("number", "set_value", set_value)
         self.hass.services.async_register("switch", "turn_on", turn_on)
         self.hass.services.async_register("switch", "turn_off", turn_off)
@@ -1353,8 +1354,39 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             publish(later)
             await coordinator.load.async_update(later)
             self.assertEqual(values[-1], ("switch.ev", "on"))
-            await coordinator.load.async_update(later + timedelta(seconds=16))
+            self.assertEqual(
+                overview_snapshot(coordinator, later)["active_rules"],
+                [
+                    {
+                        "kind": "load",
+                        "name": "Start",
+                        "target": "Wallbox",
+                        "status": "on",
+                        "command_status": "confirmed",
+                    }
+                ],
+            )
+
+            self.hass.states.async_set("binary_sensor.test_lock", "on")
+            blocked_at = later + timedelta(seconds=16)
+            publish(blocked_at)
+            await coordinator.load.async_update(blocked_at)
             self.assertEqual(values[-1], ("switch.ev", "off"))
+            active_rules = overview_snapshot(coordinator, blocked_at)["active_rules"]
+            self.assertEqual(
+                [(rule["kind"], rule["name"]) for rule in active_rules],
+                [("permission", "Permit")],
+            )
+
+            self.hass.states.async_set("binary_sensor.test_lock", "off")
+            await coordinator.load.async_update(blocked_at + timedelta(seconds=16))
+            self.assertEqual(values[-1], ("switch.ev", "off"))
+            self.assertEqual(
+                overview_snapshot(coordinator, blocked_at + timedelta(seconds=16))[
+                    "active_rules"
+                ],
+                [],
+            )
 
     async def test_fronius_style_device_sequence_starts_once_and_ends(self):
         self.set_measurements()
@@ -1387,14 +1419,20 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             "workspace": {
                 "device_rules": [
                     rule,
-                    {**rule, "id": "lower", "priority": 1100},
+                    {
+                        **rule,
+                        "id": "lower",
+                        "name": "Nachrangiger Ablauf",
+                        "priority": 1100,
+                    },
                 ]
             }
         }
         core, options = _validated(entry, draft, [])
         self.hass.config_entries.async_update_entry(entry, data=core, options=options)
         self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
-        load = self.hass.data[DOMAIN][entry.entry_id].load
+        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        load = coordinator.load
         calls = []
         switch, target, power, mode, button = (
             "switch.fronius_grid_charge",
@@ -1461,6 +1499,10 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             await load.async_update(now + timedelta(seconds=5))
             self.assertEqual(calls, [(switch, "turn_on"), (target, 50), (power, -200)])
             self.assertTrue(load.commands[power].confirmed)
+            self.assertEqual(
+                overview_snapshot(coordinator, now)["active_rules"],
+                [{"kind": "device", "name": "Tariffenster", "status": "rule_running"}],
+            )
 
             tariff.return_value = (0.30, False)
             await load.async_update(now + timedelta(seconds=10))
@@ -1472,6 +1514,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(load.commands[button].result, "issued")
             await load.async_update(now + timedelta(seconds=15))
             self.assertEqual(len(calls), 6)
+            self.assertEqual(overview_snapshot(coordinator, now)["active_rules"], [])
 
     async def test_battery_cycle_confirms_grid_off_and_resumes_saved_direction(self):
         self.set_measurements()
@@ -1883,9 +1926,18 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         await tick(6)
         self.assertTrue(overview_cycle()["cycle_selected"])
         self.assertEqual(overview_cycle()["value"], "battery_phase_charge")
+        self.assertEqual(
+            overview_snapshot(coordinator, dt_util.utcnow())["active_rules"][0]["kind"],
+            "battery_cycle",
+        )
         preview = await tick(0)
         self.assertEqual(preview["Gute Prognose"]["action"], "battery_mode")
         self.assertEqual(overview_cycle()["rule_name"], "Gute Prognose")
+        active_rules = overview_snapshot(coordinator, dt_util.utcnow())["active_rules"]
+        self.assertEqual(
+            [(rule["kind"], rule["name"]) for rule in active_rules],
+            [("battery_mode", "Gute Prognose")],
+        )
         self.assertIsNone(overview_cycle()["value"])
         self.assertFalse(overview_cycle()["cycle_selected"])
         self.assertEqual(
