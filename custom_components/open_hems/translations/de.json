@@ -117,6 +117,15 @@
       "wallbox_current_limit": {
         "name": "Berechneter Ladestrom"
       },
+      "current_feed_tariff": {
+        "name": "Aktueller Rückliefertarif"
+      },
+      "tariff_next_change": {
+        "name": "Nächster Tarifwechsel"
+      },
+      "tariff_source_status": {
+        "name": "Status der Tarifquelle"
+      },
       "current_tariff": {
         "name": "Aktueller Stromtarif"
       },

@@ -117,6 +117,15 @@
       "wallbox_current_limit": {
         "name": "Calculated charging current"
       },
+      "current_feed_tariff": {
+        "name": "Current feed-in tariff"
+      },
+      "tariff_next_change": {
+        "name": "Next tariff change"
+      },
+      "tariff_source_status": {
+        "name": "Tariff source status"
+      },
       "current_tariff": {
         "name": "Current electricity tariff"
       },

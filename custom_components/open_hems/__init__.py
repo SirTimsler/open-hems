@@ -14,6 +14,7 @@ from .coordinator import OpenHemsCoordinator
 from .energy_costs import costs_store
 from .migration import async_remove_legacy_efficiency, migrate_input_rules
 from .overview import async_hide_overview, async_setup_overview, async_show_overview
+from .vse_source import vse_store
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -43,6 +44,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         integration = async_get_loaded_integration(hass, DOMAIN)
         await async_show_overview(hass, integration.version or "dev")
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if coordinator.load.vse:
+        coordinator.load.vse.start(coordinator.async_refresh)
     return True
 
 
@@ -61,5 +64,6 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Remove the saved battery control phase when deleting the entry."""
     await cycle_store(hass, entry.entry_id).async_remove()
     await costs_store(hass, entry.entry_id).async_remove()
+    await vse_store(hass, entry.entry_id).async_remove()
     if not hass.data.get(DOMAIN):
         async_hide_overview(hass)

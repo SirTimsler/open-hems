@@ -46,15 +46,17 @@ class PriceSlot:
     price: float
 
 
-def price_slots(data: Any) -> tuple[PriceSlot, ...]:
+def price_slots(data: Any, *, max_slots: int = 672) -> tuple[PriceSlot, ...]:
     """Parse interval prices in CHF/kWh with explicit UTC offsets."""
-    if not isinstance(data, list) or not 0 < len(data) <= 672:
+    if not isinstance(data, list) or not 0 < len(data) <= max_slots:
         return ()
     slots = []
     try:
         for item in data:
             start = datetime.fromisoformat(item["start"])
             end = datetime.fromisoformat(item["end"])
+            if isinstance(item["price"], bool):
+                return ()
             price = float(item["price"])
             if start.tzinfo is None or end.tzinfo is None or not isfinite(price):
                 return ()

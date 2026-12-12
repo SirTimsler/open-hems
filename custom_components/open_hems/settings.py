@@ -28,9 +28,12 @@ from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX
 from .readings import pv_sources
 from .solar_forecast import FORECAST_SOLAR, SolarForecast, forecast_entries
 from .tariff_source import async_fetch_prices
+from .vse_source import async_catalog
+from .vse_tariffs import Book, TariffError
 from .workspace import (
     CALCULATION_UNITS,
     PHASE_WARNING,
+    VSE_SETTINGS,
     WORKSPACE,
     valid_tariff_url,
     validate_battery_sources,
@@ -55,7 +58,10 @@ _BATTERY_CONTROL_SETTINGS = {
 @callback
 def async_register_settings(hass: HomeAssistant) -> None:
     hass.data[_SAVE_LOCK] = Lock()
-    for handler in (websocket_get, websocket_save, websocket_preview, websocket_tariff):
+    for handler in (
+        websocket_get, websocket_save, websocket_preview, websocket_tariff,
+        websocket_vse_test, websocket_vse_status, websocket_vse_refresh,
+    ):
         websocket_api.async_register_command(hass, handler)
 
 
@@ -87,6 +93,7 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
         "battery_after_upper_soc_supported": True,
         "formulas_supported": True,
         "energy_costs_supported": True,
+        "vse_tariffs_supported": True,
         "flat_rules_supported": True,
         "battery_rule_priorities_supported": True,
         "rule_forecast_age_seconds": MAX_FORECAST_AGE.total_seconds(),
@@ -229,8 +236,11 @@ def _validated(
         raise vol.Invalid("Stromtarife: HTTPS-URL der API angeben")
     if mode == "sensor" and not tariff.get("price_source"):
         raise vol.Invalid("Stromtarife: Tarif-Entität wählen")
+    live_tariff = tariff if mode != "vse" else {
+        key: value for key, value in tariff.items() if key not in ("price_url", "price_source")
+    }
     if error := _load_options_error(
-        options[GRID_LIMITS], options[WALLBOX], tariff, weekly=mode == "weekly"
+        options[GRID_LIMITS], options[WALLBOX], live_tariff, scheduled=mode in ("weekly", "vse")
     ):
         raise vol.Invalid(_OPTION_ERRORS[error])
     if mode == "off" and (
@@ -419,3 +429,63 @@ async def websocket_tariff(
             "until": slots[-1].end.isoformat(),
         },
     )
+
+
+@websocket_api.websocket_command({
+    "type": "open_hems/settings/vse_test",
+    vol.Required("entry"): str,
+    vol.Required("configuration"): VSE_SETTINGS,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def websocket_vse_test(hass, connection, msg):
+    """Discover source products and validate selected price components."""
+    if not _coordinator(hass, connection, msg):
+        return
+    config = msg["configuration"]
+    try:
+        catalog = await async_catalog(hass, config.get("url", ""))
+        result = await hass.async_add_executor_job(catalog.describe)
+    except (ClientError, TimeoutError, ValueError, RecursionError) as error:
+        connection.send_error(msg["id"], "vse_failed",
+                              str(error) if isinstance(error, TariffError)
+                              else "Die Quelle liefert kein gültiges VSE-Tarifdokument.")
+        return
+    if config.get("operator") == catalog.number and config.get("vat") and config.get("components"):
+        try:
+            rows = await hass.async_add_executor_job(catalog.selected, config)
+            if config["vat"] == "net" and "vat_rate" not in config:
+                raise TariffError("MWST-Satz für Nettopreise angeben.")
+            await hass.async_add_executor_job(Book, rows, config)
+        except TariffError as error:
+            result["selection_error"] = str(error)
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command({"type": "open_hems/settings/vse_status", vol.Required("entry"): str})
+@websocket_api.require_admin
+@callback
+def websocket_vse_status(hass, connection, msg):
+    """Return the saved source's status and price forecast."""
+    if (coordinator := _coordinator(hass, connection, msg)) is not None:
+        source = coordinator.load.vse
+        result = source.status(dt_util.utcnow()) if source else None
+        if result and source.catalog:
+            result["catalog"] = source.describe_catalog()
+        connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command({"type": "open_hems/settings/vse_refresh", vol.Required("entry"): str})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def websocket_vse_refresh(hass, connection, msg):
+    """Refresh the confirmed configuration without changing draft settings."""
+    if (coordinator := _coordinator(hass, connection, msg)) is not None:
+        if (source := coordinator.load.vse) is None:
+            connection.send_error(msg["id"], "vse_inactive", "Zuerst die VSE-Konfiguration speichern.")
+            return
+        await source.async_refresh(force=True)
+        result = source.status(dt_util.utcnow())
+        if source.catalog:
+            result["catalog"] = source.describe_catalog()
+        connection.send_result(msg["id"], result)

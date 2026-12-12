@@ -1,0 +1,166 @@
+{
+  "dsoName": "Technische Betriebe Wil",
+  "dsoNumber": 10001012346,
+  "tariffs": [
+    {
+      "tariffName": "Wil.Strom Energie 2026",
+      "tariffType": "electricity",
+      "standardBasegroup": false,
+      "tariffForm": "multilevel",
+      "startDate": "2026-01-01",
+      "endDate": "2026-12-31",
+      "comment": "inkl. MWST",
+      "customerType": "Basis: Haushaltskunden, Kleingewerbe / Strombezug unter 50'000 kWh pro Jahr",
+      "prices": {
+        "base": {"price": 0, "priceUnit": "CHF/M"},
+        "energy": [
+          {"months": ["Jan", "Feb", "Mar", "Oct", "Nov", "Dec"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "07:00", "to": "21:00", "price": 0.1946, "priceUnit": "CHF/kWh"},
+          {"months": ["Jan", "Feb", "Mar", "Oct", "Nov", "Dec"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "21:00", "to": "23:59", "price": 0.173, "priceUnit": "CHF/kWh"},
+          {"months": ["Jan", "Feb", "Mar", "Oct", "Nov", "Dec"], "weekdays": ["Sa", "Su"], "from": "00:00", "to": "23:59", "price": 0.173, "priceUnit": "CHF/kWh"},
+          {"months": ["Apr", "May", "Jun", "Jul", "Aug", "Sep"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "07:00", "to": "21:00", "price": 0.1622, "priceUnit": "CHF/kWh"},
+          {"months": ["Apr", "May", "Jun", "Jul", "Aug", "Sep"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "21:00", "to": "23:59", "price": 0.1081, "priceUnit": "CHF/kWh"},
+          {"months": ["Apr", "May", "Jun", "Jul", "Aug", "Sep"], "weekdays": ["Sa", "Su"], "from": "00:00", "to": "23:59", "price": 0.1081, "priceUnit": "CHF/kWh"},
+          {"months": ["Jan", "Feb", "Mar", "Oct", "Nov", "Dec"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "00:00", "to": "07:00", "price": 0.173, "priceUnit": "CHF/kWh"},
+          {"months": ["Apr", "May", "Jun", "Jul", "Aug", "Sep"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "00:00", "to": "07:00", "price": 0.1081, "priceUnit": "CHF/kWh"}
+        ]
+      }
+    },
+    {
+      "customerVoltageLevel": 7,
+      "tariffName": "Wil.Strom Netz 2026",
+      "tariffType": "grid",
+      "standardBasegroup": false,
+      "tariffForm": "multilevel",
+      "startDate": "2026-01-01",
+      "endDate": "2026-12-31",
+      "comment": "inkl. MWST",
+      "customerType": "Basis: Haushaltskunden, Kleingewerbe / Strombezug unter 50'000 kWh pro Jahr",
+      "prices": {
+        "base": {"price": 5.41, "priceUnit": "CHF/M"},
+        "energy": [
+          {"months": ["Jan", "Feb", "Mar", "Oct", "Nov", "Dec"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "07:00", "to": "21:00", "price": 0.0995, "priceUnit": "CHF/kWh"},
+          {"months": ["Jan", "Feb", "Mar", "Oct", "Nov", "Dec"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "21:00", "to": "23:59", "price": 0.0778, "priceUnit": "CHF/kWh"},
+          {"months": ["Jan", "Feb", "Mar", "Oct", "Nov", "Dec"], "weekdays": ["Sa", "Su"], "from": "00:00", "to": "23:59", "price": 0.0778, "priceUnit": "CHF/kWh"},
+          {"months": ["Apr", "May", "Jun", "Jul", "Aug", "Sep"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "07:00", "to": "21:00", "price": 0.0886, "priceUnit": "CHF/kWh"},
+          {"months": ["Apr", "May", "Jun", "Jul", "Aug", "Sep"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "21:00", "to": "23:59", "price": 0.067, "priceUnit": "CHF/kWh"},
+          {"months": ["Apr", "May", "Jun", "Jul", "Aug", "Sep"], "weekdays": ["Sa", "Su"], "from": "00:00", "to": "23:59", "price": 0.067, "priceUnit": "CHF/kWh"},
+          {"months": ["Jan", "Feb", "Mar", "Oct", "Nov", "Dec"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "00:00", "to": "07:00", "price": 0.0778, "priceUnit": "CHF/kWh"},
+          {"months": ["Apr", "May", "Jun", "Jul", "Aug", "Sep"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "00:00", "to": "07:00", "price": 0.067, "priceUnit": "CHF/kWh"}
+        ],
+        "refundStorage": {"price": 0, "priceUnit": "CHF/kWh"}
+      }
+    },
+    {
+      "tariffName": "Wil.Strom Messtarif 2026",
+      "tariffType": "metering",
+      "standardBasegroup": false,
+      "tariffForm": "constant",
+      "startDate": "2026-01-01",
+      "endDate": "2026-12-31",
+      "comment": "inkl. MWST",
+      "customerType": "Basis: Haushaltskunden, Kleingewerbe / Strombezug unter 50'000 kWh pro Jahr",
+      "prices": {
+        "base": {"price": 7.57, "priceUnit": "CHF/M"}
+      }
+    },
+    {
+      "tariffName": "Wil.Strom Abgaben 2026",
+      "tariffType": "regional_fees",
+      "standardBasegroup": false,
+      "tariffForm": "constant",
+      "startDate": "2026-01-01",
+      "endDate": "2026-12-31",
+      "comment": "inkl. MWST",
+      "customerType": "Basis: Haushaltskunden, Kleingewerbe / Strombezug unter 50'000 kWh pro Jahr",
+      "prices": {
+        "municipalityTaxes": [
+          {"municipalityNumber": 3427, "municipalityName": "Wil (SG)", "municipalityBase": {"price": 0, "priceUnit": "CHF/M"}, "municipalityEnergy": [{"from": "00:00", "to": "00:00", "price": 0.0249, "priceUnit": "CHF/kWh"}], "municipalityComment": ""}
+        ],
+        "cantonalTaxes": [
+          {"cantonName": "SG", "cantonBase": {"price": 0, "priceUnit": "CHF/M"}, "cantonEnergy": [{"from": "00:00", "to": "00:00", "price": 0.0079, "priceUnit": "CHF/kWh"}], "cantonComment": "Gesetzliche Abgaben SDL"},
+          {"cantonName": "SG", "cantonBase": {"price": 0, "priceUnit": "CHF/M"}, "cantonEnergy": [{"from": "00:00", "to": "00:00", "price": 0.0249, "priceUnit": "CHF/kWh"}], "cantonComment": "Netzzuschlag"}
+        ]
+      }
+    },
+    {
+      "tariffName": "Wil.Strom Energie 2027",
+      "tariffType": "electricity",
+      "standardBasegroup": true,
+      "tariffForm": "multilevel",
+      "startDate": "2027-01-01",
+      "endDate": "2027-12-31",
+      "comment": "inkl. MWST",
+      "customerType": "Basis: Haushaltskunden, Kleingewerbe / Strombezug unter 50'000 kWh pro Jahr",
+      "prices": {
+        "base": {"price": 0, "priceUnit": "CHF/M"},
+        "energy": [
+          {"months": ["Jan", "Feb", "Mar", "Oct", "Nov", "Dec"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "07:00", "to": "21:00", "price": 0.1859, "priceUnit": "CHF/kWh"},
+          {"months": ["Jan", "Feb", "Mar", "Oct", "Nov", "Dec"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "21:00", "to": "23:59", "price": 0.1643, "priceUnit": "CHF/kWh"},
+          {"months": ["Jan", "Feb", "Mar", "Oct", "Nov", "Dec"], "weekdays": ["Sa", "Su"], "from": "00:00", "to": "23:59", "price": 0.1643, "priceUnit": "CHF/kWh"},
+          {"months": ["Apr", "May", "Jun", "Jul", "Aug", "Sep"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "07:00", "to": "21:00", "price": 0.1449, "priceUnit": "CHF/kWh"},
+          {"months": ["Apr", "May", "Jun", "Jul", "Aug", "Sep"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "21:00", "to": "23:59", "price": 0.0908, "priceUnit": "CHF/kWh"},
+          {"months": ["Apr", "May", "Jun", "Jul", "Aug", "Sep"], "weekdays": ["Sa", "Su"], "from": "00:00", "to": "23:59", "price": 0.0908, "priceUnit": "CHF/kWh"},
+          {"months": ["Jan", "Feb", "Mar", "Oct", "Nov", "Dec"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "00:00", "to": "07:00", "price": 0.1643, "priceUnit": "CHF/kWh"},
+          {"months": ["Apr", "May", "Jun", "Jul", "Aug", "Sep"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "00:00", "to": "07:00", "price": 0.0908, "priceUnit": "CHF/kWh"}
+        ]
+      }
+    },
+    {
+      "customerVoltageLevel": 7,
+      "tariffName": "Wil.Strom Netz 2027",
+      "tariffType": "grid",
+      "standardBasegroup": true,
+      "tariffForm": "multilevel",
+      "startDate": "2027-01-01",
+      "endDate": "2027-12-31",
+      "comment": "inkl. MWST",
+      "customerType": "Basis: Haushaltskunden, Kleingewerbe / Strombezug unter 50'000 kWh pro Jahr",
+      "prices": {
+        "base": {"price": 5.41, "priceUnit": "CHF/M"},
+        "energy": [
+          {"months": ["Jan", "Feb", "Mar", "Oct", "Nov", "Dec"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "07:00", "to": "21:00", "price": 0.093, "priceUnit": "CHF/kWh"},
+          {"months": ["Jan", "Feb", "Mar", "Oct", "Nov", "Dec"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "21:00", "to": "23:59", "price": 0.0713, "priceUnit": "CHF/kWh"},
+          {"months": ["Jan", "Feb", "Mar", "Oct", "Nov", "Dec"], "weekdays": ["Sa", "Su"], "from": "00:00", "to": "23:59", "price": 0.0713, "priceUnit": "CHF/kWh"},
+          {"months": ["Apr", "May", "Jun", "Jul", "Aug", "Sep"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "07:00", "to": "21:00", "price": 0.0822, "priceUnit": "CHF/kWh"},
+          {"months": ["Apr", "May", "Jun", "Jul", "Aug", "Sep"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "21:00", "to": "23:59", "price": 0.0605, "priceUnit": "CHF/kWh"},
+          {"months": ["Apr", "May", "Jun", "Jul", "Aug", "Sep"], "weekdays": ["Sa", "Su"], "from": "00:00", "to": "23:59", "price": 0.0605, "priceUnit": "CHF/kWh"},
+          {"months": ["Jan", "Feb", "Mar", "Oct", "Nov", "Dec"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr"], "from": "00:00", "to": "07:00", "price": 0.0713, "priceUnit": "CHF/kWh"},
+          {"months": ["Apr", "May", "Jun", "Jul", "Aug", "Sep"], "weekdays": ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"], "from": "00:00", "to": "07:00", "price": 0.0605, "priceUnit": "CHF/kWh"}
+        ],
+        "refundStorage": {"price": 0, "priceUnit": "CHF/kWh"}
+      }
+    },
+    {
+      "tariffName": "Wil.Strom Messtarif 2027",
+      "tariffType": "metering",
+      "standardBasegroup": false,
+      "tariffForm": "constant",
+      "startDate": "2027-01-01",
+      "endDate": "2027-12-31",
+      "comment": "inkl. MWST",
+      "customerType": "Basis: Haushaltskunden, Kleingewerbe / Strombezug unter 50'000 kWh pro Jahr",
+      "prices": {
+        "base": {"price": 7.57, "priceUnit": "CHF/M"}
+      }
+    },
+    {
+      "tariffName": "Wil.Strom Abgaben 2027",
+      "tariffType": "regional_fees",
+      "standardBasegroup": false,
+      "tariffForm": "constant",
+      "startDate": "2027-01-01",
+      "endDate": "2027-12-31",
+      "comment": "inkl. MWST",
+      "customerType": "Basis: Haushaltskunden, Kleingewerbe / Strombezug unter 50'000 kWh pro Jahr",
+      "prices": {
+        "municipalityTaxes": [
+          {"municipalityNumber": 3427, "municipalityName": "Wil (SG)", "municipalityBase": {"price": 0, "priceUnit": "CHF/M"}, "municipalityEnergy": [{"from": "00:00", "to": "00:00", "price": 0.0216, "priceUnit": "CHF/kWh"}], "municipalityComment": "Abgaben an Gemeinwesen"}
+        ],
+        "cantonalTaxes": [
+          {"cantonName": "SG", "cantonBase": {"price": 0, "priceUnit": "CHF/M"}, "cantonEnergy": [{"from": "00:00", "to": "00:00", "price": 0.0059, "priceUnit": "CHF/kWh"}], "cantonComment": "Gesetzliche Abgaben (SDL, RESERVE, SOLIDARIT.)"},
+          {"cantonName": "SG", "cantonBase": {"price": 0, "priceUnit": "CHF/M"}, "cantonEnergy": [{"from": "00:00", "to": "00:00", "price": 0.0249, "priceUnit": "CHF/kWh"}], "cantonComment": "Netzzuschlag"}
+        ]
+      }
+    }
+  ]
+}

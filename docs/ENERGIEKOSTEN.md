@@ -1,11 +1,13 @@
 # Energiekosten und Ersparnis
 
+Mit [JSON / VSE](STROMTARIFE.md) verwendet die Kostenrechnung die zum Messzeitpunkt gültige Tarifrevision. Unter **Energiekosten** lässt sich zusätzlich ein importierter Rückliefertarif mit optionalem manuellem Ersatzwert auswählen. Bestehende feste Bezugspreise gelten weiterhin in den anderen Quellenmodi.
+
 ## Einrichtung
 
 1. Öffne **Open HEMS → Konfiguration → Energiekosten** und aktiviere die Erfassung.
 2. Wähle je einen fortlaufenden Energiezähler für **Netzbezug** und **Einspeisung**. Du kannst dieselben Zähler wie im Energiedashboard von Home Assistant verwenden. Unterstützt werden Wh, kWh und MWh.
-3. Gib den Rückliefertarif in CHF/kWh ein. Verwende bei einer Anlage ohne Vergütung den Wert 0.
-4. Verwende den Bezugstarif aus **Stromtarife** oder gib einen festen Bezugstarif für diese Auswertung ein. Die zeitabhängigen Preise müssen im verwendeten Intervall vorliegen. Gib die verbrauchsabhängigen Preisanteile ein, die du berücksichtigen möchtest.
+3. Gib den Rückliefertarif in CHF/kWh ein oder aktiviere den importierten Rückliefertarif. Verwende bei einer Anlage ohne Vergütung den Wert 0.
+4. Verwende den Bezugstarif aus **Stromtarife**. Bei manuellen Tarifen und bisherigen API- oder Sensorquellen kannst du auch einen festen Bezugstarif für diese Auswertung eingeben. Die zeitabhängigen Preise müssen im verwendeten Intervall vorliegen. Gib die verbrauchsabhängigen Preisanteile ein, die du berücksichtigen möchtest.
 5. Ordne optional einen Energiezähler für den gesamten Hausverbrauch zu. Ohne diesen Zähler schätzt Open HEMS die verbrauchte Energie aus der berechneten Hausleistung. Die Kachel kennzeichnet diese Schätzung.
 
 Für eine Last kannst du zusätzlich ihren eigenen fortlaufenden Energiezähler und ihre übliche Startzeit eingeben. Open HEMS erfasst vollständige Vorgänge, die eine Lastregel startet und deren Freigabeschalter den Start bestätigt. Der Vergleich verwendet die übliche Startzeit am selben lokalen Kalendertag und die gemessene Dauer und Energieverteilung des Vorgangs.

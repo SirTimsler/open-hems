@@ -40,6 +40,7 @@ from .readings import (
 from .settings import async_register_settings
 from .solar_forecast import FORECAST_METRICS
 from .tariff_source import TARIFF_SOURCE_AGE
+from .vse_tariffs import ZONE
 from .workspace import (
     FREQUENCY_UNITS,
     VOLTAGE_UNITS,
@@ -65,6 +66,7 @@ async def async_setup_overview(hass: HomeAssistant) -> None:
                 "overview.js",
                 "settings.js",
                 "entity-search.js",
+                "vse-view.js",
             )
         ]
     )
@@ -647,12 +649,22 @@ def overview_snapshot(
                 "status": api_status,
             },
         )
+    if load.vse:
+        source = load.vse
+        state = source.status(now)["state"]
+        groups.setdefault("tariff", []).insert(0, {
+            "role": "price_api",
+            "reported_at": source.last_success.isoformat() if source.last_success else None,
+            "status": {"connected": "ok", "cached": "api_cached", "waiting": "api_waiting"}.get(
+                state, "api_failed"
+            ),
+        })
     window_start = data.get("tariff_window_start")
     window_end = data.get("tariff_window_end")
     tariff = bool(
         load.tariff_source.entity
         or load.tariff_source.url
-        or load.tariff_mode == "weekly"
+        or load.tariff_mode in ("weekly", "vse")
     )
     notices = []
     if not coordinator.last_update_success:
@@ -684,7 +696,7 @@ def overview_snapshot(
         "notices": notices,
         "active_rules": _active_rules(load, now),
         "energy_costs": coordinator.energy_costs.snapshot(
-            now, dt_util.DEFAULT_TIME_ZONE
+            now, ZONE if load.vse else dt_util.DEFAULT_TIME_ZONE
         ),
         "summary": {
             "pv_power": pv,

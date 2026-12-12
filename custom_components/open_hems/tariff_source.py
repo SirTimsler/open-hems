@@ -77,19 +77,25 @@ class TariffSource:
 
 async def async_fetch_prices(hass: HomeAssistant, url: str) -> tuple[PriceSlot, ...]:
     """Read and validate the configured JSON tariff source once."""
-    session = async_get_clientsession(hass)
+    payload = await async_fetch_document(hass, url, limit=_MAX_RESPONSE_BYTES)
+    slots = price_slots(payload.get("prices")) if isinstance(payload, dict) else ()
+    if not slots:
+        raise ValueError("Tariff API returned invalid price intervals")
+    return slots
+
+
+async def async_fetch_document(hass, url, *, limit=2 * 1024 * 1024, session=None, **kwargs):
+    """Read bounded JSON using the shared Home Assistant session."""
+    if session is None:
+        session = async_get_clientsession(hass)
     async with session.get(
-        url, timeout=ClientTimeout(total=8), allow_redirects=False
+        url, timeout=ClientTimeout(total=10), allow_redirects=False, **kwargs
     ) as response:
         if response.status != 200:
             raise ValueError("Tariff API did not return HTTP 200")
         data = bytearray()
         async for chunk in response.content.iter_chunked(16_384):
             data.extend(chunk)
-            if len(data) > _MAX_RESPONSE_BYTES:
+            if len(data) > limit:
                 raise ValueError("Tariff response exceeds maximum size")
-        payload = json.loads(data)
-        slots = price_slots(payload.get("prices")) if isinstance(payload, dict) else ()
-        if not slots:
-            raise ValueError("Tariff API returned invalid price intervals")
-    return slots
+        return await hass.async_add_executor_job(json.loads, bytes(data))

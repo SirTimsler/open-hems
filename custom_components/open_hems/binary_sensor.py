@@ -28,7 +28,7 @@ async def async_setup_entry(
     if (
         coordinator.load.tariff_source.entity
         or coordinator.load.tariff_source.url
-        or coordinator.load.tariff_mode == "weekly"
+        or coordinator.load.tariff_mode in ("weekly", "vse")
     ):
         sensors["tariff_window_active"] = None
     async_add_entities(

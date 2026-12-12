@@ -32,6 +32,7 @@ from .formula import FormulaError, compile_formula, evaluate_formula
 from .load_controller import LoadController
 from .readings import energy_readings
 from .solar_forecast import SolarForecast
+from .vse_tariffs import ZONE
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -69,6 +70,8 @@ class OpenHemsCoordinator(
     async def _async_setup(self) -> None:
         await self.load.battery_cycle.async_setup()
         await self.energy_costs.async_setup()
+        if self.load.vse:
+            await self.load.vse.async_setup()
 
     def dismiss_notification(self) -> None:
         persistent_notification.async_dismiss(self.hass, self._notification_id)
@@ -159,7 +162,7 @@ class OpenHemsCoordinator(
             measured_house
             if measured_house is not None and measured_house >= 0
             else None,
-            dt_util.DEFAULT_TIME_ZONE,
+            ZONE if self.load.vse else dt_util.DEFAULT_TIME_ZONE,
         )
         return {
             **balance,

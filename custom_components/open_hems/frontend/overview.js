@@ -27,6 +27,7 @@ const de = {
   costPv: "PV & Batterie · geschätzt", costShift: "Open HEMS · geschätzt", costTotal: "Ersparnis gesamt · geschätzt",
   costCoverage: "Mit Messwerten und Preisen erfasst", costReferenceCoverage: "Abdeckung des PV-Vergleichs",
   costEstimatedHouse: "Hausverbrauch aus Leistung geschätzt", costWaiting: "Wartet auf Zählerwerte und gültige Preise.",
+  costEstimatedTariff: "Zählerdifferenzen über Tarifwechsel wurden zeitanteilig aufgeteilt.",
   costComparisons: "Verglichene Laststarts", costNoComparisons: "Noch kein auswertbarer Lastvergleich in diesem Zeitraum.",
   costMissing: "Vergleiche mit fehlenden Daten", costActualStart: "Tatsächlicher Start", costUsualStart: "Üblicher Start",
   cost_meters: "Energiezähler für Kosten", cost_import_energy: "Bezugszähler", cost_export_energy: "Einspeisezähler",
@@ -159,6 +160,7 @@ const en = {
   costPv: "PV & battery · estimate", costShift: "Open HEMS · estimate", costTotal: "Total savings · estimate",
   costCoverage: "Covered by meters and prices", costReferenceCoverage: "PV comparison coverage",
   costEstimatedHouse: "Household energy estimated from power", costWaiting: "Waiting for meter readings and valid prices.",
+  costEstimatedTariff: "Meter deltas spanning a tariff change were allocated by elapsed time.",
   costComparisons: "Load start comparisons", costNoComparisons: "No comparable load starts for this period yet.",
   costMissing: "Comparisons with missing data", costActualStart: "Actual start", costUsualStart: "Usual start",
   cost_meters: "Energy cost meters", cost_import_energy: "Import meter", cost_export_energy: "Export meter",
@@ -812,6 +814,7 @@ class OpenHemsOverview extends HTMLElement {
       const notes = [t.costCoverage + " " + this.percent(period.coverage)];
       if (period.reference_coverage < 99.99) notes.push(t.costReferenceCoverage + " " + this.percent(period.reference_coverage));
       if (period.estimated_house) notes.push(t.costEstimatedHouse);
+      if (period.estimated_tariff) notes.push(t.costEstimatedTariff);
       card.append(element("small", notes.join(" · "), "cost-metadata"));
     }
     const events = element("details", null, "cost-events");

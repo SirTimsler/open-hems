@@ -236,8 +236,8 @@ class OpenHemsOptionsFlow(config_entries.OptionsFlowWithReload):
                 user_input[GRID_LIMITS],
                 user_input[WALLBOX],
                 user_input[TARIFF],
-                weekly=self.config_entry.options.get(WORKSPACE, {}).get("tariff_mode")
-                == "weekly",
+                scheduled=self.config_entry.options.get(WORKSPACE, {}).get("tariff_mode")
+                in ("weekly", "vse"),
             ):
                 errors["base"] = load_error
             else:
@@ -274,7 +274,7 @@ def _load_options_error(
     wallbox: dict[str, Any],
     tariff: dict[str, Any],
     *,
-    weekly: bool = False,
+    scheduled: bool = False,
 ) -> str | None:
     phases = {phase: grid[phase] for phase in PHASES if grid.get(phase)}
     currents = {
@@ -331,7 +331,7 @@ def _load_options_error(
     if url and (not valid_tariff_url(url) or tariff.get("price_source")):
         return "tariff_source"
     if (managed or wallbox["follow_tariff"]) and not (
-        weekly or url or tariff.get("price_source")
+        scheduled or url or tariff.get("price_source")
     ):
         return "tariff_source"
     if managed and not (

@@ -35,6 +35,8 @@ from custom_components.open_hems.settings import (
     _validated,
     websocket_get,
     websocket_save,
+    websocket_vse_status,
+    websocket_vse_test,
 )
 from custom_components.open_hems.tariff_source import TariffSource
 from custom_components.open_hems.workspace import blocked_priority, decide, weekly_slots
@@ -194,6 +196,50 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         entry = result["result"]
         self.assertEqual(entry.state, ConfigEntryState.LOADED)
         return entry
+
+    async def test_vse_uses_the_settings_entry_and_updates_the_tariff_entity(self):
+        source_path = Path(__file__).parent / "fixtures" / "tbw_wilstrom_basis.json"
+        document = json.loads(source_path.read_bytes())
+        entry = await self.add_open_hems()
+        connection = MagicMock()
+        now = datetime(2026, 12, 14, 19, 59, 59, tzinfo=UTC)
+        with (
+            patch("custom_components.open_hems.vse_source.async_public_document", return_value=document),
+            patch.object(dt_util, "utcnow", return_value=now) as clock,
+        ):
+            url = "https://provider.example.org/tariffs.json"
+            await unwrap(websocket_vse_test)(
+                self.hass, connection, {"id": 1, "entry": entry.entry_id, "configuration": {"url": url}}
+            )
+            connection.send_error.assert_not_called()
+            discovery = connection.send_result.call_args.args[1]
+            option = next(item for item in discovery["products"] if item["type"] == "electricity")
+            draft = _snapshot(entry, self.hass)
+            draft["options"]["workspace"] = {
+                "tariff_mode": "vse",
+                "weekly": [{"day": 0, "start": "00:00", "end": "24:00", "price": 0.23}],
+                "vse": {
+                    "url": url, "operator": discovery["number"], "vat": "gross",
+                    "product": option["id"], "components": option["suggestions"],
+                },
+            }
+            await unwrap(websocket_save)(
+                self.hass, connection, {"id": 2, "entry": entry.entry_id,
+                "revision": draft["revision"], "configuration": draft, "confirmations": []}
+            )
+            connection.send_error.assert_not_called()
+            coordinator = self.hass.data[DOMAIN][entry.entry_id]
+            await coordinator.load.vse.async_refresh(force=True)
+            self.assertEqual(self.get_state(entry, "sensor", "current_tariff"), "0.3518")
+            self.assertEqual(coordinator.data["tariff_next_change"], now + timedelta(seconds=1))
+            clock.return_value = now + timedelta(seconds=1)
+            await coordinator.async_refresh()
+            self.assertEqual(self.get_state(entry, "sensor", "current_tariff"), "0.3085")
+            unwrap(websocket_vse_status)(self.hass, connection, {"id": 3, "entry": entry.entry_id})
+            result = connection.send_result.call_args.args[1]
+            self.assertEqual(result["price"], 0.3085)
+            self.assertEqual(result["until"], "2027-12-31")
+            self.assertEqual(entry.options["workspace"]["weekly"][0]["price"], 0.23)
 
     async def test_energy_costs_are_configurable_persisted_and_visible(self):
         entry = await self.add_open_hems()
