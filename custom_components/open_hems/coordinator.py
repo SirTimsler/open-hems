@@ -27,6 +27,7 @@ from .const import (
     EVENT_ADVISORY,
 )
 from .energy import SustainedCondition, energy_balance
+from .energy_costs import EnergyCosts
 from .formula import FormulaError, compile_formula, evaluate_formula
 from .load_controller import LoadController
 from .readings import energy_readings
@@ -50,6 +51,7 @@ class OpenHemsCoordinator(
         )
         self.entry = entry
         self.load = LoadController(hass, entry)
+        self.energy_costs = EnergyCosts(hass, entry, self.load)
         self.forecast = SolarForecast(
             hass, entry.data, self.load.workspace.get("forecasts", [])
         )
@@ -66,6 +68,7 @@ class OpenHemsCoordinator(
 
     async def _async_setup(self) -> None:
         await self.load.battery_cycle.async_setup()
+        await self.energy_costs.async_setup()
 
     def dismiss_notification(self) -> None:
         persistent_notification.async_dismiss(self.hass, self._notification_id)
@@ -149,9 +152,18 @@ class OpenHemsCoordinator(
             except FormulaError as error:
                 self.formula_errors[formula_id] = error
 
+        load_data = await self.load.async_update(dt_util.utcnow())
+        measured_house = balance["house_load"]
+        self.energy_costs.update(
+            dt_util.utcnow(),
+            measured_house
+            if measured_house is not None and measured_house >= 0
+            else None,
+            dt_util.DEFAULT_TIME_ZONE,
+        )
         return {
             **balance,
-            **await self.load.async_update(dt_util.utcnow()),
+            **load_data,
             **formula_values,
             "pv_power": pv,
             "grid_power": grid,

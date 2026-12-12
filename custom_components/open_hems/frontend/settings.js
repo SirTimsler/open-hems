@@ -17,7 +17,7 @@ const tabs = [
   ["loads", "Lasten"], ["measurements", "Messungen"], ["forecasts", "PV-Prognosen"],
   ["efficiency", "Wirkungsgrad"],
   ["battery", "Batterie"],
-  ["inputs", "Eingänge"], ["outputs", "Ausgänge"], ["tariffs", "Stromtarife"],
+  ["inputs", "Eingänge"], ["outputs", "Ausgänge"], ["tariffs", "Stromtarife"], ["costs", "Energiekosten"],
 ];
 const phases = ["l1", "l2", "l3"];
 const binaryDomains = ["binary_sensor", "input_boolean", "switch"];
@@ -513,6 +513,7 @@ export class OpenHemsSettings extends HTMLElement {
       efficiency: () => this.efficiency(),
       battery: () => this.batteryCycle(),
       inputs: () => this.points("input"), outputs: () => this.points("output"), tariffs: () => this.tariffs(),
+      costs: () => this.energyCosts(),
     };
     page.append(...renderers[this.active]());
     this.content.append(page);
@@ -1445,6 +1446,38 @@ export class OpenHemsSettings extends HTMLElement {
     const value = expression();
     if (index !== tokens.length) throw Error("Rechenzeichen fehlt oder Klammer ist überzählig.");
     return value;
+  }
+
+  energyCosts() {
+    if (this.config.energy_costs_supported !== true) {
+      return [el("p", "Starte Home Assistant nach der Aktualisierung neu, um die Energiekosten einzurichten.")];
+    }
+    const costs = this.work.energy_costs || {};
+    const store = () => {
+      if (Object.keys(costs).length) this.work.energy_costs = costs;
+      else delete this.work.energy_costs;
+    };
+    return [
+      this.box("Kosten erfassen",
+        this.field("Energiekosten erfassen", costs, "enabled", "checkbox", {after: store}),
+        this.fields(
+          this.field("Zähler für Netzbezug", costs, "import_energy", "entity", {after: store}),
+          this.field("Zähler für Einspeisung", costs, "export_energy", "entity", {after: store}),
+          this.field("Hausverbrauch als Energiezähler (optional)", costs, "house_energy", "entity", {after: store}),
+          this.field("Rückliefertarif (CHF/kWh)", costs, "feed_price", "number", {min:-10, max:100, after:store}),
+          this.field("Fester Bezugstarif für die Auswertung (optional, CHF/kWh)", costs, "fixed_buy_price", "number", {min:-10, max:100, after:store}),
+        ),
+        el("p", "Wähle fortlaufende Zähler in Wh, kWh oder MWh. Trag 0 als Rückliefertarif ein, wenn du keine Vergütung erhältst. Bei leerem Bezugstarif verwendet die Auswertung deine Stromtarife."),
+        el("p", "Ohne Hausverbrauchszähler schätzt Open HEMS die verbrauchte Energie aus der gemessenen Hausleistung."),
+      ),
+      this.box("Übliche Startzeiten",
+        el("p", "Ordne einer gesteuerten Last ihren eigenen Energiezähler und die übliche Startzeit zu. Dadurch lässt sich der tatsächliche Start mit der üblichen Zeit desselben Tages vergleichen."),
+        ...this.work.loads.map(load => this.box(load.name || "Last", this.fields(
+          this.field("Energiezähler der Last (optional)", load, "cost_energy", "entity"),
+          this.field("Übliche Startzeit (optional)", load, "cost_reference_time", "time"),
+        ))),
+      ),
+    ];
   }
 
   tariffs() {

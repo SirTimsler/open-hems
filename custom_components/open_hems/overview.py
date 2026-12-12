@@ -21,6 +21,7 @@ from .const import (
 )
 from .coordinator import OpenHemsCoordinator
 from .energy import energy_balance
+from .energy_costs import COST_ENERGY_UNITS
 from .load_controller import (
     CURRENT_SOURCE_AGE,
     CURRENT_UNITS,
@@ -547,6 +548,32 @@ def overview_snapshot(
                 binary=entity == cycle.grid_charge,
                 actuator=True,
             )
+    cost_config = workspace.get("energy_costs", {})
+    if cost_config.get("enabled"):
+        for key, role in (
+            ("import_energy", "cost_import_energy"),
+            ("export_energy", "cost_export_energy"),
+            ("house_energy", "cost_house_energy"),
+        ):
+            point(
+                "cost_meters",
+                role,
+                cost_config.get(key),
+                age=None,
+                units=COST_ENERGY_UNITS,
+                minimum=0,
+            )
+        for device in load.managed.active:
+            if device.get("cost_energy"):
+                point(
+                    "cost_meters",
+                    "cost_load_energy",
+                    device["cost_energy"],
+                    age=None,
+                    units=COST_ENERGY_UNITS,
+                    minimum=0,
+                    load_group=device.get("group"),
+                )
     for rule in workspace.get("device_rules", []):
         for step in (*rule["start"], *rule["stop"]):
             entity = step["entity"]
@@ -656,6 +683,9 @@ def overview_snapshot(
         "groups": groups,
         "notices": notices,
         "active_rules": _active_rules(load, now),
+        "energy_costs": coordinator.energy_costs.snapshot(
+            now, dt_util.DEFAULT_TIME_ZONE
+        ),
         "summary": {
             "pv_power": pv,
             "pv_source_count": len(sources),

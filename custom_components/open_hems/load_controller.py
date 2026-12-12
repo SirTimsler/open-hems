@@ -172,17 +172,36 @@ class LoadController:
             notification_id=self._notification_id,
         )
 
+    def _current_price_slots(self, now: datetime) -> tuple[PriceSlot, ...]:
+        local = dt_util.as_local(now)
+        if self.tariff_mode != "weekly":
+            return self.tariff_source.read(now)
+        if self._weekly_day != local.date():
+            self._weekly_day = local.date()
+            self._weekly_slots = weekly_slots(
+                self.workspace["weekly"], local.date(), local.tzinfo
+            )
+        return self._weekly_slots
+
+    def accounting_prices(
+        self, start: datetime, end: datetime
+    ) -> tuple[PriceSlot, ...]:
+        """Retrieve each price interval overlapping the latest meter sample."""
+        slots = self._current_price_slots(end)
+        if self.tariff_mode == "weekly":
+            earlier, later = dt_util.as_local(start), dt_util.as_local(end)
+            if earlier.date() != later.date():
+                return (
+                    weekly_slots(
+                        self.workspace["weekly"], earlier.date(), earlier.tzinfo
+                    )
+                    + slots
+                )
+        return slots
+
     def _tariff_values(self, now: datetime) -> tuple[float | None, bool]:
         local = dt_util.as_local(now)
-        if self.tariff_mode == "weekly":
-            if self._weekly_day != local.date():
-                self._weekly_day = local.date()
-                self._weekly_slots = weekly_slots(
-                    self.workspace["weekly"], local.date(), local.tzinfo
-                )
-            slots = self._weekly_slots
-        else:
-            slots = self.tariff_source.read(now)
+        slots = self._current_price_slots(now)
         current = next(
             (slot.price for slot in slots if slot.start <= now < slot.end), None
         )

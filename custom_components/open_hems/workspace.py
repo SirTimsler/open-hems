@@ -143,6 +143,8 @@ _LOAD = vol.Schema(
         vol.Optional("min_off", default=0): _DURATION,
         vol.Optional("override"): vol.In(("on", "off")),
         vol.Optional("override_until"): cv.datetime,
+        vol.Optional("cost_energy"): _SENSOR,
+        vol.Optional("cost_reference_time"): vol.Match(r"^(?:[01]\d|2[0-3]):[0-5]\d$"),
         vol.Required("phases"): vol.All(
             [
                 {
@@ -302,6 +304,16 @@ _FORMULA_ERRORS = {
     "formula_expected_operator": "Rechenzeichen fehlt oder schliessende Klammer ist überzählig",
 }
 
+_ENERGY_COSTS = vol.Schema(
+    {
+        vol.Optional("enabled", default=False): bool,
+        vol.Optional("import_energy"): _SENSOR,
+        vol.Optional("export_energy"): _SENSOR,
+        vol.Optional("house_energy"): _SENSOR,
+        vol.Optional("feed_price"): bounded(-10, 100),
+        vol.Optional("fixed_buy_price"): bounded(-10, 100),
+    }
+)
 _SCHEMA = vol.Schema(
     {
         vol.Optional("groups", default=list): vol.All([_GROUP], vol.Length(max=100)),
@@ -319,6 +331,7 @@ _SCHEMA = vol.Schema(
         vol.Optional("forecasts", default=list): vol.All(
             [_FORECAST], vol.Length(max=12)
         ),
+        vol.Optional("energy_costs"): _ENERGY_COSTS,
         vol.Optional("formulas", default=list): vol.All([_FORMULA], vol.Length(max=40)),
         vol.Optional("weekly", default=list): vol.All([_WEEKLY], vol.Length(max=336)),
         vol.Optional("voltage", default=dict): {vol.In(PHASES): _SENSOR},
@@ -349,6 +362,30 @@ def valid_tariff_url(url: str) -> bool:
 def validate_workspace(raw: dict, options: dict) -> dict:
     """Check references, electrical mappings and the weekly time table."""
     config = _SCHEMA(raw)
+    costs = config.get("energy_costs", {})
+    cost_meters = [
+        costs[key]
+        for key in ("import_energy", "export_energy", "house_energy")
+        if key in costs
+    ]
+    for load in config["loads"]:
+        if bool(load.get("cost_energy")) != bool(load.get("cost_reference_time")):
+            raise vol.Invalid(
+                f"{load['name']} · Für den Kostenvergleich Energiezähler und übliche Startzeit angeben"
+            )
+        if load.get("cost_energy"):
+            cost_meters.append(load["cost_energy"])
+    if len(set(cost_meters)) != len(cost_meters):
+        raise vol.Invalid(
+            "Energiekosten · Jeder Zähler darf nur einmal verwendet werden"
+        )
+    if (
+        costs.get("enabled")
+        and not {"import_energy", "export_energy", "feed_price"} <= costs.keys()
+    ):
+        raise vol.Invalid(
+            "Energiekosten · Zähler für Netzbezug und Einspeisung sowie den Rückliefertarif angeben"
+        )
     groups = {item["id"] for item in config["groups"]}
     for key in (
         "groups",

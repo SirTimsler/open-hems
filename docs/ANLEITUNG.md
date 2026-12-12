@@ -53,6 +53,10 @@ Ohne zugeordnete Batterie-Entitäten geht Open HEMS von einer Anlage ohne Speich
 
 Unter **Open HEMS → Konfigurieren** kannst du die Hauptsicherung und die Phasenströme hinterlegen. Optional kann Open HEMS Verbraucher abwerfen, den Ladestrom einer Wallbox begrenzen und Verbraucher in einem günstigen Tariffenster freigeben. Die [Einrichtungsanleitung für Lastmanagement](LASTMANAGEMENT.md) beschreibt die benötigten Entitäten und Tarifdaten.
 
+## Energiekosten und Ersparnis
+
+Unter **Open HEMS → Konfiguration → Energiekosten** ordnest du Netzbezugs- und Einspeisezähler zu. Die neue Kachel in der Systemübersicht zeigt Kosten und geschätzte Ersparnis. Die [Anleitung zur Kostenauswertung](ENERGIEKOSTEN.md) beschreibt Tarife, Vergleichszeiten und Messlücken.
+
 ## Wirkungsgrad und Heizverhalten
 
 Unter **Open HEMS → Konfiguration → Wirkungsgrad** kannst du Formeln mit Entitäten, Zahlen, Rechenzeichen und Klammern erstellen. Werte und Ergebnis siehst du direkt im Editor. Gespeicherte Formeln stehen als Home-Assistant-Sensoren zur Verfügung. Die [Anleitung für freie Formeln](WIRKUNGSGRAD.md) beschreibt Beispiele und den Wechsel von den bisherigen Wirkungsgradprofilen.

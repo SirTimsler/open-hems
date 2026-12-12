@@ -18,6 +18,10 @@ Requires **Home Assistant Core 2025.12.5 or later** and a configured [HACS insta
 
 For a manual installation, copy `custom_components/open_hems` into your Home Assistant configuration directory at `custom_components/open_hems`. Restart Home Assistant and add the integration as described above.
 
+## Energy costs and savings
+
+Configure cumulative import and export meters and a feed-in rate under **Configuration → Energiekosten**. The overview shows metered net costs in CHF and estimates for PV, battery and managed load savings. The [German energy costs guide](docs/ENERGIEKOSTEN.md) explains comparison times, prices and data coverage.
+
 ## System overview
 
 Open **Open HEMS** in the Home Assistant sidebar using an administrator account. The page lists configured measurements and actuators, including their latest reported values and whether the readings are usable. For actuators, it shows the last command Open HEMS sent and whether Home Assistant reported the matching state. Missing measurements and failed or unconfirmed commands are highlighted. The page is added automatically with the integration and refreshes every five seconds.

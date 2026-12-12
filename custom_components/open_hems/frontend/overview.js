@@ -22,6 +22,15 @@ const de = {
   oneIssue: "1 Auffälligkeit",
   issues: "Auffälligkeiten",
   energy: "Energiemessung",
+  energyCosts: "Energiekosten & Ersparnis", costToday: "Heute", costMonth: "Monat", costYear: "Jahr",
+  costNet: "Effektive Stromkosten", costImport: "Netzbezug", costExport: "Einspeisung", costFeed: "Vergütung",
+  costPv: "PV & Batterie · geschätzt", costShift: "Open HEMS · geschätzt", costTotal: "Ersparnis gesamt · geschätzt",
+  costCoverage: "Mit Messwerten und Preisen erfasst", costReferenceCoverage: "Abdeckung des PV-Vergleichs",
+  costEstimatedHouse: "Hausverbrauch aus Leistung geschätzt", costWaiting: "Wartet auf Zählerwerte und gültige Preise.",
+  costComparisons: "Verglichene Laststarts", costNoComparisons: "Noch kein auswertbarer Lastvergleich in diesem Zeitraum.",
+  costMissing: "Vergleiche mit fehlenden Daten", costActualStart: "Tatsächlicher Start", costUsualStart: "Üblicher Start",
+  cost_meters: "Energiezähler für Kosten", cost_import_energy: "Bezugszähler", cost_export_energy: "Einspeisezähler",
+  cost_house_energy: "Hausverbrauchszähler", cost_load_energy: "Energiezähler der Last",
   pv: "PV-Anlage", battery: "Batterie", livePower: "Leistung jetzt",
   houseLoad: "Hausverbrauch", grid: "Netz", pvGeneration: "PV-Erzeugung", pvSources: "PV-Quellen",
   gridImport: "Bezug", gridExport: "Einspeisung", noGridFlow: "Kein Netzfluss",
@@ -145,6 +154,15 @@ const en = {
   oneIssue: "1 issue",
   issues: "issues",
   energy: "Energy monitoring",
+  energyCosts: "Energy costs & savings", costToday: "Today", costMonth: "Month", costYear: "Year",
+  costNet: "Actual energy cost", costImport: "Grid import", costExport: "Export", costFeed: "Credit",
+  costPv: "PV & battery · estimate", costShift: "Open HEMS · estimate", costTotal: "Total savings · estimate",
+  costCoverage: "Covered by meters and prices", costReferenceCoverage: "PV comparison coverage",
+  costEstimatedHouse: "Household energy estimated from power", costWaiting: "Waiting for meter readings and valid prices.",
+  costComparisons: "Load start comparisons", costNoComparisons: "No comparable load starts for this period yet.",
+  costMissing: "Comparisons with missing data", costActualStart: "Actual start", costUsualStart: "Usual start",
+  cost_meters: "Energy cost meters", cost_import_energy: "Import meter", cost_export_energy: "Export meter",
+  cost_house_energy: "Household energy meter", cost_load_energy: "Load energy meter",
   pv: "PV system", battery: "Battery", livePower: "Power now",
   houseLoad: "Home consumption", grid: "Grid", pvGeneration: "PV generation", pvSources: "PV sources",
   gridImport: "Import", gridExport: "Export", noGridFlow: "No grid flow",
@@ -398,6 +416,16 @@ template.innerHTML = `
     .phase-label { display: flex; justify-content: space-between; gap: 4px; font-size: 12px; }
     .phase-track { display: block; width: 100%; height: 6px; margin-top: 4px; border-radius: 6px; overflow: hidden; background: var(--hems-line); }
     .phase-track span { display: block; height: 100%; background: var(--hems-primary); border-radius: inherit; }
+    .cost-heading { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px 14px; margin-bottom:8px; }
+    .cost-heading h2 { margin:0; }
+    .cost-periods { display:flex; gap:5px; }
+    .cost-periods button { border:1px solid var(--hems-line); border-radius:7px; background:var(--hems-surface); color:var(--hems-ink); cursor:pointer; font:inherit; padding:5px 9px; }
+    .cost-periods button[aria-pressed="true"] { border-color:var(--hems-primary); font-weight:650; }
+    .cost-metadata { display:block; margin:8px 0 0; }
+    .cost-events { margin-top:9px; }
+    .cost-events ul { list-style:none; padding:0; margin:6px 0 0; }
+    .cost-events li { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:4px 12px; padding:6px 0; border-top:1px solid var(--hems-line); }
+    .cost-events li small { display:block; overflow-wrap:anywhere; }
     .metric > strong {
       display: block;
       margin-top: 3px;
@@ -503,6 +531,7 @@ class OpenHemsOverview extends HTMLElement {
     this.strings = de;
     this.language = "de-CH";
     this.groupChoices = new Map();
+    this.costPeriods = new Map();
   }
 
   set hass(hass) {
@@ -740,7 +769,79 @@ class OpenHemsOverview extends HTMLElement {
     }
   }
 
-  renderInstallation({ entry, title, groups, group_names = {}, notices, active_rules, summary }) {
+  renderEnergyCosts(entry, data) {
+    const t = this.strings;
+    const selected = this.costPeriods.get(entry) || "today";
+    const period = data.periods[selected];
+    const heading = element("div", null, "cost-heading");
+    const card = element("section", null, "overview-section metric");
+    const selector = element("div", null, "cost-periods");
+    for (const [key, name] of [["today", t.costToday], ["month", t.costMonth], ["year", t.costYear]]) {
+      const button = element("button", name);
+      button.type = "button";
+      button.setAttribute("aria-pressed", String(selected === key));
+      button.dataset.focusKey = JSON.stringify([entry, "cost-period", key]);
+      button.addEventListener("click", () => {
+        this.costPeriods.set(entry, key);
+        this.render();
+      });
+      selector.append(button);
+    }
+    heading.append(element("h2", t.energyCosts), selector);
+    card.append(heading);
+    const chf = new Intl.NumberFormat(this.language, {style:"currency", currency:"CHF"});
+    const money = value => typeof value === "number" ? chf.format(value) : "–";
+    const kwh = new Intl.NumberFormat(this.language, {maximumFractionDigits:2});
+    const energy = value => typeof value === "number" ? kwh.format(value) + " kWh" : "–";
+    const metrics = element("div", null, "metrics");
+    metrics.append(
+      this.metric(t.costNet, money(period.cost)),
+      this.metric(t.costPv, money(period.pv_saving)),
+      this.metric(t.costShift, money(period.shift_saving)),
+      this.metric(t.costTotal, money(period.total_saving)),
+    );
+    card.append(metrics);
+    if (period.imported != null) {
+      card.append(element("small", [
+        t.costImport + " " + energy(period.imported) + " · " + money(period.import_cost),
+        t.costExport + " " + energy(period.exported) + " · " + t.costFeed + " " + money(period.feed_credit),
+      ].join("  |  "), "cost-metadata"));
+    }
+    if (period.cost == null) card.append(element("small", t.costWaiting, "cost-metadata"));
+    else {
+      const notes = [t.costCoverage + " " + this.percent(period.coverage)];
+      if (period.reference_coverage < 99.99) notes.push(t.costReferenceCoverage + " " + this.percent(period.reference_coverage));
+      if (period.estimated_house) notes.push(t.costEstimatedHouse);
+      card.append(element("small", notes.join(" · "), "cost-metadata"));
+    }
+    const events = element("details", null, "cost-events");
+    events.dataset.groupKey = JSON.stringify([entry, "cost-events"]);
+    events.open = this.groupChoices.get(events.dataset.groupKey) ?? false;
+    const eventsHeading = element("summary", t.costComparisons);
+    eventsHeading.dataset.focusKey = events.dataset.groupKey;
+    events.append(eventsHeading);
+    if (period.missing_comparisons) events.append(element("small", t.costMissing + " · " + period.missing_comparisons));
+    if (!period.events.length) events.append(element("p", t.costNoComparisons));
+    else {
+      const list = element("ul");
+      for (const event of period.events) {
+        const item = element("li");
+        const description = element("div");
+        description.append(element("strong", event.name), element("small", [
+          t.costActualStart + " " + this.time(new Date(event.actual * 1000), true),
+          t.costUsualStart + " " + this.time(new Date(event.reference * 1000), true),
+          energy(event.energy),
+        ].join(" · ")));
+        item.append(description, element("strong", money(event.saved)));
+        list.append(item);
+      }
+      events.append(list);
+    }
+    card.append(events);
+    return card;
+  }
+
+  renderInstallation({ entry, title, groups, group_names = {}, notices, active_rules, energy_costs, summary }) {
     const t = this.strings;
     const installation = element("article", null, "installation");
     if (this.entries.length > 1) installation.append(element("h2", title));
@@ -776,6 +877,7 @@ class OpenHemsOverview extends HTMLElement {
     }
     installation.append(this.renderHealth(issues, notices));
     if (active_rules) installation.append(this.renderActiveRules(active_rules));
+    if (energy_costs) installation.append(this.renderEnergyCosts(entry, energy_costs));
     installation.append(this.renderPower(summary));
     if (summary.mains) installation.append(this.renderReserve(summary));
     if (categories.length) {

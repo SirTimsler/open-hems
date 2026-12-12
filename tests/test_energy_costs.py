@@ -1,0 +1,131 @@
+"""Verify cost accounting with metered energy and explicit load comparisons."""
+
+import unittest
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from custom_components.open_hems.energy_costs import EnergyCosts
+from custom_components.open_hems.load_management import PriceSlot
+
+
+class EnergyCostsTest(unittest.TestCase):
+    def setUp(self):
+        self.start = datetime(2026, 12, 12, tzinfo=UTC)
+        self.hass = SimpleNamespace(states={})
+        self.load = SimpleNamespace(
+            managed=SimpleNamespace(active=[], status={}),
+            commands={},
+            accounting_prices=Mock(return_value=()),
+            workspace={
+                "energy_costs": {
+                    "enabled": True,
+                    "import_energy": "sensor.import",
+                    "export_energy": "sensor.export",
+                    "house_energy": "sensor.house",
+                    "feed_price": 0.05,
+                }
+            },
+        )
+        self.entry = SimpleNamespace(entry_id="test")
+        store = patch(
+            "custom_components.open_hems.energy_costs.costs_store", return_value=Mock()
+        )
+        store.start()
+        self.addCleanup(store.stop)
+
+    def state(self, entity, value, unit=None):
+        attrs = {"unit_of_measurement": unit} if unit else {}
+        self.hass.states[entity] = SimpleNamespace(state=str(value), attributes=attrs)
+
+    def tick(self, costs, seconds, *, imported=0, exported=0, house=0, energy=0):
+        self.state("sensor.import", imported * 1000, "Wh")
+        self.state("sensor.export", exported, "kWh")
+        self.state("sensor.house", house, "kWh")
+        self.state("sensor.ev", energy, "kWh")
+        now = self.start + timedelta(seconds=seconds)
+        costs.update(now, None, UTC)
+        return costs.snapshot(now, UTC)["periods"]["today"]
+
+    def price(self, start, end, value):
+        return PriceSlot(
+            self.start + timedelta(seconds=start),
+            self.start + timedelta(seconds=end),
+            value,
+        )
+
+    def test_tariff_boundary_and_missing_tariff_are_treated_separately(self):
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        self.load.accounting_prices.return_value = (
+            self.price(0, 60, 0.10),
+            self.price(60, 90, 0.30),
+        )
+        self.tick(costs, 30)
+        day = self.tick(costs, 90, imported=1.2, exported=0.6, house=1.8)
+        self.assertAlmostEqual(day["import_cost"], 0.24)
+        self.assertAlmostEqual(day["feed_credit"], 0.03)
+        self.assertAlmostEqual(day["cost"], 0.21)
+        self.assertAlmostEqual(day["pv_saving"], 0.15)
+        self.assertIsNone(day["shift_saving"])
+
+        day = self.tick(costs, 120, imported=2, exported=0.6, house=2.6)
+        self.assertAlmostEqual(day["imported"], 2)
+        self.assertAlmostEqual(day["cost"], 0.21)
+        self.assertEqual(day["coverage"], 50)
+        self.assertAlmostEqual(day["total_saving"], 0.15)
+
+    def test_load_comparison_accounts_for_lost_export_and_never_counts_it_twice(self):
+        self.load.managed.active = [
+            {
+                "id": "ev",
+                "name": "Wallbox",
+                "switch": "switch.ev",
+                "cost_energy": "sensor.ev",
+                "cost_reference_time": "00:00",
+            }
+        ]
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        self.load.accounting_prices.return_value = (
+            self.price(0, 60, 0.30),
+            self.price(60, 120, 0.10),
+        )
+        self.state("switch.ev", "off")
+        self.tick(costs, 0)
+        self.tick(costs, 60, exported=1)
+
+        self.state("switch.ev", "on")
+        self.load.commands["switch.ev"] = SimpleNamespace(
+            target="on", confirmed=True, sent_at=self.start + timedelta(seconds=60)
+        )
+        self.load.managed.status["ev"] = {"rule_id": "go", "action": "on"}
+        self.tick(costs, 65, exported=1)
+
+        self.state("switch.ev", "off")
+        day = self.tick(costs, 120, imported=1, exported=1, house=1, energy=1)
+        self.assertAlmostEqual(day["cost"], 0.05)
+        self.assertAlmostEqual(day["pv_saving"], 0.30)
+        self.assertAlmostEqual(day["shift_saving"], -0.05)
+        self.assertAlmostEqual(day["total_saving"], 0.25)
+        self.assertAlmostEqual(day["events"][0]["saved"], -0.05)
+
+    def test_reset_and_gap_do_not_charge_an_unknown_delta(self):
+        self.load.workspace["energy_costs"]["fixed_buy_price"] = 0.20
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        self.tick(costs, 0, imported=99)
+        self.assertIsNone(self.tick(costs, 20, imported=0.1)["cost"])
+        day = self.tick(costs, 40, imported=1.1, house=1)
+        self.assertAlmostEqual(day["cost"], 0.2)
+        day = self.tick(costs, 190, imported=5.1, house=5)
+        self.assertAlmostEqual(day["cost"], 0.2)
+        self.assertAlmostEqual(day["coverage"], 20 / 190 * 100)
+        costs.store.async_delay_save.assert_called()
+
+    def test_costs_are_split_at_midnight(self):
+        self.start = datetime(2026, 12, 12, 23, 59, 30, tzinfo=UTC)
+        self.load.workspace["energy_costs"]["fixed_buy_price"] = 0.20
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        self.tick(costs, 0)
+        self.tick(costs, 60, imported=2, house=2)
+        report = costs.snapshot(self.start + timedelta(seconds=60), UTC)["periods"]
+        self.assertAlmostEqual(report["today"]["cost"], 0.2)
+        self.assertAlmostEqual(report["month"]["cost"], 0.4)

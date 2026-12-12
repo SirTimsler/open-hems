@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.0
+
+- Add an Energy costs & savings card with day, month and year totals in CHF.
+- Use metered import and export values to calculate running costs. Show separately estimated PV and battery benefits and savings from managed load starts.
+
+[Release notes](docs/releases/v0.13.0.md)
+
 ## 0.12.0
 
 - Add a free-form editor with live entity readings, numbers, arithmetic operators, parentheses and reorderable blocks.

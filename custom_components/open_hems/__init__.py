@@ -11,6 +11,7 @@ from homeassistant.loader import async_get_loaded_integration
 from .battery_cycle import cycle_store
 from .const import DOMAIN, PLATFORMS
 from .coordinator import OpenHemsCoordinator
+from .energy_costs import costs_store
 from .migration import async_remove_legacy_efficiency, migrate_input_rules
 from .overview import async_hide_overview, async_setup_overview, async_show_overview
 
@@ -51,6 +52,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entries = hass.data[DOMAIN]
     coordinator = entries.pop(entry.entry_id)
     await coordinator.load.async_close()
+    await coordinator.energy_costs.async_close()
     coordinator.dismiss_notification()
     return True
 
@@ -58,5 +60,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Remove the saved battery control phase when deleting the entry."""
     await cycle_store(hass, entry.entry_id).async_remove()
+    await costs_store(hass, entry.entry_id).async_remove()
     if not hass.data.get(DOMAIN):
         async_hide_overview(hass)

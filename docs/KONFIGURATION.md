@@ -17,6 +17,7 @@ Für die Entitätsauswahl suche nach dem Anzeigenamen oder der Entitäts-ID. Die
 | **Eingänge** | Binäre Eingänge und Freigaben zuordnen, benennen und gruppieren. |
 | **Ausgänge** | Schalter und Sollwerte benennen und gruppieren. |
 | **Stromtarife** | HTTPS-API testen, einen vorhandenen Tarifsensor wählen oder einen eigenen Wochentarif erfassen. |
+| **Energiekosten** | Energiezähler, Rückliefertarif und übliche Startzeiten für die [Kostenauswertung](ENERGIEKOSTEN.md) einrichten. |
 
 Unter **Messungen**, **Eingänge** und **Ausgänge** kannst du eine bereits verwendete Entität direkt aus der Liste übernehmen und ihr einen Anzeigenamen und eine Gruppe geben. Verwendet eine Last oder Berechnung dieselbe Entität, erscheint sie mit ihrer Funktion in der Gruppe. Die Übersicht zeigt den letzten Befehl, den gemeldeten Zustand und den Grund für die Entscheidung. Die letzten Entscheidungen sind bis zum Neustart oder Neuladen in der Ansicht verfügbar.
 

@@ -1,0 +1,26 @@
+# Energiekosten und Ersparnis
+
+## Einrichtung
+
+1. Öffne **Open HEMS → Konfiguration → Energiekosten** und aktiviere die Erfassung.
+2. Wähle je einen fortlaufenden Energiezähler für **Netzbezug** und **Einspeisung**. Du kannst dieselben Zähler wie im Energiedashboard von Home Assistant verwenden. Unterstützt werden Wh, kWh und MWh.
+3. Gib den Rückliefertarif in CHF/kWh ein. Verwende bei einer Anlage ohne Vergütung den Wert 0.
+4. Verwende den Bezugstarif aus **Stromtarife** oder gib einen festen Bezugstarif für diese Auswertung ein. Die zeitabhängigen Preise müssen im verwendeten Intervall vorliegen. Gib die verbrauchsabhängigen Preisanteile ein, die du berücksichtigen möchtest.
+5. Ordne optional einen Energiezähler für den gesamten Hausverbrauch zu. Ohne diesen Zähler schätzt Open HEMS die verbrauchte Energie aus der berechneten Hausleistung. Die Kachel kennzeichnet diese Schätzung.
+
+Für eine Last kannst du zusätzlich ihren eigenen fortlaufenden Energiezähler und ihre übliche Startzeit eingeben. Open HEMS erfasst vollständige Vorgänge, die eine Lastregel startet und deren Freigabeschalter den Start bestätigt. Der Vergleich verwendet die übliche Startzeit am selben lokalen Kalendertag und die gemessene Dauer und Energieverteilung des Vorgangs.
+
+## Kachel und Berechnung
+
+Wähle in der Systemübersicht **Heute**, **Monat** oder **Jahr**. Die Abdeckung zeigt, welcher Anteil des Zeitraums sowohl gemessene kWh als auch Preise hat. Die Auswertung beginnt mit der Einrichtung. Ist die Abdeckung unvollständig, stellen die angezeigten Beträge die erfassten Teilwerte dar. Zähler-Resets, längere Messlücken und Tarifintervalle ohne Preis bleiben offen. Die Rechnung erfasst die verbrauchsabhängigen Kosten. Grundgebühren, Leistungspreise und andere feste Rechnungspositionen können separat anfallen.
+
+| Anzeige | Berechnung |
+| --- | --- |
+| Effektive Stromkosten | Summe aus Netzbezug × Bezugspreis abzüglich Einspeisung × Rückliefertarif je Preisintervall. Zählerdifferenzen werden an Tarifgrenzen zeitanteilig aufgeteilt. |
+| PV & Batterie | Vergleich mit reinem Netzbezug für den erfassten Hausverbrauch. Bei auswertbaren Lastverschiebungen wird für beide Seiten die übliche Startzeit angesetzt. PV und Batterie werden gemeinsam ausgewiesen. |
+| Open HEMS | Geschätzter Kostenunterschied der ausgewerteten Laststarts. Die Berechnung verschiebt das Lastprofil in Minutenwerten und bewertet den veränderten Netzbezug beziehungsweise die Einspeisung. Die aufgezeichneten PV- und Batterieflüsse dienen dabei als Vergleichsbasis. |
+| Ersparnis gesamt | Summe der beiden Beiträge auf einer gemeinsamen Datenbasis. Sie setzt eine vollständige Hausverbrauchsbasis für die bepreisten Messintervalle voraus. |
+
+Klappe **Verglichene Laststarts** auf, um Startzeit, Vergleichszeit, Energie und Differenz in CHF zu sehen. Ein negativer Betrag bedeutet Mehrkosten. So kann ein Start mit günstigem Netzpreis trotzdem mehr kosten, wenn beim üblichen Start genügend PV-Überschuss vorhanden gewesen wäre. Für einen Vergleich müssen für beide Zeitfenster Messdaten und Preise vorliegen.
+
+Die Kachel rechnet mit dem historischen Tarif zum Messzeitpunkt. Wenn du später Preise änderst, gelten die neuen Preise für die folgende Erfassung. Die Beträge werden innerhalb des gewählten Zeitraums nach dem Zeitpunkt der jeweiligen Netzenergie verbucht. Die Liste ordnet Vergleiche nach dem tatsächlichen Start. Ein Vorgang über Mitternacht kann deshalb Beträge an zwei Tagen verändern.

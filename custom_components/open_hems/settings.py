@@ -86,6 +86,7 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
         "battery_rules_supported": True,
         "battery_after_upper_soc_supported": True,
         "formulas_supported": True,
+        "energy_costs_supported": True,
         "flat_rules_supported": True,
         "battery_rule_priorities_supported": True,
         "rule_forecast_age_seconds": MAX_FORECAST_AGE.total_seconds(),

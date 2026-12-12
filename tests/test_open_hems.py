@@ -195,6 +195,59 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entry.state, ConfigEntryState.LOADED)
         return entry
 
+    async def test_energy_costs_are_configurable_persisted_and_visible(self):
+        entry = await self.add_open_hems()
+        draft = _snapshot(entry, self.hass)
+        draft["options"]["workspace"] = {
+            "energy_costs": {
+                "enabled": True,
+                "import_energy": "sensor.cost_import",
+                "export_energy": "sensor.cost_export",
+                "house_energy": "sensor.cost_house",
+                "feed_price": 0.1,
+                "fixed_buy_price": 0.25,
+            }
+        }
+        config = draft["options"]["workspace"]["energy_costs"]
+        config["export_energy"] = config["import_energy"]
+        with self.assertRaisesRegex(vol.Invalid, "nur einmal"):
+            _validated(entry, draft, [], self.hass)
+        config["export_energy"] = "sensor.cost_export"
+
+        connection = MagicMock()
+        await unwrap(websocket_save)(
+            self.hass,
+            connection,
+            {
+                "id": 1,
+                "entry": entry.entry_id,
+                "revision": draft["revision"],
+                "configuration": draft,
+                "confirmations": [],
+            },
+        )
+        connection.send_error.assert_not_called()
+        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        stamp = datetime(2026, 12, 12, 12, tzinfo=UTC)
+        for index, meters in enumerate(((0, 0, 0), (2, 1, 4))):
+            for key, value in zip(("import", "export", "house"), meters, strict=True):
+                self.hass.states.async_set(
+                    f"sensor.cost_{key}", value, {"unit_of_measurement": "kWh"}
+                )
+            coordinator.energy_costs.update(
+                stamp + timedelta(seconds=index * 30), None, UTC
+            )
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        snapshot = overview_snapshot(coordinator, stamp + timedelta(seconds=30))
+        self.assertAlmostEqual(
+            snapshot["energy_costs"]["periods"]["today"]["cost"], 0.40
+        )
+        self.assertAlmostEqual(
+            snapshot["energy_costs"]["periods"]["today"]["pv_saving"], 0.60
+        )
+        self.assertEqual(len(snapshot["groups"]["cost_meters"]), 3)
+
     async def test_contact_polarity_applies_to_input_rules_and_load_requests(self):
         self.set_measurements()
         entry = await self.add_open_hems()
