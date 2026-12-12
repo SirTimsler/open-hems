@@ -20,7 +20,6 @@ from .const import (
     MAX_SAMPLE_AGE,
 )
 from .coordinator import OpenHemsCoordinator
-from .efficiency_monitor import HEATING_SOURCE_AGE, INVERTER_SOURCE_AGE
 from .energy import energy_balance
 from .load_controller import (
     CURRENT_SOURCE_AGE,
@@ -30,7 +29,6 @@ from .load_controller import (
 )
 from .load_management import price_slots
 from .readings import (
-    ENERGY_TO_KWH,
     PERCENT,
     POWER_TO_WATTS,
     energy_readings,
@@ -187,7 +185,6 @@ def overview_snapshot(
     """Report mapped inputs, latest requests and independently reported states."""
     load = coordinator.load
     config = coordinator.entry.data
-    efficiency = coordinator.efficiency
     groups: dict[str, list[dict]] = {}
     workspace = load.workspace
     point_meta = {row["entity"]: row for row in workspace.get("points", [])}
@@ -398,34 +395,6 @@ def overview_snapshot(
             "tariff", "tariff_switch", entity_id, age=None, binary=True, actuator=True
         )
 
-    for key in ("ac_power", "dc_power"):
-        point(
-            "efficiency",
-            key,
-            efficiency.inverter.get(key),
-            age=INVERTER_SOURCE_AGE,
-            units=POWER_TO_WATTS,
-        )
-    for key in ("charge_kwh", "discharge_kwh"):
-        point(
-            "efficiency",
-            key,
-            efficiency.battery.get(key),
-            units=ENERGY_TO_KWH,
-            minimum=0,
-        )
-    point("efficiency", "battery_power", efficiency.power_entity, units=POWER_TO_WATTS)
-    for key in ("electric_kwh", "thermal_kwh", "room_temperature"):
-        is_temperature = key == "room_temperature"
-        point(
-            "efficiency",
-            key,
-            efficiency.heating.get(key),
-            age=HEATING_SOURCE_AGE,
-            units={"°C": 1.0, "°F": 1.0, "K": 1.0} if is_temperature else ENERGY_TO_KWH,
-            minimum=None if is_temperature else 0,
-        )
-
     for phase, entity in workspace.get("voltage", {}).items():
         point(
             "mains",
@@ -489,54 +458,35 @@ def overview_snapshot(
                     actuator=True,
                     load_group=group,
                 )
-    for profile, monitor in coordinator.profiles:
-        group = profile.get("group")
-        for source, units in (
-            ("ac", POWER_TO_WATTS),
-            ("dc", POWER_TO_WATTS),
-            ("power", POWER_TO_WATTS),
-            ("soc", PERCENT),
-            ("charged", ENERGY_TO_KWH),
-            ("discharged", ENERGY_TO_KWH),
-            ("electric", ENERGY_TO_KWH),
-            ("thermal", ENERGY_TO_KWH),
-            ("room", {"°C": 1.0, "°F": 1.0, "K": 1.0}),
-        ):
-            role = (
-                {"ac": "useful_power", "dc": "input_power"}.get(source, source)
-                if profile["kind"] == "power_ratio"
-                else source
-            )
-            point(
-                "efficiency", role, profile.get(source), units=units, load_group=group
-            )
-        results = coordinator.profile_results.get(profile["id"], {})
-        bucket = groups.setdefault(f"group:{group}" if group else "efficiency", [])
-        for key, unit in {
-            "inverter_efficiency": "%",
-            "battery_round_trip": "%",
-            "heating_cop": None,
-            "heating_room_response": "°C/kWh",
-        }.items():
-            if key in results:
-                result = results[key]
-                bucket.append(
-                    {
-                        "name": profile["name"],
-                        "role": "ratio_efficiency"
-                        if key == "inverter_efficiency"
-                        and profile["kind"] == "power_ratio"
-                        else key,
-                        "virtual": True,
-                        "unit": unit,
-                        "value": round(result, 3)
-                        if isinstance(result, (int, float))
-                        else result,
-                        "status": "calculated"
-                        if result is not None
-                        else "awaiting_calculation",
-                    }
+    for formula in coordinator.formulas:
+        group = formula.get("group")
+        for token in formula["tokens"]:
+            if token["kind"] == "entity":
+                point(
+                    "efficiency",
+                    "formula_source",
+                    token["entity"],
+                    age=None,
+                    load_group=group,
                 )
+        bucket = groups.setdefault(f"group:{group}" if group else "efficiency", [])
+        result = coordinator.data.get(f"formula_{formula['id']}")
+        error = coordinator.formula_errors.get(formula["id"])
+        bucket.append(
+            {
+                "name": formula["name"],
+                "role": "formula",
+                "virtual": True,
+                "unit": formula.get("unit"),
+                "value": result,
+                "status": error.code
+                if error
+                else "calculated"
+                if result is not None
+                else "awaiting_calculation",
+                "detail": error.entity if error else None,
+            }
+        )
     cycle = load.battery_cycle
     if cycle.active:
         groups.setdefault("battery_cycle", []).append(

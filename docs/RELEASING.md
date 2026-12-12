@@ -36,19 +36,20 @@ Kontrolliere in **Actions** die beiden Home-Assistant-Testläufe, **Hassfest** u
 ## Release erstellen und über HACS prüfen
 
 1. Passe bei späteren Versionen zuerst `version` in `custom_components/open_hems/manifest.json`, das Changelog und die Release-Notiz an. Die HACS-Mindestversion für Home Assistant steht in `hacs.json` und muss zur getesteten Mindestversion passen.
-2. Markiere den geprüften Commit. Für 0.9.3 lauten die Befehle am geprüften Commit wie folgt.
+2. Markiere den geprüften Commit. Für 0.12.0 lauten die Befehle am geprüften Commit wie folgt.
 
    ```sh
-   git tag -a v0.9.3 -m "Open HEMS 0.9.3"
-   git push origin v0.9.3
-   gh release create v0.9.3 --verify-tag --draft \
-     --title "Open HEMS 0.9.3" --notes-file docs/releases/v0.9.3.md
+   git tag -a v0.12.0 -m "Open HEMS 0.12.0"
+   git push origin v0.12.0
+   gh release create v0.12.0 --verify-tag --draft \
+     --title "Open HEMS 0.12.0" --notes-file docs/releases/v0.12.0.md
    ```
 
 3. Den Release-Entwurf auf GitHub prüfen und veröffentlichen. HACS lädt die Integration aus `custom_components/open_hems/` im Repository-Stand dieses Tags. Diese Struktur braucht kein separates Release-ZIP.
-4. Das öffentliche Repository in einer Home-Assistant-Testinstanz über HACS als benutzerdefiniertes Repository vom Typ **Integration** hinzufügen. Prüfe, ob HACS die Release-Version anbietet, sie installiert und Open HEMS nach dem Neustart als Integration hinzugefügt werden kann.
+4. Auf einer Testinstanz mit älteren Wirkungsgradprofilen das Update und die Bereinigung prüfen. Danach eine Formel anlegen und ihren Sensor sowie die Anzeige in der Systemübersicht prüfen.
+5. Das öffentliche Repository in einer Home-Assistant-Testinstanz über HACS als benutzerdefiniertes Repository vom Typ **Integration** hinzufügen. Prüfe, ob HACS die Release-Version anbietet, sie installiert und Open HEMS nach dem Neustart als Integration hinzugefügt werden kann.
 
-[HACS-Veröffentlichung](https://www.hacs.xyz/docs/publish/start/) · [GitHub-CLI für Releases](https://cli.github.com/manual/gh_release_create)
+[HACS-Anforderungen für Integrationen](https://www.hacs.xyz/docs/publish/integration/) · [GitHub-CLI für Releases](https://cli.github.com/manual/gh_release_create)
 
 ## Aufnahme in den HACS-Standardkatalog beantragen
 

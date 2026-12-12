@@ -18,12 +18,12 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, SupportsResponse, callback
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import entity_registry
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from custom_components.open_hems import coordinator as coordinator_module
 from custom_components.open_hems.battery_cycle import CycleState, pv_surplus
 from custom_components.open_hems.const import DOMAIN, EVENT_ADVISORY
-from custom_components.open_hems.efficiency_monitor import battery_store
 from custom_components.open_hems.energy import SustainedCondition, energy_balance
 from custom_components.open_hems.managed_loads import asymmetric_targets
 from custom_components.open_hems.overview import (
@@ -585,7 +585,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             await self.hass.config_entries.async_add(entry)
         dismiss.assert_any_call(self.hass, "open_hems_washing_machine")
         self.assertEqual(entry.state, ConfigEntryState.LOADED)
-        self.assertEqual(entry.version, 3)
+        self.assertEqual(entry.version, 4)
         self.assertEqual(entry.data, _BASE_DATA)
         self.assertEqual(self.hass.states.get(actuator).state, "on")
         self.assertIsNone(registry.async_get(diagnostic))
@@ -598,170 +598,127 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.hass.states.async_set("binary_sensor.test_lock", "off")
         self.assertEqual(blocked_priority(self.hass, workspace, dt_util.utcnow()), 1000)
 
-    async def test_efficiency_options_sensor_setup_and_battery_result_persistence(self):
-        self.set_measurements()
+    async def test_migration_removes_legacy_efficiency_and_keeps_battery_settings(self):
         entry = await self.add_open_hems()
-        options = self.hass.config_entries.options
-        form = await options.async_init(entry.entry_id)
-        settings = {
-            "inverter": {"ac_power": "sensor.test_ac", "dc_power": "sensor.test_dc"},
-            "battery": {
-                "charge_kwh": "sensor.test_charge",
-                "discharge_kwh": "sensor.test_discharge",
-            },
-            "heating": {
-                "electric_kwh": "sensor.test_heat_input",
-                "room_temperature": "sensor.test_room",
-            },
+        self.assertTrue(await self.hass.config_entries.async_unload(entry.entry_id))
+        workspace = {
+            "profiles": [{"id": "old", "kind": "heating"}],
+            "groups": [{"id": "heating", "name": "Heizung"}],
+            "battery_cycle": {"upper_soc": 80, "after_upper_soc_mode": "automatic"},
         }
-        result = await options.async_configure(form["flow_id"], settings)
-        self.assertEqual(result["errors"], {"base": "battery_soc_source"})
         self.hass.config_entries.async_update_entry(
-            entry, data={**entry.data, "battery_soc_entity": "sensor.test_soc"}
+            entry,
+            version=3,
+            options={
+                "inverter": {"ac_power": "sensor.test_ac"},
+                "battery": {"source": "signed_power"},
+                "heating": {"room_temperature": "sensor.test_room"},
+                "workspace": workspace,
+            },
         )
-        result = await options.async_configure(form["flow_id"], settings)
-        self.assertEqual(result["type"], "create_entry")
-        await self.hass.async_block_till_done()
+        registry = entity_registry.async_get(self.hass)
+        old = registry.async_get_or_create(
+            "sensor", DOMAIN, f"{entry.entry_id}_heating_cop"
+        ).entity_id
+        stores = [
+            Store(self.hass, 1, f"{DOMAIN}.{key}.efficiency")
+            for key in (entry.entry_id, f"{entry.entry_id}.old")
+        ]
+        for store in stores:
+            await store.async_save({"sample": 4})
+        self.assertTrue(await self.hass.config_entries.async_setup(entry.entry_id))
+        self.assertEqual(entry.version, 4)
+        self.assertNotIn("inverter", entry.options)
+        self.assertNotIn("battery", entry.options)
+        self.assertNotIn("heating", entry.options)
+        self.assertEqual(
+            entry.options["workspace"],
+            {key: val for key, val in workspace.items() if key != "profiles"},
+        )
+        self.assertIsNone(registry.async_get(old))
+        for store in stores:
+            self.assertIsNone(await store.async_load())
 
-        self.assertEqual(
-            self.get_state(entry, "sensor", "battery_cycle_status"), "waiting_for_data"
-        )
-        self.hass.states.async_set("sensor.test_ac", 3.8, {"unit_of_measurement": "kW"})
-        self.hass.states.async_set("sensor.test_dc", 4000, {"unit_of_measurement": "W"})
-        self.hass.states.async_set(
-            "sensor.test_heat_input", 0, {"unit_of_measurement": "kWh"}
-        )
-        self.hass.states.async_set(
-            "sensor.test_room", 20, {"unit_of_measurement": "°C"}
-        )
-
-        for index, soc in enumerate((50, 52, 54, 56, 58, 60, 58, 56, 54, 52, 50)):
-            self.hass.states.async_set(
-                "sensor.test_soc", soc, {"unit_of_measurement": "%"}
-            )
-            self.hass.states.async_set(
-                "sensor.test_charge", min(index, 5) * 360, {"unit_of_measurement": "Wh"}
-            )
-            self.hass.states.async_set(
-                "sensor.test_discharge",
-                max(0, index - 5) * 0.32,
-                {"unit_of_measurement": "kWh"},
-            )
-            await self.refresh_at(entry, index * 120)
-
-        self.assertEqual(self.get_state(entry, "sensor", "inverter_efficiency"), "95.0")
-        self.assertEqual(self.get_state(entry, "sensor", "battery_round_trip"), "88.89")
-        self.assertEqual(
-            self.get_state(entry, "sensor", "battery_cycle_charged"), "1.8"
-        )
-        self.assertEqual(
-            self.get_state(entry, "sensor", "battery_cycle_discharged"), "1.6"
-        )
-        self.assertEqual(
-            self.get_state(entry, "sensor", "heating_room_response"), "unavailable"
-        )
-        completed = self.get_state(entry, "sensor", "battery_cycle_completed_at")
-        self.assertIsNotNone(dt_util.parse_datetime(completed))
-
-        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
-        self.assertEqual(self.get_state(entry, "sensor", "battery_round_trip"), "88.89")
-        self.assertEqual(
-            self.get_state(entry, "sensor", "battery_cycle_completed_at"), completed
-        )
-
-        await battery_store(self.hass, entry.entry_id).async_save(
-            {
-                "key": [
-                    "sensor.test_soc",
-                    "sensor.test_charge",
-                    "sensor.test_discharge",
-                    50,
-                    60,
-                    15000,
-                ],
-                "charged_kwh": 1.5,
-                "discharged_kwh": 1.2,
-                "finished_at": completed,
-            }
-        )
-        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
-        self.assertEqual(self.get_state(entry, "sensor", "battery_round_trip"), "80.0")
-        self.assertEqual(
-            self.get_state(entry, "sensor", "battery_cycle_lower_soc"), "50.0"
-        )
-        self.assertEqual(
-            self.get_state(entry, "sensor", "battery_cycle_upper_soc"), "60.0"
-        )
-
-        form = await options.async_init(entry.entry_id)
-        result = await options.async_configure(
-            form["flow_id"],
-            {**settings, "battery": {**settings["battery"], "max_power_w": 12000}},
-        )
-        self.assertEqual(result["type"], "create_entry")
-        await self.hass.async_block_till_done()
-        self.assertEqual(
-            self.get_state(entry, "sensor", "battery_round_trip"), "unavailable"
-        )
-
-    async def test_signed_battery_power_reuses_sensor_and_sign_from_setup(self):
-        self.set_measurements()
+    async def test_formula_saves_as_sensor_updates_and_becomes_unavailable(self):
         entry = await self.add_open_hems()
-        self.hass.config_entries.async_update_entry(
-            entry, data={**entry.data, "battery_soc_entity": "sensor.test_soc"}
+        self.hass.states.async_set(
+            "sensor.room_end", 21.3, {"unit_of_measurement": "°C"}
         )
-        options = self.hass.config_entries.options
-        form = await options.async_init(entry.entry_id)
-        settings = {"battery": {"source": "signed_power"}}
-        result = await options.async_configure(form["flow_id"], settings)
-        self.assertEqual(result["type"], "create_entry")
+        self.hass.states.async_set(
+            "sensor.room_start", 19.5, {"unit_of_measurement": "°C"}
+        )
+        self.hass.states.async_set(
+            "sensor.heating_energy", 2.4, {"unit_of_measurement": "kWh"}
+        )
+        formula = {
+            "id": "heat",
+            "name": "Heizwirkung",
+            "unit": "K/kWh",
+            "tokens": [
+                {"kind": "operator", "value": "("},
+                {"kind": "entity", "entity": "sensor.room_end"},
+                {"kind": "operator", "value": "-"},
+                {"kind": "entity", "entity": "sensor.room_start"},
+                {"kind": "operator", "value": ")"},
+                {"kind": "operator", "value": "/"},
+                {"kind": "entity", "entity": "sensor.heating_energy"},
+            ],
+        }
+        draft = _snapshot(entry, self.hass)
+        draft["options"]["workspace"] = {"formulas": [formula]}
+        connection = MagicMock()
+        await unwrap(websocket_save)(
+            self.hass,
+            connection,
+            {
+                "id": 1,
+                "entry": entry.entry_id,
+                "revision": draft["revision"],
+                "configuration": draft,
+                "confirmations": [],
+            },
+        )
+        connection.send_error.assert_not_called()
         await self.hass.async_block_till_done()
-
-        start = dt_util.utcnow()
-        signed_samples = (
-            (50, 6),
-            (52, 6),
-            (54, 6),
-            (56, 6),
-            (58, 6),
-            (60, 6),
-            (60, 0),
-            (60, -5.4),
-            (58, -5.4),
-            (56, -5.4),
-            (54, -5.4),
-            (52, -5.4),
-            (50, -5.4),
+        self.assertAlmostEqual(
+            float(self.get_state(entry, "sensor", "formula_heat")), 0.75
         )
-        for index, (soc, power) in enumerate(signed_samples):
-            seconds = index * 120
-            now = start + timedelta(seconds=seconds)
-            self.hass.states.async_set(
-                "sensor.test_battery",
-                power,
-                {"unit_of_measurement": "kW"},
-                timestamp=now.timestamp(),
-            )
-            self.hass.states.async_set(
-                "sensor.test_soc",
-                soc,
-                {"unit_of_measurement": "%"},
-                timestamp=now.timestamp(),
-            )
-            with patch.object(coordinator_module, "dt_util") as clock:
-                clock.utcnow.return_value = now
-                await self.refresh_at(entry, seconds)
-
-        self.assertEqual(
-            self.get_state(entry, "sensor", "battery_cycle_charged"), "1.1"
+        registry = entity_registry.async_get(self.hass)
+        entity = registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{entry.entry_id}_formula_heat"
         )
         self.assertEqual(
-            self.get_state(entry, "sensor", "battery_cycle_discharged"), "0.99"
+            self.hass.states.get(entity).attributes["unit_of_measurement"], "K/kWh"
         )
-        self.assertEqual(self.get_state(entry, "sensor", "battery_round_trip"), "90.0")
+        formula["tokens"][-1] = {"kind": "entity", "entity": entity}
+        with self.assertRaisesRegex(vol.Invalid, "ursprünglichen Messentitäten"):
+            _validated(entry, draft, [], self.hass)
 
-        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
-        self.assertEqual(self.get_state(entry, "sensor", "battery_round_trip"), "90.0")
+        self.hass.states.async_set("sensor.heating_energy", 0)
+        await self.hass.data[DOMAIN][entry.entry_id].async_refresh()
+        self.assertEqual(self.get_state(entry, "sensor", "formula_heat"), "unavailable")
+        self.hass.states.async_set("sensor.heating_energy", 3.6)
+        await self.hass.data[DOMAIN][entry.entry_id].async_refresh()
+        self.assertAlmostEqual(
+            float(self.get_state(entry, "sensor", "formula_heat")), 0.5
+        )
+
+        updated = _snapshot(entry, self.hass)
+        updated["options"]["workspace"]["formulas"] = []
+        connection.reset_mock()
+        await unwrap(websocket_save)(
+            self.hass,
+            connection,
+            {
+                "id": 2,
+                "entry": entry.entry_id,
+                "revision": updated["revision"],
+                "configuration": updated,
+                "confirmations": [],
+            },
+        )
+        connection.send_error.assert_not_called()
+        self.assertIsNone(registry.async_get(entity))
 
     async def test_grid_limit_takes_priority_over_tariff_and_wallbox(self):
         self.set_measurements()
@@ -1189,14 +1146,19 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
                         "action": "on",
                     }
                 ],
-                "profiles": [
+                "formulas": [
                     {
                         "id": "wr",
                         "name": "Wechselrichter",
-                        "kind": "inverter",
                         "group": "car",
-                        "ac": "sensor.test_pv",
-                        "dc": "sensor.test_dc",
+                        "unit": "%",
+                        "tokens": [
+                            {"kind": "entity", "entity": "sensor.test_pv"},
+                            {"kind": "operator", "value": "/"},
+                            {"kind": "entity", "entity": "sensor.test_dc"},
+                            {"kind": "operator", "value": "*"},
+                            {"kind": "number", "value": 100},
+                        ],
                     }
                 ],
                 "tariff_mode": "weekly",
@@ -1240,10 +1202,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             )
         )
         self.assertTrue(
-            any(
-                row["role"] == "inverter_efficiency" and row["value"] == 80
-                for row in grouped
-            )
+            any(row["role"] == "formula" and row["value"] == 80 for row in grouped)
         )
         self.assertEqual(result["summary"]["price"], 0.2)
         self.assertEqual(

@@ -27,15 +27,7 @@ from .const import (
     MAX_FORECAST_AGE,
     MAX_SAMPLE_AGE,
 )
-from .efficiency_monitor import (
-    BATTERY_COUNTERS,
-    BATTERY_SIGNED_POWER,
-    DEFAULT_HEATING_WINDOW_MIN,
-    DEFAULT_MAX_BATTERY_POWER_W,
-    DEFAULT_MIN_INVERTER_DC_W,
-    POWER_SIGN_CHARGE,
-    POWER_SIGN_DISCHARGE,
-)
+from .formula import FormulaError, compile_formula
 from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX, PriceSlot
 from .readings import BINARY_DOMAINS, POWER_TO_WATTS, input_state, reading
 from .solar_forecast import FORECAST_SOLAR
@@ -281,39 +273,34 @@ _WEEKLY = vol.Schema(
         vol.Required("price"): bounded(-10, 100),
     }
 )
-_PROFILE = vol.Schema(
+_FORMULA_TOKEN = vol.Any(
+    vol.Schema({vol.Required("kind"): "entity", vol.Required("entity"): cv.entity_id}),
+    vol.Schema(
+        {
+            vol.Required("kind"): "number",
+            vol.Required("value"): vol.All(vol.Coerce(float), _require_finite),
+        }
+    ),
+    vol.Schema(
+        {
+            vol.Required("kind"): "operator",
+            vol.Required("value"): vol.In(("+", "-", "*", "/", "(", ")")),
+        }
+    ),
+)
+_FORMULA = vol.Schema(
     {
         **_META,
-        vol.Required("kind"): vol.In(
-            ("inverter", "power_ratio", "battery_power", "battery_counters", "heating")
-        ),
         vol.Optional("group"): _ID,
-        **{
-            vol.Optional(key): _SENSOR
-            for key in (
-                "ac",
-                "dc",
-                "soc",
-                "power",
-                "charged",
-                "discharged",
-                "electric",
-                "thermal",
-                "room",
-            )
-        },
-        vol.Optional("direction", default=POWER_SIGN_DISCHARGE): vol.In(
-            (POWER_SIGN_DISCHARGE, POWER_SIGN_CHARGE)
-        ),
-        vol.Optional("minimum_power", default=DEFAULT_MIN_INVERTER_DC_W): bounded(
-            1, 10000
-        ),
-        vol.Optional("maximum_power", default=DEFAULT_MAX_BATTERY_POWER_W): bounded(
-            100, 1000000
-        ),
-        vol.Optional("minutes", default=DEFAULT_HEATING_WINDOW_MIN): bounded(10, 120),
+        vol.Optional("unit"): text(24),
+        vol.Required("tokens"): vol.All([_FORMULA_TOKEN], vol.Length(min=1, max=150)),
     }
 )
+_FORMULA_ERRORS = {
+    "formula_missing_parenthesis": "Schliessende Klammer fehlt",
+    "formula_expected_value": "Eine Entität, Zahl oder Klammer erwartet",
+    "formula_expected_operator": "Rechenzeichen fehlt oder schliessende Klammer ist überzählig",
+}
 
 _SCHEMA = vol.Schema(
     {
@@ -332,7 +319,7 @@ _SCHEMA = vol.Schema(
         vol.Optional("forecasts", default=list): vol.All(
             [_FORECAST], vol.Length(max=12)
         ),
-        vol.Optional("profiles", default=list): vol.All([_PROFILE], vol.Length(max=40)),
+        vol.Optional("formulas", default=list): vol.All([_FORMULA], vol.Length(max=40)),
         vol.Optional("weekly", default=list): vol.All([_WEEKLY], vol.Length(max=336)),
         vol.Optional("voltage", default=dict): {vol.In(PHASES): _SENSOR},
         vol.Optional("frequency"): _SENSOR,
@@ -370,7 +357,7 @@ def validate_workspace(raw: dict, options: dict) -> dict:
         "rules",
         "device_rules",
         "permissions",
-        "profiles",
+        "formulas",
         "forecasts",
     ):
         items = config[key]
@@ -563,8 +550,13 @@ def validate_workspace(raw: dict, options: dict) -> dict:
         if len(set(entities)) != len(entities) or forecasts.intersection(entities):
             raise vol.Invalid(f"{source['name']}: Prognosequelle bereits zugeordnet")
         forecasts.update(entities)
-    for profile in config["profiles"]:
-        _profile_options(profile)
+    for formula in config["formulas"]:
+        try:
+            compile_formula(formula["tokens"])
+        except FormulaError as error:
+            raise vol.Invalid(
+                f"{formula['name']} · {_FORMULA_ERRORS[error.code]}"
+            ) from error
     for day in range(7):
         rows = sorted(
             (row for row in config["weekly"] if row["day"] == day),
@@ -690,64 +682,6 @@ def _finite(value: Any) -> float | None:
     except (ValueError, TypeError, OverflowError):
         return None
     return value if isfinite(value) else None
-
-
-def _profile_options(profile: dict) -> dict:
-    kind = profile["kind"]
-    required = {
-        "inverter": ("ac", "dc"),
-        "power_ratio": ("ac", "dc"),
-        "battery_power": ("soc", "power"),
-        "battery_counters": ("soc", "charged", "discharged"),
-        "heating": ("electric",),
-    }[kind]
-    selected = [profile.get(key) for key in required]
-    outputs = (
-        [profile[key] for key in ("thermal", "room") if profile.get(key)]
-        if kind == "heating"
-        else []
-    )
-    if (
-        not all(selected)
-        or (kind == "heating" and not outputs)
-        or len(set(selected + outputs)) != len(selected + outputs)
-    ):
-        raise vol.Invalid(
-            f"{profile['name']}: passende, unterschiedliche Mess-Entitäten zuordnen"
-        )
-    if kind in {"inverter", "power_ratio"}:
-        return {
-            "inverter": {
-                "ac_power": profile["ac"],
-                "dc_power": profile["dc"],
-                "minimum_dc_w": profile["minimum_power"],
-            }
-        }
-    if kind == "heating":
-        return {
-            "heating": {
-                "electric_kwh": profile["electric"],
-                "thermal_kwh": profile.get("thermal"),
-                "room_temperature": profile.get("room"),
-                "duration_minutes": profile["minutes"],
-            }
-        }
-    return {
-        "battery": {
-            "source": BATTERY_SIGNED_POWER
-            if kind == "battery_power"
-            else BATTERY_COUNTERS,
-            "power_entity": profile.get("power"),
-            "power_sign": profile["direction"],
-            "charge_kwh": profile.get("charged"),
-            "discharge_kwh": profile.get("discharged"),
-            "max_power_w": profile["maximum_power"],
-        }
-    }
-
-
-def profile_options(profile: dict) -> dict:
-    return _profile_options(profile)
 
 
 def weekly_slots(rows: list[dict], day: date, zone: tzinfo) -> tuple[PriceSlot, ...]:

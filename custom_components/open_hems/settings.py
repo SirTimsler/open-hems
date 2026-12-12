@@ -12,12 +12,13 @@ import voluptuous as vol
 from aiohttp import ClientError
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .config_flow import (
-    _EFFICIENCY_SCHEMA,
+    _OPTIONS_SCHEMA,
     PANEL_CORE_SCHEMA,
     _load_options_error,
     pv_sources_error,
@@ -84,6 +85,7 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
         "forecast_solar_entries": forecast_entries(hass) if hass else [],
         "battery_rules_supported": True,
         "battery_after_upper_soc_supported": True,
+        "formulas_supported": True,
         "flat_rules_supported": True,
         "battery_rule_priorities_supported": True,
         "rule_forecast_age_seconds": MAX_FORECAST_AGE.total_seconds(),
@@ -155,9 +157,25 @@ def _validated(
 
     raw_options = body["options"]
     configured = {key: value for key, value in raw_options.items() if key != WORKSPACE}
-    sections = _EFFICIENCY_SCHEMA(configured)
+    sections = _OPTIONS_SCHEMA(configured)
     options = {**entry.options, **sections}
     workspace = validate_workspace(raw_options.get(WORKSPACE, {}), options)
+    if hass:
+        registry = er.async_get(hass)
+        for formula in workspace["formulas"]:
+            for token in formula["tokens"]:
+                if token["kind"] != "entity":
+                    continue
+                source = registry.async_get(token["entity"])
+                if (
+                    source
+                    and source.domain == Platform.SENSOR
+                    and source.platform == DOMAIN
+                    and "_formula_" in source.unique_id
+                ):
+                    raise vol.Invalid(
+                        f"{formula['name']} · Wähle die ursprünglichen Messentitäten für die Formel."
+                    )
     forecasts = workspace["forecasts"]
     if hass and forecasts:
         configured = SolarForecast(hass, core, forecasts)
@@ -325,6 +343,18 @@ async def websocket_save(
                 "Open HEMS konnte die Konfiguration nicht laden. Die vorherige Konfiguration wurde gespeichert.",
             )
             return
+        if changed:
+            previous = {
+                formula["id"]
+                for formula in previous_options.get(WORKSPACE, {}).get("formulas", ())
+            }
+            current = {formula["id"] for formula in options[WORKSPACE]["formulas"]}
+            registry = er.async_get(hass)
+            for formula_id in previous - current:
+                if entity_id := registry.async_get_entity_id(
+                    "sensor", DOMAIN, f"{entry.entry_id}_formula_{formula_id}"
+                ):
+                    registry.async_remove(entity_id)
         connection.send_result(msg["id"], _snapshot(entry, hass))
 
 

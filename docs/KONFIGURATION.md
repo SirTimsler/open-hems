@@ -12,7 +12,7 @@ Für die Entitätsauswahl suche nach dem Anzeigenamen oder der Entitäts-ID. Die
 | **Lasten** | Verbraucher benennen, gruppieren und den Freigabeschalter zuordnen. Regelart, Stromgrenzen, Mindestzeiten und vorübergehende Handvorgabe einstellen. |
 | **Messungen** | Sensoren für Energie, Leistung und weitere Messgrössen zuordnen, benennen und gruppieren. |
 | **PV-Prognosen** | Forecast.Solar-Einträge oder einzelne Prognosesensoren zuordnen und kombinieren. |
-| **Wirkungsgrad** | Mehrere Berechnungen für Wechselrichter, Batterien oder Heizgeräte anlegen. |
+| **Wirkungsgrad** | Freie Formeln mit Live-Werten, Rechenzeichen und Klammern erstellen. |
 | **Batterie** | Lade- und Entladegrenzen, PV-Freigabe und Fronius-Entitäten zuordnen. |
 | **Eingänge** | Binäre Eingänge und Freigaben zuordnen, benennen und gruppieren. |
 | **Ausgänge** | Schalter und Sollwerte benennen und gruppieren. |
@@ -135,6 +135,6 @@ Der bisherige Wallbox-Regler bleibt unter **Lasten → Bestehenden Wallbox-Regle
 
 Ein Wochentarif kann beispielsweise montags von 00:00 bis 06:00, 06:00 bis 21:00 und 21:00 bis 24:00 unterschiedliche Preise haben. Die Intervalle eines Tages dürfen sich nicht überschneiden. Preisregeln werten das aktuelle Intervall aus. Für die Planung des günstigsten zusammenhängenden Fensters braucht der betreffende Tag eine vollständige Abdeckung. Bei einer API zeigt **API prüfen** die Zahl der eingelesenen Intervalle und den Preis für den aktuellen Zeitpunkt. Das JSON-Format beschreibt die [Lastmanagement-Anleitung](LASTMANAGEMENT.md#preisquelle-anbinden).
 
-Wechselrichterprofile vergleichen AC-Ausgang und DC-Eingang. Andere Geräte können aus Nutzleistung und aufgenommener Leistung berechnet werden. Batterieprofile verwenden zwei Zähler oder die vorzeichenbehaftete Leistung und einen SoC-Sensor. Der Vergleich erfolgt für Lade- und Entladeenergie über dieselben zehn Prozentpunkte. Heizprofile können mit einem Wärmezähler den COP oder mit einem Temperatursensor die Raumtemperaturänderung pro kWh berechnen. Ergebnisse der zusätzlichen Profile erscheinen in der Systemübersicht.
+Unter **Wirkungsgrad** kannst du frei zusammengesetzte Formeln speichern. Die Bausteine lassen sich per Ziehen oder mit den Pfeilen verschieben. Du siehst die aktuellen Messwerte und das Ergebnis im Editor. Die [Anleitung für freie Formeln](WIRKUNGSGRAD.md) erklärt Einheiten, Rechenbeispiele und die Migration ab 0.12.0.
 
 Bestehende Einträge und Optionen aus 0.5.1 werden übernommen. Die Zusammenstellung der Gerätegruppen, neue Regeln und asymmetrische Lastregler richtest du bei Bedarf ein.

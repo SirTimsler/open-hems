@@ -24,13 +24,6 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import OpenHemsCoordinator
-from .efficiency_monitor import (
-    BATTERY,
-    BATTERY_DISABLED,
-    HEATING,
-    INVERTER,
-    battery_source,
-)
 
 
 def _power_sensor(key: str, name: str) -> SensorEntityDescription:
@@ -78,76 +71,6 @@ SENSORS = (
         state_class=SensorStateClass.MEASUREMENT,
     ),
 )
-_INVERTER_SENSORS = (
-    SensorEntityDescription(
-        key="inverter_efficiency",
-        translation_key="inverter_efficiency",
-        native_unit_of_measurement=PERCENTAGE,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
-)
-_BATTERY_SENSORS = (
-    SensorEntityDescription(
-        key="battery_round_trip",
-        translation_key="battery_round_trip",
-        native_unit_of_measurement=PERCENTAGE,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
-    SensorEntityDescription(
-        key="battery_cycle_charged",
-        translation_key="battery_cycle_charged",
-        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        device_class=SensorDeviceClass.ENERGY,
-    ),
-    SensorEntityDescription(
-        key="battery_cycle_discharged",
-        translation_key="battery_cycle_discharged",
-        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        device_class=SensorDeviceClass.ENERGY,
-    ),
-    SensorEntityDescription(
-        key="battery_cycle_lower_soc",
-        translation_key="battery_cycle_lower_soc",
-        native_unit_of_measurement=PERCENTAGE,
-        device_class=SensorDeviceClass.BATTERY,
-    ),
-    SensorEntityDescription(
-        key="battery_cycle_upper_soc",
-        translation_key="battery_cycle_upper_soc",
-        native_unit_of_measurement=PERCENTAGE,
-        device_class=SensorDeviceClass.BATTERY,
-    ),
-    SensorEntityDescription(
-        key="battery_cycle_completed_at",
-        translation_key="battery_cycle_completed_at",
-        device_class=SensorDeviceClass.TIMESTAMP,
-    ),
-    SensorEntityDescription(
-        key="battery_cycle_status",
-        translation_key="battery_cycle_status",
-        device_class=SensorDeviceClass.ENUM,
-        options=[
-            "waiting_for_data",
-            "waiting_for_charge",
-            "charging",
-            "waiting_for_discharge",
-            "discharging",
-            "invalid_cycle",
-        ],
-    ),
-)
-_ROOM_RESPONSE = SensorEntityDescription(
-    key="heating_room_response",
-    translation_key="heating_room_response",
-    native_unit_of_measurement="K/kWh",
-    state_class=SensorStateClass.MEASUREMENT,
-)
-_HEATING_COP = SensorEntityDescription(
-    key="heating_cop",
-    translation_key="heating_cop",
-    state_class=SensorStateClass.MEASUREMENT,
-)
-
 _GRID_SENSORS = tuple(
     SensorEntityDescription(
         key=key,
@@ -190,17 +113,6 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     coordinator = hass.data[DOMAIN][entry.entry_id]
-    efficiency = []
-    if entry.options.get(INVERTER, {}).get("ac_power"):
-        efficiency.extend(_INVERTER_SENSORS)
-    if battery_source(entry.options.get(BATTERY, {})) != BATTERY_DISABLED:
-        efficiency.extend(_BATTERY_SENSORS)
-    heating = entry.options.get(HEATING, {})
-    if heating.get("room_temperature"):
-        efficiency.append(_ROOM_RESPONSE)
-    if heating.get("thermal_kwh"):
-        efficiency.append(_HEATING_COP)
-
     descriptions = list(SENSORS)
     load = coordinator.load
     if load.phases:
@@ -217,8 +129,16 @@ async def async_setup_entry(
         OpenHemsSensor(coordinator, entry.entry_id, item) for item in descriptions
     ]
     entities.extend(
-        OpenHemsSensor(coordinator, entry.entry_id, item, efficiency=True)
-        for item in efficiency
+        OpenHemsSensor(
+            coordinator,
+            entry.entry_id,
+            SensorEntityDescription(
+                key=f"formula_{formula['id']}",
+                name=formula["name"],
+                native_unit_of_measurement=formula.get("unit"),
+            ),
+        )
+        for formula in coordinator.formulas
     )
     async_add_entities(entities)
 
@@ -233,20 +153,12 @@ class OpenHemsSensor(CoordinatorEntity[OpenHemsCoordinator], SensorEntity):
         coordinator: OpenHemsCoordinator,
         entry_id: str,
         description: SensorEntityDescription,
-        *,
-        efficiency: bool = False,
     ) -> None:
         super().__init__(coordinator)
         self.entity_description = description
         self._attr_unique_id = f"{entry_id}_{description.key}"
-        self._attr_device_info = (
-            DeviceInfo(
-                identifiers={(DOMAIN, f"{entry_id}_efficiency")},
-                name="Open HEMS Efficiency",
-                via_device=(DOMAIN, entry_id),
-            )
-            if efficiency
-            else DeviceInfo(identifiers={(DOMAIN, entry_id)}, name="Open HEMS")
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry_id)}, name="Open HEMS"
         )
 
     @property
@@ -267,4 +179,6 @@ class OpenHemsSensor(CoordinatorEntity[OpenHemsCoordinator], SensorEntity):
             return value
         if key in _PROGRESS_KEYS:
             return round(value * 100, 1)
+        if key.startswith("formula_"):
+            return value
         return round(value, 4 if key == "current_tariff" else 2)

@@ -11,10 +11,8 @@ from homeassistant.loader import async_get_loaded_integration
 from .battery_cycle import cycle_store
 from .const import DOMAIN, PLATFORMS
 from .coordinator import OpenHemsCoordinator
-from .efficiency_monitor import battery_store
-from .migration import migrate_input_rules
+from .migration import async_remove_legacy_efficiency, migrate_input_rules
 from .overview import async_hide_overview, async_setup_overview, async_show_overview
-from .workspace import WORKSPACE
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -25,11 +23,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Move old input gates into the configured rule workspace."""
-    if entry.version > 3:
+    """Upgrade input gates and retire legacy efficiency profiles."""
+    if entry.version > 4:
         return False
     if entry.version < 3:
         migrate_input_rules(hass, entry)
+    if entry.version < 4:
+        await async_remove_legacy_efficiency(hass, entry)
     return True
 
 
@@ -56,10 +56,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Remove saved efficiency data when the integration entry is deleted."""
-    await battery_store(hass, entry.entry_id).async_remove()
+    """Remove the saved battery control phase when deleting the entry."""
     await cycle_store(hass, entry.entry_id).async_remove()
-    for item in entry.options.get(WORKSPACE, {}).get("profiles", []):
-        await battery_store(hass, f"{entry.entry_id}.{item['id']}").async_remove()
     if not hass.data.get(DOMAIN):
         async_hide_overview(hass)

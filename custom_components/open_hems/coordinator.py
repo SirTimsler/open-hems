@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 from time import monotonic
 
 from homeassistant.components import persistent_notification
@@ -26,17 +26,18 @@ from .const import (
     DOMAIN,
     EVENT_ADVISORY,
 )
-from .efficiency_monitor import EfficiencyMonitor, EfficiencyValue
 from .energy import SustainedCondition, energy_balance
+from .formula import FormulaError, compile_formula, evaluate_formula
 from .load_controller import LoadController
-from .readings import PERCENT, energy_readings, number, reading
+from .readings import energy_readings
 from .solar_forecast import SolarForecast
-from .workspace import WORKSPACE, profile_options
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class OpenHemsCoordinator(DataUpdateCoordinator[dict[str, EfficiencyValue | bool]]):
+class OpenHemsCoordinator(
+    DataUpdateCoordinator[dict[str, float | str | datetime | bool | None]]
+):
     """Combine normalized measurements and issue washing-machine advisories."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -48,35 +49,23 @@ class OpenHemsCoordinator(DataUpdateCoordinator[dict[str, EfficiencyValue | bool
             update_interval=timedelta(seconds=DEFAULT_UPDATE_INTERVAL),
         )
         self.entry = entry
-        self.efficiency = EfficiencyMonitor(hass, entry)
         self.load = LoadController(hass, entry)
         self.forecast = SolarForecast(
             hass, entry.data, self.load.workspace.get("forecasts", [])
         )
-        self.profiles = [
-            (
-                profile,
-                EfficiencyMonitor(
-                    hass,
-                    entry,
-                    options=profile_options(profile),
-                    profile_id=profile["id"],
-                    profile_soc=profile.get("soc"),
-                ),
-            )
-            for profile in entry.options.get(WORKSPACE, {}).get("profiles", [])
-        ]
-        self.profile_results: dict[str, dict[str, EfficiencyValue]] = {}
+        self.formulas = self.load.workspace.get("formulas", [])
+        self._formula_instructions = {
+            formula["id"]: compile_formula(formula["tokens"])
+            for formula in self.formulas
+        }
+        self.formula_errors: dict[str, FormulaError] = {}
         self._washer_window = SustainedCondition()
         self._washer_recommended = False
         self._notification_initialized = False
         self._notification_id = f"{DOMAIN}_washing_machine_{entry.entry_id}"
 
     async def _async_setup(self) -> None:
-        await self.efficiency.async_load()
         await self.load.battery_cycle.async_setup()
-        for _, monitor in self.profiles:
-            await monitor.async_load()
 
     def dismiss_notification(self) -> None:
         persistent_notification.async_dismiss(self.hass, self._notification_id)
@@ -117,7 +106,9 @@ class OpenHemsCoordinator(DataUpdateCoordinator[dict[str, EfficiencyValue | bool
             },
         )
 
-    async def _async_update_data(self) -> dict[str, EfficiencyValue | bool]:
+    async def _async_update_data(
+        self,
+    ) -> dict[str, float | str | datetime | bool | None]:
         config = self.entry.data
         now = dt_util.utcnow()
         sample_time = monotonic()
@@ -148,21 +139,20 @@ class OpenHemsCoordinator(DataUpdateCoordinator[dict[str, EfficiencyValue | bool
         recommended = washer_progress >= 1.0
 
         self._update_advisory(recommended, surplus, forecast["power"])
-        for profile, monitor in self.profiles:
-            profile_soc = number(
-                reading(self.hass, profile.get("soc"), now),
-                PERCENT,
-                minimum=0,
-                maximum=100,
-            )
-            self.profile_results[profile["id"]] = await monitor.async_update(
-                now, sample_time, profile_soc
-            )
+        formula_values = {}
+        self.formula_errors.clear()
+        for formula_id, instructions in self._formula_instructions.items():
+            try:
+                formula_values[f"formula_{formula_id}"] = evaluate_formula(
+                    instructions, self.hass.states
+                )
+            except FormulaError as error:
+                self.formula_errors[formula_id] = error
 
         return {
             **balance,
             **await self.load.async_update(dt_util.utcnow()),
-            **await self.efficiency.async_update(now, sample_time, soc),
+            **formula_values,
             "pv_power": pv,
             "grid_power": grid,
             "battery_power": battery,

@@ -3,6 +3,15 @@ const pickerUrl = new URL("entity-search.js", moduleUrl);
 pickerUrl.search = moduleUrl.search;
 const {entityField, loadEntityPicker} = await import(pickerUrl.href);
 
+const formulaSigns = {"+":"+", "-":"−", "*":"×", "/":"÷", "(":"(", ")":")"};
+const formatFormulaNumber = new Intl.NumberFormat("de-CH", {maximumSignificantDigits:12});
+
+function formulaTokenName(token, hass) {
+  if (token.kind === "operator") return formulaSigns[token.value];
+  if (token.kind === "number") return String(token.value ?? "Zahl");
+  return hass?.states?.[token.entity]?.attributes?.friendly_name || token.entity || "Entität wählen";
+}
+
 const tabs = [
   ["start", "Start"], ["grid", "Zuleitung"], ["rules", "Regeln"],
   ["loads", "Lasten"], ["measurements", "Messungen"], ["forecasts", "PV-Prognosen"],
@@ -205,6 +214,31 @@ const style = `
   .rule-body { padding: 0 12px 12px; }
   .rule-grip, .rule-arrows { position: absolute; inset-block-start: 7px; }
   .rule-grip { inset-inline-start: 7px; cursor: grab; touch-action: none; }
+  .formula-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 12px; margin: 10px 0; align-items: start; }
+  .formula-expression, .formula-result { border: 1px solid var(--hems-line); border-radius: var(--hems-radius); padding: 10px; overflow-wrap: anywhere; }
+  .formula-expression { min-height: 34px; background: var(--hems-background); font-weight: 600; }
+  .formula-result { background: var(--hems-surface-tinted); }
+  .formula-value { display: block; font-size: 1.45rem; font-weight: 650; margin: 4px 0; color: var(--hems-ink); }
+  .formula-value.error { color: var(--hems-error); font-size: 1rem; }
+  .formula-numbers { display: block; margin-bottom: 8px; }
+  .formula-blocks { padding: 0; margin: 7px 0; list-style: none; }
+  .formula-block { position: relative; display: grid; grid-template-columns: 38px minmax(0, 1fr) auto auto; gap: 5px; align-items: center; border: 1px solid var(--hems-line); border-radius: 7px; min-height: 39px; padding: 3px; margin: 4px 0; }
+  .formula-block[data-target] { outline: 2px solid var(--hems-focus); outline-offset: -2px; }
+  .formula-block .rule-grip { position: static; padding: 2px 5px; }
+  .formula-block label { margin: 0; }
+  .formula-block label > span { font-size: 0.8em; }
+  .formula-row-actions { grid-column: 4; display: flex; gap: 2px; }
+  .formula-reading:empty { display: none; }
+  .formula-row-actions button { padding: 3px 6px; min-width: 29px; }
+  .formula-reading { text-align: end; overflow-wrap: anywhere; max-width: 10ch; }
+  @media (max-width: 750px) {
+    .formula-grid { grid-template-columns: minmax(0, 1fr); }
+    .formula-result { grid-row: 1; }
+    .formula-block { grid-template-columns: 31px minmax(0, 1fr) auto; }
+    .formula-row-actions { grid-column: 3; grid-row: 1; }
+    .formula-reading:not(:empty) { grid-row: 2; grid-column: 2; text-align: start; max-width: none; }
+    .formula-block .rule-grip { min-width: 29px; }
+  }
   .rule-grip:active { cursor: grabbing; }
   .rule-arrows { inset-inline-end: 7px; display: flex; gap: 4px; }
   .rule-grip, .rule-arrows button { padding: 4px 8px; min-width: 35px; min-height: 35px; }
@@ -228,6 +262,7 @@ export class OpenHemsSettings extends HTMLElement {
     this.confirmations = new Set();
     this.openRules = new Set();
     this.conditionReadouts = [];
+    this.formulaReadouts = [];
     this.message = "";
   }
 
@@ -238,6 +273,7 @@ export class OpenHemsSettings extends HTMLElement {
     }
     this.entries = context.entries;
     this.updateConditionValues();
+    for (const refresh of this.formulaReadouts) refresh();
     if (!this.entry && this.entries.length) this.open(this.entries[0].entry);
   }
 
@@ -267,7 +303,8 @@ export class OpenHemsSettings extends HTMLElement {
     this.config.options.wallbox ||= {};
     this.config.options.tariff ||= {};
     const work = this.config.options.workspace;
-    for (const key of ["groups", "points", "loads", "rules", "device_rules", "permissions", "profiles", "weekly"]) work[key] ||= [];
+    for (const key of ["groups", "points", "loads", "rules", "device_rules", "permissions", "weekly"]) work[key] ||= [];
+    if (this.config.formulas_supported) work.formulas ||= [];
     work.battery_cycle ||= {};
     this.savedBatteryCycleEnabled = work.battery_cycle.enabled === true;
     work.battery_rules ||= [];
@@ -445,6 +482,7 @@ export class OpenHemsSettings extends HTMLElement {
       else this.openRules.delete(details.dataset.ruleKey);
     }
     this.conditionReadouts = [];
+    this.formulaReadouts = [];
     this.content.replaceChildren();
     if (!this.config) {
       this.messageNode = el("p", this.message || "Konfiguration wird geladen …", this.messageError ? "error" : "");
@@ -593,7 +631,7 @@ export class OpenHemsSettings extends HTMLElement {
       ...Object.values(this.work.voltage), this.work.frequency, tariff.price_source,
       ...phases.map(phase => wallbox["ev_" + phase]),
       ...this.work.loads.flatMap(load => load.phases.map(row => row.current)),
-      ...this.work.profiles.flatMap(profile => ["ac", "dc", "power", "soc", "charged", "discharged", "electric", "thermal", "room"].map(key => profile[key])),
+      ...(this.work.formulas || []).flatMap(formula => formula.tokens.map(token => token.entity)),
       ...Object.values(options.inverter || {}), ...Object.values(options.battery || {}), ...Object.values(options.heating || {}),
       ...[...this.work.rules, ...this.work.device_rules, ...this.work.battery_rules].flatMap(rule => rule.conditions.map(condition => condition.entity)),
     ].filter(value => typeof value === "string" && value.startsWith("sensor.")))];
@@ -829,7 +867,7 @@ export class OpenHemsSettings extends HTMLElement {
     grip.title = "Ziehen zum Verschieben";
     grip.tabIndex = -1;
     grip.disabled = rows.length < 2;
-    grip.addEventListener("pointerdown", event => this.startRuleDrag(event, list, rows, index, grip));
+    grip.addEventListener("pointerdown", event => this.startListDrag(event, list, index, grip, target => this.moveRule(rows, index, target)));
     const arrows = el("div", null, "rule-arrows");
     for (const [direction, label, arrow] of [[-1, "Nach oben", "↑"], [1, "Nach unten", "↓"]]) {
       const target = index + direction;
@@ -867,7 +905,7 @@ export class OpenHemsSettings extends HTMLElement {
     details.firstChild.scrollIntoView({block: "nearest"});
   }
 
-  startRuleDrag(event, list, rows, origin, grip) {
+  startListDrag(event, list, origin, grip, onMove) {
     if (!event.isPrimary || event.button !== 0) return;
     event.preventDefault();
     grip.setPointerCapture(event.pointerId);
@@ -904,7 +942,7 @@ export class OpenHemsSettings extends HTMLElement {
       if (end.pointerId !== event.pointerId) return;
       if (end.type === "pointerup") move(end);
       cleanup();
-      if (end.type === "pointerup" && distance > 5) this.moveRule(rows, origin, target);
+      if (end.type === "pointerup" && distance > 5) onMove(target);
     };
     const cleanup = () => {
       cancelAnimationFrame(frame);
@@ -1248,29 +1286,165 @@ export class OpenHemsSettings extends HTMLElement {
   }
 
   efficiency() {
-    const kinds = [
-      ["inverter", "Wechselrichter AC/DC"], ["power_ratio", "Wirkungsgrad aus zwei Leistungswerten"], ["battery_power", "Batterie mit Leistung"], ["battery_counters", "Batterie mit Energiezählern"], ["heating", "Heizung"],
+    if (this.config.formulas_supported !== true) {
+      return [el("p", "Der laufende Open-HEMS-Stand unterstützt freie Formeln noch nicht. Starte Home Assistant nach dem Update neu.")];
+    }
+    return [
+      ...this.work.formulas.map(formula => this.formulaEditor(formula)),
+      this.button("Formel hinzufügen", () => this.add(this.work.formulas, {name:"Neue Formel", tokens:[]})),
     ];
-    const profiles = this.work.profiles.map(profile => {
-      const fields = this.fields(this.field("Name der Berechnung", profile, "name"),
-        this.field("Gruppe", profile, "group", this.optionsForGroups()),
-        this.field("Berechnung", profile, "kind", kinds, {render: true, after: () => {
-          for (const key of ["ac", "dc", "soc", "power", "charged", "discharged", "electric", "thermal", "room"]) delete profile[key];
-        }}));
-      const sources = {
-        inverter: [["ac", "AC-Ausgangsleistung"], ["dc", "DC-Eingangsleistung"]],
-        power_ratio: [["ac", "Nutzleistung"], ["dc", "Aufgenommene Leistung"]],
-        battery_power: [["soc", "Ladezustand"], ["power", "Batterieleistung"]],
-        battery_counters: [["soc", "Ladezustand"], ["charged", "Ladeenergiezähler"], ["discharged", "Entladeenergiezähler"]],
-        heating: [["electric", "Elektrischer Energiezähler"], ["thermal", "Wärmeenergiezähler (für COP)"], ["room", "Raumtemperatur (für Temperaturänderung)"]],
-      }[profile.kind];
-      const extra = sources.map(([key, title]) => this.field(title, profile, key, "entity"));
-      if (profile.kind === "battery_power") extra.push(this.field("Positive Leistung bedeutet", profile, "direction", [["positive_discharge", "Entladen"], ["positive_charge", "Laden"]], {default: "positive_discharge"}));
-      if (profile.kind.startsWith("battery_")) extra.push(this.field("Plausibilitätsgrenze (W)", profile, "maximum_power", "number", {default: 20000, min: 100}));
-      return this.box(profile.name || "Neue Berechnung", fields, this.fields(...extra), this.removeButton(this.work.profiles, profile));
+  }
+
+  formulaEditor(formula) {
+    const list = el("ol", null, "formula-blocks");
+    const expression = el("div", null, "formula-expression");
+    const numbers = el("small", null, "formula-numbers");
+    const value = el("output", null, "formula-value");
+    value.setAttribute("aria-live", "polite");
+    const readings = new Map();
+    const update = () => this.updateFormula({formula, expression, numbers, value, readings});
+    this.formulaReadouts.push(update);
+    const move = (from, to, direction) => {
+      if (from === to || to < 0 || to >= formula.tokens.length) return;
+      formula.tokens.splice(to, 0, ...formula.tokens.splice(from, 1));
+      this.changed();
+      this.render();
+      const row = this.content.querySelector(`[data-formula-id="${formula.id}"]`)?.querySelectorAll("li")[to];
+      if (direction && row) {
+        const arrow = row.querySelector(`[data-direction="${direction}"]`);
+        (arrow.disabled ? row.querySelector(".rule-grip") : arrow).focus({preventScroll:true});
+      }
+      row?.scrollIntoView({block:"nearest"});
+    };
+    for (const [index, token] of formula.tokens.entries()) {
+      const row = el("li", null, "formula-block");
+      const label = formulaTokenName(token, this.hass);
+      const grip = this.button("⠿", () => {});
+      grip.className = "rule-grip";
+      grip.setAttribute("aria-label", label + " ziehen");
+      grip.disabled = formula.tokens.length < 2;
+      grip.addEventListener("pointerdown", event => this.startListDrag(event, list, index, grip, target => move(index, target)));
+      const content = token.kind === "entity"
+        ? this.field("Entität", token, "entity", "entity", {domains:[], after:update})
+        : token.kind === "number"
+          ? this.field("Zahl", token, "value", "number", {after:update})
+          : el("strong", formulaSigns[token.value]);
+      const reading = el("small", null, "formula-reading");
+      if (token.kind === "entity") readings.set(token, reading);
+      const actions = el("div", null, "formula-row-actions");
+      for (const [dir, icon, title] of [[-1,"↑","Nach oben"],[1,"↓","Nach unten"]]) {
+        const button = this.button(icon, () => move(index, index + dir, dir));
+        button.title = title;
+        button.setAttribute("aria-label", title + " · " + label);
+        button.dataset.direction = dir;
+        button.disabled = index + dir < 0 || index + dir >= formula.tokens.length;
+        actions.append(button);
+      }
+      const remove = this.removeButton(formula.tokens, token, "×");
+      remove.setAttribute("aria-label", label + " entfernen");
+      actions.append(remove);
+      row.append(grip, content, reading, actions);
+      list.append(row);
+    }
+    const add = (label, token) => {
+      const button = this.button(label, () => {
+        formula.tokens.push(token);
+        this.changed();
+        this.render();
+        const row = this.content.querySelector(`[data-formula-id="${formula.id}"]`)?.querySelector("li:last-child");
+        row?.scrollIntoView({block:"nearest"});
+      });
+      button.disabled = formula.tokens.length >= 150;
+      return button;
+    };
+    const tools = el("div", null, "actions");
+    tools.append(add("+ Entität", {kind:"entity"}), add("+ Zahl", {kind:"number", value:1}),
+      ...Object.entries(formulaSigns).map(([operator, sign]) => add(sign, {kind:"operator", value:operator})));
+    const result = el("div", null, "formula-result");
+    result.append(el("strong", "Live-Ergebnis"), value, numbers,
+      this.field("Ergebniseinheit", formula, "unit", "text", {after:update}));
+    const editor = el("div", null, "formula-grid");
+    const blocks = el("div");
+    blocks.dataset.formulaId = formula.id;
+    blocks.append(expression, list, tools);
+    editor.append(blocks, result);
+    update();
+    return this.box(formula.name || "Neue Formel", this.fields(
+      this.field("Name der Formel", formula, "name"), this.field("Gruppe", formula, "group", this.optionsForGroups()),
+    ), editor, this.removeButton(this.work.formulas, formula, "Formel entfernen"));
+  }
+
+  updateFormula({formula, expression, numbers, value, readings}) {
+    const resolved = formula.tokens.map(token => {
+      if (token.kind === "operator") return formulaSigns[token.value];
+      if (token.kind === "number") return finiteNumber(token.value) === null ? "—" : formatFormulaNumber.format(token.value);
+      const state = this.hass?.states?.[token.entity];
+      const number = finiteNumber(state?.state);
+      const reading = readings.get(token);
+      const unit = state?.attributes?.unit_of_measurement;
+      const text = number === null ? (token.entity ? "Wert fehlt" : "Entität auswählen") : [formatFormulaNumber.format(number), unit].filter(Boolean).join(" ");
+      if (reading && reading.textContent !== text) reading.textContent = text;
+      return number === null ? "—" : formatFormulaNumber.format(number);
     });
-    return [el("p", "Batterien werden über dieselben zehn Prozentpunkte beim Laden und Entladen verglichen. Bei der Heizung erscheinen COP oder Temperaturänderung pro kWh, je nach Messung."),
-      ...profiles, this.button("Berechnung hinzufügen", () => this.add(this.work.profiles, {kind: "inverter", name: ""}))];
+    const formulaText = formula.tokens.map(token => formulaTokenName(token, this.hass)).join(" ");
+    if (expression.textContent !== formulaText) expression.textContent = formulaText;
+    const resolvedText = resolved.join(" ");
+    if (numbers.textContent !== resolvedText) numbers.textContent = resolvedText;
+    let resultText;
+    try {
+      resultText = [formatFormulaNumber.format(this.evaluateFormula(formula.tokens)), formula.unit].filter(Boolean).join(" ");
+      value.classList.remove("error");
+    } catch (error) {
+      resultText = error.message;
+      value.classList.add("error");
+    }
+    if (value.textContent !== resultText) value.textContent = resultText;
+  }
+
+  evaluateFormula(tokens) {
+    const hass = this.hass;
+    let index = 0;
+    const op = () => tokens[index]?.kind === "operator" ? tokens[index].value : null;
+    function factor() {
+      const operator = op();
+      const token = tokens[index++];
+      if (operator === "(") {
+        const value = expression();
+        if (op() !== ")") throw Error("Schliessende Klammer fehlt.");
+        index++;
+        return value;
+      }
+      if (operator === "-" || operator === "+") return (operator === "-" ? -1 : 1) * factor();
+      if (!token || operator) throw Error("Eine Entität, Zahl oder Klammer erwartet.");
+      const value = finiteNumber(token.kind === "number" ? token.value : hass?.states?.[token.entity]?.state);
+      if (value === null) throw Error(token.kind === "number" ? "Zahl eingeben." : "Numerischer Wert fehlt · " + formulaTokenName(token, hass));
+      return value;
+    }
+    function product() {
+      let value = factor();
+      while (op() === "*" || op() === "/") {
+        const operator = tokens[index++].value;
+        const right = factor();
+        if (operator === "/" && right === 0) throw Error("Division durch null.");
+        value = operator === "*" ? value * right : value / right;
+        if (!Number.isFinite(value)) throw Error("Ergebnis ausserhalb des Zahlenbereichs.");
+      }
+      return value;
+    }
+    function expression() {
+      let value = product();
+      while (op() === "+" || op() === "-") {
+        const operator = tokens[index++].value;
+        const right = product();
+        value = operator === "+" ? value + right : value - right;
+        if (!Number.isFinite(value)) throw Error("Ergebnis ausserhalb des Zahlenbereichs.");
+      }
+      return value;
+    }
+    if (!tokens.length) throw Error("Füge eine Entität oder Zahl hinzu.");
+    const value = expression();
+    if (index !== tokens.length) throw Error("Rechenzeichen fehlt oder Klammer ist überzählig.");
+    return value;
   }
 
   tariffs() {

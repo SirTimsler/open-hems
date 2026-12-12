@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0
+
+- Add a free-form editor with live entity readings, numbers, arithmetic operators, parentheses and reorderable blocks.
+- Expose saved formulas in the system overview and as Home Assistant sensors.
+- Remove the retired efficiency profiles, entities and stored efficiency data when upgrading. Battery control and discharge profiles are retained.
+
+[Release notes](docs/releases/v0.12.0.md)
+
 ## 0.11.4
 
 - Choose the battery operating mode after the cycle reaches the upper state-of-charge threshold. New cycles default to Automatic.

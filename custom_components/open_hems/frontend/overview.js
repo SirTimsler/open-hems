@@ -31,7 +31,9 @@ const de = {
   mains: "Hausanschluss und Lastabwurf",
   wallbox: "Ladestation",
   tariff: "Tarife und Verbraucher",
-  efficiency: "Wirkungsgrad und Heizung",
+  efficiency: "Wirkungsgrad", formula: "Formel", formula_source: "Formel-Entität",
+  formula_missing_value: "Numerischer Wert fehlt", formula_division_by_zero: "Division durch null",
+  formula_invalid_result: "Ergebnis ausserhalb des Zahlenbereichs",
   pv_power: "PV-Leistung",
   pv_power_total: "PV-Leistung gesamt",
   grid_power: "Netzleistung",
@@ -152,7 +154,9 @@ const en = {
   mains: "Service entrance and load shedding",
   wallbox: "EV charger",
   tariff: "Tariffs and controlled loads",
-  efficiency: "Efficiency and heating",
+  efficiency: "Efficiency", formula: "Formula", formula_source: "Formula entity",
+  formula_missing_value: "Numeric reading missing", formula_division_by_zero: "Division by zero",
+  formula_invalid_result: "Result outside the numeric range",
   pv_power: "PV power",
   pv_power_total: "Total PV power",
   grid_power: "Grid power",
@@ -247,6 +251,7 @@ const errors = new Set([
   "battery_missing_measurement", "battery_controls_unavailable", "battery_unconfirmed",
   "battery_grid_measurement_missing", "battery_grid_charge_unavailable",
   "battery_profile_invalid", "battery_profile_unavailable",
+  "formula_missing_value", "formula_division_by_zero", "formula_invalid_result",
 ]);
 
 function faultReason(row) {
@@ -880,6 +885,7 @@ class OpenHemsOverview extends HTMLElement {
       }
       const status = element("td");
       status.append(element("span", t[row.status], errors.has(row.status) ? "warning" : "quiet"));
+      if (row.detail) status.append(element("small", row.detail));
       if (row.command_status) {
         status.append(element("span", t[row.command_status], errors.has(row.command_status) ? "warning" : "quiet"));
       }

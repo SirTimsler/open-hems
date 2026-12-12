@@ -30,21 +30,6 @@ from .const import (
     DEFAULT_WASHER_POWER,
     DOMAIN,
 )
-from .efficiency_monitor import (
-    BATTERY,
-    BATTERY_COUNTERS,
-    BATTERY_DISABLED,
-    BATTERY_SIGNED_POWER,
-    DEFAULT_HEATING_WINDOW_MIN,
-    DEFAULT_MAX_BATTERY_POWER_W,
-    DEFAULT_MIN_INVERTER_DC_W,
-    HEATING,
-    INVERTER,
-    POWER_SIGN_AUTO,
-    POWER_SIGN_CHARGE,
-    POWER_SIGN_DISCHARGE,
-    battery_source,
-)
 from .load_management import (
     DEFAULT_CHARGE_MAX,
     DEFAULT_CHARGE_MIN,
@@ -130,70 +115,8 @@ def pv_sources_error(
     return None
 
 
-_EFFICIENCY_SCHEMA = vol.Schema(
+_OPTIONS_SCHEMA = vol.Schema(
     {
-        vol.Required(INVERTER, default=dict): section(
-            vol.Schema(
-                {
-                    vol.Optional("ac_power"): _SENSOR,
-                    vol.Optional("dc_power"): _SENSOR,
-                    vol.Required(
-                        "minimum_dc_w", default=DEFAULT_MIN_INVERTER_DC_W
-                    ): _number_selector(1, 10000, 10, "W"),
-                }
-            ),
-            {"collapsed": True},
-        ),
-        vol.Required(BATTERY, default=dict): section(
-            vol.Schema(
-                {
-                    vol.Optional("source"): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=[
-                                BATTERY_DISABLED,
-                                BATTERY_COUNTERS,
-                                BATTERY_SIGNED_POWER,
-                            ],
-                            translation_key="battery_source",
-                            mode=selector.SelectSelectorMode.DROPDOWN,
-                        )
-                    ),
-                    vol.Optional("charge_kwh"): _SENSOR,
-                    vol.Optional("discharge_kwh"): _SENSOR,
-                    vol.Optional("power_entity"): _SENSOR,
-                    vol.Required(
-                        "power_sign", default=POWER_SIGN_AUTO
-                    ): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=[
-                                POWER_SIGN_AUTO,
-                                POWER_SIGN_DISCHARGE,
-                                POWER_SIGN_CHARGE,
-                            ],
-                            translation_key="battery_power_sign",
-                            mode=selector.SelectSelectorMode.DROPDOWN,
-                        )
-                    ),
-                    vol.Required(
-                        "max_power_w", default=DEFAULT_MAX_BATTERY_POWER_W
-                    ): _number_selector(100, 1_000_000, 100, "W"),
-                }
-            ),
-            {"collapsed": True},
-        ),
-        vol.Required(HEATING, default=dict): section(
-            vol.Schema(
-                {
-                    vol.Optional("electric_kwh"): _SENSOR,
-                    vol.Optional("room_temperature"): _SENSOR,
-                    vol.Optional("thermal_kwh"): _SENSOR,
-                    vol.Required(
-                        "duration_minutes", default=DEFAULT_HEATING_WINDOW_MIN
-                    ): _number_selector(10, 120, 5, "min"),
-                }
-            ),
-            {"collapsed": True},
-        ),
         vol.Required(GRID_LIMITS, default=dict): section(
             vol.Schema(
                 {
@@ -255,14 +178,14 @@ _EFFICIENCY_SCHEMA = vol.Schema(
 class OpenHemsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Configure an Open HEMS installation."""
 
-    VERSION = 3
+    VERSION = 4
 
     @staticmethod
     @callback
     def async_get_options_flow(
         config_entry: config_entries.ConfigEntry,
-    ) -> EfficiencyOptionsFlow:
-        return EfficiencyOptionsFlow()
+    ) -> OpenHemsOptionsFlow:
+        return OpenHemsOptionsFlow()
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -301,40 +224,15 @@ class OpenHemsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
 
-class EfficiencyOptionsFlow(config_entries.OptionsFlowWithReload):
-    """Configure independent, optional efficiency measurements."""
+class OpenHemsOptionsFlow(config_entries.OptionsFlowWithReload):
+    """Configure service entrance, wallbox and tariffs."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
         errors = {}
         if user_input is not None:
-            inverter, battery, heating = (
-                user_input[key] for key in (INVERTER, BATTERY, HEATING)
-            )
-            inverter_sources = inverter.get("ac_power"), inverter.get("dc_power")
-            heater_outputs = heating.get("room_temperature"), heating.get("thermal_kwh")
-            heater_input = heating.get("electric_kwh")
-            if not all(
-                isfinite(value)
-                for value in (
-                    inverter["minimum_dc_w"],
-                    battery["max_power_w"],
-                    heating["duration_minutes"],
-                )
-            ):
-                errors["base"] = "invalid_number"
-            elif any(inverter_sources) and (
-                not all(inverter_sources) or inverter_sources[0] == inverter_sources[1]
-            ):
-                errors["base"] = "inverter_sources"
-            elif battery_error := self._battery_error(battery):
-                errors["base"] = battery_error
-            elif bool(heater_input) != any(heater_outputs) or (
-                heater_input is not None and heater_input in heater_outputs
-            ):
-                errors["base"] = "heating_sources"
-            elif load_error := _load_options_error(
+            if load_error := _load_options_error(
                 user_input[GRID_LIMITS],
                 user_input[WALLBOX],
                 user_input[TARIFF],
@@ -343,11 +241,7 @@ class EfficiencyOptionsFlow(config_entries.OptionsFlowWithReload):
             ):
                 errors["base"] = load_error
             else:
-                options = {
-                    **self.config_entry.options,
-                    **user_input,
-                    BATTERY: {**battery, "source": battery_source(battery)},
-                }
+                options = {**self.config_entry.options, **user_input}
                 workspace = options.get(WORKSPACE, {})
                 try:
                     validate_workspace(workspace, options)
@@ -368,35 +262,11 @@ class EfficiencyOptionsFlow(config_entries.OptionsFlowWithReload):
         suggested = dict(
             self.config_entry.options if user_input is None else user_input
         )
-        battery = suggested.get(BATTERY, {})
-        suggested[BATTERY] = {**battery, "source": battery_source(battery)}
         return self.async_show_form(
             step_id="init",
-            data_schema=self.add_suggested_values_to_schema(
-                _EFFICIENCY_SCHEMA, suggested
-            ),
+            data_schema=self.add_suggested_values_to_schema(_OPTIONS_SCHEMA, suggested),
             errors=errors,
         )
-
-    def _battery_error(self, battery: dict[str, Any]) -> str | None:
-        source = battery_source(battery)
-        if source == BATTERY_DISABLED:
-            return None
-        base_config = self.config_entry.data
-        if source == BATTERY_COUNTERS:
-            charged, discharged = (
-                battery.get("charge_kwh"),
-                battery.get("discharge_kwh"),
-            )
-            if not charged or not discharged or charged == discharged:
-                return "battery_sources"
-        elif source == BATTERY_SIGNED_POWER and not (
-            battery.get("power_entity") or base_config.get(CONF_BATTERY_POWER)
-        ):
-            return "battery_power_source"
-        if not base_config.get(CONF_BATTERY_SOC):
-            return "battery_soc_source"
-        return None
 
 
 def _load_options_error(

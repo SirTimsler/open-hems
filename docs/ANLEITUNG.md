@@ -6,7 +6,7 @@ Open HEMS liest die bestehende PV-, Netz- und Batterietelemetrie. Die Integratio
 
 Voraussetzung ist mindestens Home Assistant Core 2025.12.5.
 
-1. In HACS **⋮ → Benutzerdefinierte Repositories** öffnen und `https://github.com/SirTimsler/open-hems` als **Integration** hinzufügen. Wenn Open HEMS bereits im HACS-Katalog angezeigt wird, kannst du es direkt auswählen.
+1. Im [HACS-Dashboard](https://www.hacs.xyz/docs/faq/custom_repositories/) **⋮ → Benutzerdefinierte Repositories** öffnen und `https://github.com/SirTimsler/open-hems` als **Integration** hinzufügen. Wenn Open HEMS bereits im HACS-Katalog angezeigt wird, kannst du es direkt auswählen.
 2. **Open HEMS** herunterladen und Home Assistant neu starten.
 3. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen** nach **Open HEMS** suchen und deine Entitäten zuordnen.
 
@@ -40,7 +40,7 @@ Die Rückmeldung beruht auf dem Zustand der zugeordneten Home-Assistant-Entität
 | PV-Leistung | Momentane PV-Erzeugung in W oder kW. |
 | Netzleistung | Saldierte Leistung am Netzanschlusspunkt in W oder kW. Vorzeichen so einstellen, dass Netzbezug in Open HEMS positiv erscheint. |
 | Batterieleistung | Bei Anlagen mit Speicher die momentane Batterieleistung in W oder kW zuordnen. Vorzeichen so einstellen, dass Entladung positiv erscheint. |
-| Batterie-Ladezustand | Optional in Prozent. Wird bei der Batteriesteuerung und der Wirkungsgradmessung verwendet. |
+| Batterie-Ladezustand | Optional in Prozent. Wird bei der Batteriesteuerung verwendet. |
 | PV-Prognose | Optional. Momentane prognostizierte Leistung in W oder kW und erwarteter Ertrag für den Rest des Tages in Wh oder kWh. |
 
 Ohne zugeordnete Batterie-Entitäten geht Open HEMS von einer Anlage ohne Speicher aus. Für Quellen ohne Einheit nimmt die Integration je nach Feld W, Prozent oder kWh an. Die Live-Quellen müssen spätestens alle 120 Sekunden erneut an Home Assistant melden, auch wenn der Wert gleich bleibt. Prognosewerte gelten bis zu zwei Stunden. Fehlen aktuelle oder plausible Werte, zeigt Home Assistant bei den abhängigen Messentitäten `unavailable` an.
@@ -55,7 +55,7 @@ Unter **Open HEMS → Konfigurieren** kannst du die Hauptsicherung und die Phase
 
 ## Wirkungsgrad und Heizverhalten
 
-Über **Open HEMS → Konfigurieren** kannst du die Messungen für Wechselrichter, Batterie und Heizung aktivieren. Die Werte erscheinen im Gerät **Open HEMS Efficiency**. In der [Messanleitung](WIRKUNGSGRAD.md) findest du die passenden Sensoren, das SoC-Messfenster und Beispiele für die Interpretation.
+Unter **Open HEMS → Konfiguration → Wirkungsgrad** kannst du Formeln mit Entitäten, Zahlen, Rechenzeichen und Klammern erstellen. Werte und Ergebnis siehst du direkt im Editor. Gespeicherte Formeln stehen als Home-Assistant-Sensoren zur Verfügung. Die [Anleitung für freie Formeln](WIRKUNGSGRAD.md) beschreibt Beispiele und den Wechsel von den bisherigen Wirkungsgradprofilen.
 
 ## Benachrichtigungen
 

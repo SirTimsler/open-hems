@@ -12,7 +12,7 @@ Requires **Home Assistant Core 2025.12.5 or later** and a configured [HACS insta
 
 [![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=SirTimsler&repository=open-hems&category=integration)
 
-1. In HACS, open **⋮ → Custom repositories** and add `https://github.com/SirTimsler/open-hems` as an **Integration**. If Open HEMS appears in the HACS catalogue, select it directly.
+1. In the [HACS dashboard](https://www.hacs.xyz/docs/faq/custom_repositories/), open **⋮ → Custom repositories** and add `https://github.com/SirTimsler/open-hems` as an **Integration**. If Open HEMS appears in the HACS catalogue, select it directly.
 2. Download **Open HEMS** and restart Home Assistant.
 3. Go to **Settings → Devices & services → Add integration**, select **Open HEMS** and map your source entities.
 
@@ -24,7 +24,7 @@ Open **Open HEMS** in the Home Assistant sidebar using an administrator account.
 
 ## Configure in the sidebar
 
-Open **Open HEMS → Configuration** to set up the service entrance, rules, loads, measurement points, PV forecasts, battery charging, efficiency profiles, inputs, outputs and electricity tariffs. Equipment groups are reflected in the overview. Per-phase control requires explicit confirmation of the physical phase mapping. See the [German configuration guide](docs/KONFIGURATION.md).
+Open **Open HEMS → Configuration** to set up the service entrance, rules, loads, measurement points, PV forecasts, battery charging, custom formulas, inputs, outputs and electricity tariffs. Equipment groups are reflected in the overview. Per-phase control requires explicit confirmation of the physical phase mapping. See the [German configuration guide](docs/KONFIGURATION.md).
 
 ## Configure your inputs
 
@@ -33,7 +33,7 @@ Open **Open HEMS → Configuration** to set up the service entrance, rules, load
 | PV power | Add one or more instantaneous PV generation sensors in W or kW. Open HEMS uses their total. |
 | Grid power | Signed net power at the grid connection point in W or kW. Set the sign option so that positive means import. |
 | Battery power | For installations with a battery, select signed battery power in W or kW. Set the sign option so that positive means discharge. |
-| Battery state of charge | Percentage for battery charging control and efficiency measurements. |
+| Battery state of charge | Percentage for battery charging control. |
 | PV forecast | Optional forecast power for the current interval in W or kW and forecast energy remaining today in Wh or kWh. |
 | Binary inputs | Optional binary Home Assistant entities for rule conditions. Configure each contact as normally open or normally closed. |
 
@@ -49,7 +49,9 @@ Open **PV-Prognosen** in the Open HEMS configuration. Add each existing Forecast
 
 ## Efficiency
 
-Open **Configure** on the Open HEMS integration to set up optional inverter, battery and heating measurements. The inverter uses the instantaneous AC output and net DC input. Battery efficiency compares charged and discharged energy over the same automatically selected 10 percentage points below the observed charge peak. Select two cumulative energy counters or one signed battery power sensor. Open HEMS calculates the energy internally in power mode. The heating measurements show room-temperature change per kWh and, with a thermal energy meter, the heating COP. See the [detailed measuring guide](docs/WIRKUNGSGRAD.md).
+Open **Open HEMS → Configuration → Efficiency** to build formulas from live entity states, numeric constants, operators and parentheses. Drag blocks or use their arrow buttons to reorder them. Each saved formula appears in the system overview and as a Home Assistant sensor. See the [formula guide](docs/WIRKUNGSGRAD.md) for inverter, battery and heating examples.
+
+**Updating from before 0.12.0.** After the HACS update and Home Assistant restart, Open HEMS removes the old efficiency profiles, their entities and the old module's stored measurement data. Battery control and discharge profiles are retained. Update any dashboard or automation references to an old efficiency sensor to point to the new formula sensor.
 
 ## Fronius battery charging
 
