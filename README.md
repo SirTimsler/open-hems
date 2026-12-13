@@ -1,82 +1,86 @@
 # Open HEMS
 
-<img src="custom_components/open_hems/brand/icon.png" width="96" height="96" alt="Open HEMS icon">
+<img src="custom_components/open_hems/brand/icon.png" width="96" height="96" alt="Open-HEMS-Symbol">
 
-Open HEMS is a Home Assistant integration for monitoring solar generation, battery power and grid flow. It recommends when to start a washing machine based on measured PV surplus. It also monitors per-phase current at the service entrance and controls flexible loads and EV charging based on available current and electricity prices.
+Open HEMS ist ein offenes Heimenergiemanagementsystem (Home Energy Management System) für Home Assistant. Die Integration überwacht die Photovoltaikproduktion, Batterieleistung und den Energiefluss am Netzanschluss. Sie empfiehlt beispielsweise den Start der Waschmaschine anhand des gemessenen PV-Überschusses und steuert flexible Verbraucher sowie Ladestationen unter Berücksichtigung der verfügbaren Stromstärke und der Stromtarife.
 
-[Deutsche Anleitung](docs/ANLEITUNG.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+**Für die Schweiz entwickelt:** Open HEMS wurde in erster Linie für den Einsatz in der Schweiz ausgelegt. Besondere Berücksichtigung finden Schweizer Stromtarife, der maschinenlesbare Tarifstandard des Verbands Schweizerischer Elektrizitätsunternehmen (VSE), Energiekosten in CHF sowie die Überwachung der einzelnen Phasen am Netzanschluss. Ein Einsatz in anderen Ländern ist grundsätzlich möglich, sofern die jeweiligen technischen und tariflichen Voraussetzungen erfüllt sind.
 
-## Install with HACS
+**Hinweis zur KI-Entwicklung:** Der Programmcode von Open HEMS wurde mithilfe künstlicher Intelligenz (KI) erstellt. Trotz sorgfältiger Weiterentwicklung können Fehler nicht ausgeschlossen werden. Die Konfiguration und das Verhalten der Integration müssen vor dem produktiven Einsatz überprüft werden. Open HEMS ersetzt keine vorgeschriebenen elektrischen Schutz- und Sicherheitseinrichtungen.
 
-Requires **Home Assistant Core 2025.12.5 or later** and a configured [HACS installation](https://www.hacs.xyz/docs/use/download/download/).
+[Anleitung](docs/ANLEITUNG.md) · [Änderungsprotokoll](CHANGELOG.md) · [Mitwirken](CONTRIBUTING.md)
 
-[![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=SirTimsler&repository=open-hems&category=integration)
+## Installation über HACS
 
-1. In the [HACS dashboard](https://www.hacs.xyz/docs/faq/custom_repositories/), open **⋮ → Custom repositories** and add `https://github.com/SirTimsler/open-hems` as an **Integration**. If Open HEMS appears in the HACS catalogue, select it directly.
-2. Download **Open HEMS** and restart Home Assistant.
-3. Go to **Settings → Devices & services → Add integration**, select **Open HEMS** and map your source entities.
+Vorausgesetzt werden **Home Assistant Core 2025.12.5 oder neuer** und eine eingerichtete [HACS-Installation](https://www.hacs.xyz/docs/use/download/download/).
 
-For a manual installation, copy `custom_components/open_hems` into your Home Assistant configuration directory at `custom_components/open_hems`. Restart Home Assistant and add the integration as described above.
+[![In HACS öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=SirTimsler&repository=open-hems&category=integration)
 
-## Energy costs and savings
+1. Öffne in der [HACS-Übersicht](https://www.hacs.xyz/docs/faq/custom_repositories/) das Menü **⋮ → Benutzerdefinierte Repositorys** und füge `https://github.com/SirTimsler/open-hems` als **Integration** hinzu. Falls Open HEMS im HACS-Katalog angezeigt wird, kannst du die Integration direkt auswählen.
+2. Lade **Open HEMS** herunter und starte Home Assistant neu.
+3. Öffne **Einstellungen → Geräte & Dienste → Integration hinzufügen**, wähle **Open HEMS** und ordne deine Quellentitäten zu.
 
-Configure cumulative import and export meters and a feed-in rate under **Configuration → Energiekosten**. The overview shows metered net costs in CHF and estimates for PV, battery and managed load savings. The [German energy costs guide](docs/ENERGIEKOSTEN.md) explains comparison times, prices and data coverage.
+Für eine manuelle Installation kopierst du den Ordner `custom_components/open_hems` in das Konfigurationsverzeichnis von Home Assistant unter `custom_components/open_hems`. Starte Home Assistant neu und füge die Integration wie oben beschrieben hinzu.
 
-## System overview
+## Energiekosten & Ersparnis
 
-Open **Open HEMS** in the Home Assistant sidebar using an administrator account. The page lists configured measurements and actuators, including their latest reported values and whether the readings are usable. For actuators, it shows the last command Open HEMS sent and whether Home Assistant reported the matching state. Missing measurements and failed or unconfirmed commands are highlighted. The page is added automatically with the integration and refreshes every five seconds.
+Konfiguriere unter **Konfiguration → Energiekosten** die kumulativen Zähler für Netzbezug und Einspeisung sowie die Einspeisevergütung. Die Übersicht zeigt die anhand der Messwerte ermittelten Nettokosten in CHF und geschätzte Einsparungen durch PV, Batterie und gesteuerte Verbraucher. Die [Anleitung zu Energiekosten](docs/ENERGIEKOSTEN.md) erläutert Vergleichszeiträume, Preise und Datenabdeckung.
 
-## Configure in the sidebar
+## Systemübersicht
 
-Open **Open HEMS → Configuration** to set up the service entrance, rules, loads, measurement points, PV forecasts, battery charging, custom formulas, inputs, outputs and electricity tariffs. Equipment groups are reflected in the overview. Per-phase control requires explicit confirmation of the physical phase mapping. See the [German configuration guide](docs/KONFIGURATION.md).
+Öffne **Open HEMS** mit einem Administratorkonto in der Seitenleiste von Home Assistant. Die Übersicht zeigt die konfigurierten Mess- und Schaltpunkte mit ihren zuletzt gemeldeten Werten und deren Gültigkeit. Bei Aktoren werden der zuletzt gesendete Schaltbefehl und die Rückmeldung von Home Assistant angezeigt. Fehlende Messwerte sowie fehlgeschlagene oder nicht bestätigte Befehle werden hervorgehoben. Die Seite wird automatisch mit der Integration hinzugefügt und alle fünf Sekunden aktualisiert.
 
-## Configure your inputs
+## Konfiguration über die Seitenleiste
 
-| Input | What to select |
+Unter **Open HEMS → Konfiguration** lassen sich Zuleitung, Regeln, Lasten, Messpunkte, PV-Prognosen, Batterieladung, frei definierbare Berechnungen, Eingänge, Ausgänge und Stromtarife einrichten. Die Gerätegruppen werden in der Übersicht berücksichtigt. Für eine phasenbezogene Steuerung muss die tatsächliche Phasenzuordnung ausdrücklich bestätigt werden. Weitere Informationen findest du in der [Konfigurationsanleitung](docs/KONFIGURATION.md).
+
+## Eingänge konfigurieren
+
+| Eingang | Auswahl |
 | --- | --- |
-| PV power | Add one or more instantaneous PV generation sensors in W or kW. Open HEMS uses their total. |
-| Grid power | Signed net power at the grid connection point in W or kW. Set the sign option so that positive means import. |
-| Battery power | For installations with a battery, select signed battery power in W or kW. Set the sign option so that positive means discharge. |
-| Battery state of charge | Percentage for battery charging control. |
-| PV forecast | Optional forecast power for the current interval in W or kW and forecast energy remaining today in Wh or kWh. |
-| Binary inputs | Optional binary Home Assistant entities for rule conditions. Configure each contact as normally open or normally closed. |
+| PV-Leistung | Ein oder mehrere Sensoren der momentanen PV-Erzeugung in W oder kW. Open HEMS summiert die Werte. |
+| Netzleistung | Vorzeichenbehaftete Nettoleistung am Netzanschlusspunkt in W oder kW. Stelle das Vorzeichen so ein, dass positive Werte dem Netzbezug entsprechen. |
+| Batterieleistung | Bei Anlagen mit Batterie: vorzeichenbehaftete Batterieleistung in W oder kW. Positive Werte müssen nach der Vorzeichenkonfiguration der Entladung entsprechen. |
+| Batterieladezustand (SOC) | Ladezustand in Prozent für die Batteriesteuerung. |
+| PV-Prognose | Optional: prognostizierte Leistung des aktuellen Zeitintervalls in W oder kW und verbleibender Tagesertrag in Wh oder kWh. |
+| Binäre Eingänge | Optionale binäre Home-Assistant-Entitäten für Regelbedingungen. Jeder Kontakt kann als Schliesser oder Öffner konfiguriert werden. |
 
-A source integration supplies the entities. Open HEMS uses their most recently reported state. The live sensors and lockout input must report at least every 120 seconds, including when their value stays constant. The forecast has a two-hour freshness limit. With neither battery sensor configured, Open HEMS assumes the installation has no battery. To change inputs, use **Reconfigure** in the integration menu.
+Die Entitäten werden von den jeweiligen Quellintegrationen bereitgestellt. Open HEMS verwendet deren zuletzt gemeldeten Zustand. Die Live-Sensoren und der Sperreingang müssen mindestens alle 120 Sekunden einen Wert melden, auch wenn dieser unverändert bleibt. Für Prognosen gilt eine maximale Aktualitätsdauer von zwei Stunden. Sind beide Batteriesensoren nicht konfiguriert, geht Open HEMS von einer Anlage ohne Batterie aus. Eingänge lassen sich über **Neu konfigurieren** im Integrationsmenü ändern.
 
-**Measured PV surplus** is the measured export minus any positive battery discharge, bounded between zero and the measured PV generation. **Available flexible power** can also include an estimate based on the PV forecast near the configured export limit. The limit is used for this estimate. Set it to `0` if unused.
+Der **gemessene PV-Überschuss** entspricht der gemessenen Netzeinspeisung abzüglich einer allfälligen positiven Batterieentladeleistung. Der Wert wird auf den Bereich zwischen null und der gemessenen PV-Erzeugung begrenzt. Die **verfügbare flexible Leistung** kann zusätzlich eine Schätzung auf Basis der PV-Prognose im Bereich einer konfigurierten Einspeisegrenze berücksichtigen. Wird diese Grenze nicht benötigt, stelle sie auf `0`.
 
-The washing machine recommendation turns on after the configured continuous period with sufficient **measured** surplus. Open HEMS creates the optional notification in Home Assistant and dismisses it when the window closes. Both transitions emit `open_hems_advisory` for automations. Events include the entry ID, the load `washing_machine` and the boolean `recommended`.
+Die Waschmaschinenempfehlung wird aktiviert, sobald der **gemessene** PV-Überschuss während der konfigurierten Dauer ausreichend hoch war. Open HEMS erstellt optional eine Benachrichtigung in Home Assistant und entfernt sie, wenn das Zeitfenster endet. Beide Zustandswechsel lösen für Automationen das Ereignis `open_hems_advisory` aus. Es enthält die Eintrags-ID, die Last `washing_machine` und den booleschen Wert `recommended`.
 
-## PV forecasts
+## PV-Prognosen
 
-Open **PV-Prognosen** in the Open HEMS configuration. Add each existing Forecast.Solar entry or select forecast sensors manually. The integration sums all assigned sources for current power, remaining yield today and tomorrow's yield. Together with existing Forecast.Solar entries that support the forecast action, tomorrow's yield sensor also exposes hourly average power. See the [German configuration guide](docs/KONFIGURATION.md#pv-prognosen).
+Öffne in der Open-HEMS-Konfiguration **PV-Prognosen**. Füge bestehende Forecast.Solar-Einträge hinzu oder wähle Prognosesensoren manuell aus. Die Integration summiert die aktuelle prognostizierte Leistung, den verbleibenden Tagesertrag und den Ertrag des Folgetages aus allen zugeordneten Quellen. Bei Forecast.Solar-Einträgen mit unterstützter Prognoseaktion stellt der Sensor für den Folgetagesertrag zusätzlich stündliche Durchschnittsleistungen bereit. Siehe [Konfigurationsanleitung](docs/KONFIGURATION.md#pv-prognosen).
 
-## Efficiency
+## Wirkungsgrad & freie Berechnungen
 
-Open **Open HEMS → Configuration → Efficiency** to build formulas from live entity states, numeric constants, operators and parentheses. Drag blocks or use their arrow buttons to reorder them. Each saved formula appears in the system overview and as a Home Assistant sensor. See the [formula guide](docs/WIRKUNGSGRAD.md) for inverter, battery and heating examples.
+Unter **Open HEMS → Konfiguration → Wirkungsgrad** kannst du eigene Formeln aus aktuellen Entitätswerten, Zahlenkonstanten, Rechenoperatoren und Klammern zusammenstellen. Die Bausteine lassen sich per Ziehen oder über Pfeiltasten neu anordnen. Jede gespeicherte Formel erscheint in der Systemübersicht und als Sensor in Home Assistant. Die [Anleitung zu freien Berechnungen](docs/WIRKUNGSGRAD.md) enthält Beispiele für Wechselrichter, Batterien und Heizungen.
 
-**Updating from before 0.12.0.** After the HACS update and Home Assistant restart, Open HEMS removes the old efficiency profiles, their entities and the old module's stored measurement data. Battery control and discharge profiles are retained. Update any dashboard or automation references to an old efficiency sensor to point to the new formula sensor.
+**Aktualisierung von Versionen vor 0.12.0:** Nach der Aktualisierung über HACS und einem Neustart von Home Assistant entfernt Open HEMS die bisherigen Wirkungsgradprofile, deren Entitäten und die gespeicherten Messdaten des alten Moduls. Batteriesteuerung und Entladeprofile bleiben erhalten. Passe Verweise in Dashboards und Automationen auf alte Wirkungsgradsensoren an die neuen Formelsensoren an.
 
-## Fronius battery charging
+## Fronius-Batteriesteuerung
 
-The **Batterie** configuration tab lets you set an upper state of charge for PV charging and a lower state of charge for household discharge. You can require minimum PV surplus, PV generation, or both. Open HEMS controls the Fronius battery mode and grid charge permission using Home Assistant entities. The overview shows the active phase and the reason for each decision. See the [battery configuration guide](docs/KONFIGURATION.md#batterie-mit-pv-laden-und-für-den-hausverbrauch-entladen).
+Im Konfigurationsreiter **Batterie** lassen sich eine obere SOC-Grenze für die PV-Ladung und eine untere SOC-Grenze für die Entladung zur Versorgung des Haushalts festlegen. Als Ladebedingung kann ein minimaler PV-Überschuss, eine minimale PV-Erzeugung oder beides vorgegeben werden. Open HEMS steuert den Fronius-Batteriemodus und die Netzladefreigabe über Home-Assistant-Entitäten. Die Übersicht zeigt die aktuelle Betriebsphase und den Grund für die jeweilige Entscheidung. Siehe [Anleitung zur Batteriesteuerung](docs/KONFIGURATION.md#batterie-mit-pv-laden-und-für-den-hausverbrauch-entladen).
 
-## Load management and electricity tariffs
+## Lastmanagement und Stromtarife
 
-Choose **JSON / VSE-Standard** to import published Swiss tariff products. The panel shows current and upcoming prices, components and a 48-hour chart. The [Swiss tariff guide](docs/STROMTARIFE.md) covers the TBW example, HACS setup, price validation and fallback behaviour.
+Wähle **JSON / VSE-Standard**, um veröffentlichte Schweizer Stromtarifprodukte zu importieren. Die Oberfläche zeigt aktuelle und bevorstehende Preise, Tarifbestandteile und ein 48-Stunden-Diagramm. Die [Anleitung zu Schweizer Stromtarifen](docs/STROMTARIFE.md) beschreibt das Beispiel der Technischen Betriebe Wil (TBW), die Einrichtung über HACS, die Preisvalidierung und das Rückfallverhalten bei fehlenden Tarifdaten.
 
-Open **Configure** on the integration to enter the main fuse rating and select the current sensors at the service entrance. Start with a Home Assistant alert and optionally select loads to shed. Use a Home Assistant charge-enable switch, current setpoint and measured charging currents for dynamic wallbox control. Manufacturer integrations and Home Assistant Modbus can supply these entities.
+Öffne **Konfigurieren** bei der Integration, um den Nennstrom der Hauptsicherung einzutragen und die Stromsensoren am Netzanschluss auszuwählen. Beginne mit einer Benachrichtigung in Home Assistant und wähle bei Bedarf Verbraucher aus, die bei einer Überlast abgeschaltet werden sollen. Für die dynamische Wallbox-Steuerung werden ein Schalter für die Ladefreigabe, ein Ladestrom-Sollwert und die gemessenen Ladeströme benötigt. Herstellerintegrationen oder Home Assistant Modbus können diese Entitäten bereitstellen.
 
-Select a tariff sensor or a JSON tariff API to see the current price and plan a shared daily window for flexible loads. The integration checks the phase currents and applies the configured input permission rules before enabling loads. See the [German setup guide](docs/LASTMANAGEMENT.md) for prerequisites, wiring-independent configuration and the price format.
+Wähle einen Tarifsensor oder eine JSON-Tarifschnittstelle aus, um den aktuellen Strompreis anzuzeigen und ein gemeinsames tägliches Zeitfenster für flexible Verbraucher zu planen. Vor der Freigabe prüft die Integration die Phasenströme und berücksichtigt die konfigurierten Freigaberegeln für Eingänge. Die [Anleitung zum Lastmanagement](docs/LASTMANAGEMENT.md) beschreibt die Voraussetzungen, die von der Verdrahtung unabhängige Konfiguration und das Preisformat.
 
-## Upgrade from 0.2
+## Aktualisierung von Version 0.2
 
-The integration migrates existing entries and keeps registered entity IDs. If version 0.2 was connected to an external switching path, check the former request bit and related automations at the installation before upgrading. Version 0.9.1 converts configured input restrictions into ordinary permission rules and retires the old diagnostic entities.
+Die Integration migriert bestehende Einträge und behält registrierte Entitäts-IDs bei. War Version 0.2 mit einem externen Schaltpfad verbunden, überprüfe vor der Aktualisierung das bisherige Anforderungsbit und die zugehörigen Automationen an der Anlage. Version 0.9.1 wandelt konfigurierte Eingangsbeschränkungen in gewöhnliche Freigaberegeln um und entfernt die alten Diagnoseentitäten.
 
-## Roadmap
+## Weiterentwicklung
 
-Planned work includes cost comparisons for using or exporting energy.
+Geplant sind weitere wirtschaftliche Vergleiche zwischen Eigenverbrauch und Netzeinspeisung.
 
-## Support
+## Unterstützung und Fehler melden
 
-Open a [GitHub issue](https://github.com/SirTimsler/open-hems/issues/new/choose) with your versions and relevant source readings. For security issues, use the [private reporting instructions](SECURITY.md).
+Erstelle bei Fragen oder Fehlern ein [GitHub-Issue](https://github.com/SirTimsler/open-hems/issues/new/choose) mit den verwendeten Versionen und relevanten Messwerten der Quellentitäten. Für Sicherheitsprobleme beachte bitte die [Hinweise zur vertraulichen Meldung](SECURITY.md).
