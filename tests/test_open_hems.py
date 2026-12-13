@@ -464,17 +464,18 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         ]
         registered = {}
         for source, values in (
-            ("northeast", (900, 7000, 10000)),
-            ("southwest", (1200, 9000, 14000)),
+            ("northeast", (900, 12.5, 7000, 10000)),
+            ("southwest", (1200, 19.25, 9000, 14000)),
         ):
             for key, value, unit in zip(
                 (
                     "power_production_now",
+                    "energy_production_today",
                     "energy_production_today_remaining",
                     "energy_production_tomorrow",
                 ),
                 values,
-                ("W", "Wh", "Wh"),
+                ("W", "kWh", "Wh", "Wh"),
                 strict=True,
             ):
                 entity = registry.async_get_or_create(
@@ -487,7 +488,17 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 self.hass.states.async_set(entity, value, {"unit_of_measurement": unit})
 
         draft = _snapshot(entry)
-        draft["options"]["workspace"] = {"forecasts": forecasts}
+        draft["options"]["workspace"] = {
+            "forecasts": forecasts,
+            "points": [
+                {
+                    "id": "forecast-point",
+                    "name": "Prognose NO",
+                    "kind": "measurement",
+                    "entity": registered["northeast", "power_production_now"],
+                }
+            ],
+        }
         core, options = _validated(entry, draft, [], self.hass)
         self.hass.config_entries.async_update_entry(entry, data=core, options=options)
         self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
@@ -495,6 +506,15 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(coordinator.data["forecast_power_now"], 2100)
         self.assertEqual(coordinator.data["forecast_remaining_today"], 16)
         self.assertEqual(coordinator.data["forecast_tomorrow"], 24)
+        snapshot = overview_snapshot(coordinator, dt_util.utcnow())
+        self.assertEqual(snapshot["pv_forecast"], {"today": 31.75, "tomorrow": 24})
+        self.assertTrue(
+            all(
+                row.get("entity") not in registered.values()
+                for rows in snapshot["groups"].values()
+                for row in rows
+            )
+        )
         self.assertEqual(
             coordinator.forecast.hourly_tomorrow,
             [{"start": tomorrow.isoformat(), "power_w": 3200}],
@@ -506,6 +526,10 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         )
         await coordinator.async_refresh()
         self.assertIsNone(coordinator.data["forecast_tomorrow"])
+        self.assertEqual(
+            overview_snapshot(coordinator, dt_util.utcnow())["pv_forecast"],
+            {"today": 31.75, "tomorrow": None},
+        )
         self.assertEqual(coordinator.forecast.hourly_tomorrow, [])
 
         forecasts.append(
@@ -517,6 +541,27 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaisesRegex(vol.Invalid, "mehreren Quellen"):
             _validated(entry, draft, [], self.hass)
+
+    async def test_manual_forecast_accepts_a_total_for_today_independently(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        self.hass.states.async_set(
+            "sensor.custom_forecast_today", 0, {"unit_of_measurement": "kWh"}
+        )
+        draft = _snapshot(entry)
+        draft["options"]["workspace"] = {
+            "forecasts": [
+                {"id": "manual", "name": "PV", "today": "sensor.custom_forecast_today"}
+            ],
+        }
+        core, options = _validated(entry, draft, [], self.hass)
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        self.assertEqual(
+            overview_snapshot(coordinator, dt_util.utcnow())["pv_forecast"],
+            {"today": 0, "tomorrow": None},
+        )
 
     def get_state(self, entry, domain, key):
         registry = entity_registry.async_get(self.hass)
@@ -1209,7 +1254,6 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             {"unit_of_measurement": "A"},
             timestamp=(dt_util.utcnow() - timedelta(seconds=35)).timestamp(),
         )
-        self.hass.states.async_remove("sensor.test_forecast")
 
         @callback
         def turn_off(call):
@@ -1226,10 +1270,6 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(switch["value"], "on")
         self.assertEqual(switch["command"]["target"], "off")
         self.assertEqual(switch["command"]["status"], "pending")
-        forecast = next(
-            row for row in snapshot["groups"]["pv"] if row["role"] == "forecast_power"
-        )
-        self.assertEqual(forecast["status"], "unavailable")
 
         self.hass.states.async_set(
             "sensor.mains",
@@ -2204,6 +2244,11 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             overview_snapshot(coordinator, dt_util.utcnow())["active_rules"][0]["kind"],
             "battery_cycle",
+        )
+        snapshot = overview_snapshot(coordinator, dt_util.utcnow())
+        self.assertNotIn(
+            forecast,
+            [row.get("entity") for row in snapshot["groups"].get("input", [])],
         )
         preview = await tick(0)
         self.assertEqual(preview["Gute Prognose"]["action"], "battery_mode")

@@ -51,10 +51,7 @@ const de = {
   grid_power: "Netzleistung",
   battery_power: "Batterieleistung",
   battery_soc: "Batterie-Ladezustand",
-  forecast_power: "PV-Prognose",
-  forecast_remaining: "Prognostizierter PV-Restertrag",
-  forecast_tomorrow: "Prognostizierter PV-Ertrag morgen",
-  forecast_tomorrow_total: "PV-Ertrag morgen gesamt",
+  pvForecast: "Geschätzter PV-Gesamtertrag", forecastToday: "Heute", forecastTomorrow: "Morgen",
   shedding: "Lastabwurf",
   enable: "Ladefreigabe",
   request: "Ladeanforderung",
@@ -185,10 +182,7 @@ const en = {
   grid_power: "Grid power",
   battery_power: "Battery power",
   battery_soc: "Battery state of charge",
-  forecast_power: "PV forecast",
-  forecast_remaining: "Remaining forecast PV energy",
-  forecast_tomorrow: "Forecast PV energy tomorrow",
-  forecast_tomorrow_total: "Total forecast PV energy tomorrow",
+  pvForecast: "Estimated total PV production", forecastToday: "Today", forecastTomorrow: "Tomorrow",
   shedding: "Load shedding",
   enable: "Charger enable",
   request: "Charge request",
@@ -393,6 +387,7 @@ template.innerHTML = `
     .overview-section { margin-top: 18px; }
     .overview-section h2 { margin-bottom: 8px; }
     .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .forecast-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .metric {
       background: var(--hems-surface);
       border: 1px solid var(--hems-line);
@@ -733,6 +728,20 @@ class OpenHemsOverview extends HTMLElement {
     return this.section(t.livePower, metrics);
   }
 
+  renderForecast({today, tomorrow}) {
+    const t = this.strings;
+    const formatter = new Intl.NumberFormat(this.language, {maximumFractionDigits: 2});
+    const energy = value => typeof value === "number"
+      ? this.value(formatter.format(value), "kWh")
+      : t.unavailable;
+    const metrics = element("div", null, "metrics forecast-metrics");
+    metrics.append(
+      this.metric(t.forecastToday, energy(today)),
+      this.metric(t.forecastTomorrow, energy(tomorrow)),
+    );
+    return this.section(t.pvForecast, metrics);
+  }
+
   renderReserve(summary) {
     const t = this.strings;
     const card = element("div", null, "metric");
@@ -868,7 +877,7 @@ class OpenHemsOverview extends HTMLElement {
     return card;
   }
 
-  renderInstallation({ entry, title, groups, group_names = {}, notices, active_rules, energy_costs, summary }) {
+  renderInstallation({ entry, title, groups, group_names = {}, notices, active_rules, energy_costs, pv_forecast, summary }) {
     const t = this.strings;
     const installation = element("article", null, "installation");
     if (this.entries.length > 1) installation.append(element("h2", title));
@@ -910,6 +919,7 @@ class OpenHemsOverview extends HTMLElement {
     if (active_rules) installation.append(this.renderActiveRules(active_rules));
     if (energy_costs) installation.append(this.renderEnergyCosts(entry, energy_costs));
     installation.append(this.renderPower(summary));
+    if (pv_forecast) installation.append(this.renderForecast(pv_forecast));
     if (serviceEntrance.length) installation.append(this.section(t.serviceEntrance, ...serviceEntrance));
     if (consumers.length) installation.append(this.section(t.consumers, ...consumers));
     if (categories.length) {

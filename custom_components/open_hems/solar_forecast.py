@@ -18,6 +18,7 @@ FORECAST_SOLAR = "forecast_solar"
 FORECAST_ACTION = "get_forecast"
 FORECAST_METRICS = {
     "power": ("power_production_now", POWER_TO_WATTS),
+    "today": ("energy_production_today", ENERGY_TO_KWH),
     "remaining": ("energy_production_today_remaining", ENERGY_TO_KWH),
     "tomorrow": ("energy_production_tomorrow", ENERGY_TO_KWH),
 }

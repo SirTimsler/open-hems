@@ -662,7 +662,7 @@ export class OpenHemsSettings extends HTMLElement {
     const {grid_limits: grid, wallbox, tariff} = options;
     if (kind === "measurement") return [...new Set([
       ...data.pv_power_entity, ...energyKeys.map(key => data[key]),
-      ...this.work.forecasts.flatMap(row => [row.power, row.remaining, row.tomorrow]), ...phases.map(phase => grid[phase]),
+      ...this.work.forecasts.flatMap(row => [row.power, row.today, row.remaining, row.tomorrow]), ...phases.map(phase => grid[phase]),
       ...Object.values(this.work.voltage), this.work.frequency, tariff.price_source,
       ...phases.map(phase => wallbox["ev_" + phase]),
       ...this.work.loads.flatMap(load => load.phases.map(row => row.current)),
@@ -688,6 +688,7 @@ export class OpenHemsSettings extends HTMLElement {
         ? [...choices, [row.entry, "Forecast.Solar-Eintrag nicht verfügbar"]] : choices;
       const sensors = row.entry ? [] : [
         this.field("PV-Leistung jetzt (W oder kW)", row, "power", "entity"),
+        this.field("PV-Gesamtertrag heute (Wh oder kWh)", row, "today", "entity"),
         this.field("PV-Restertrag heute (Wh oder kWh)", row, "remaining", "entity"),
         this.field("PV-Ertrag morgen (Wh oder kWh)", row, "tomorrow", "entity"),
       ];
@@ -696,6 +697,7 @@ export class OpenHemsSettings extends HTMLElement {
         this.field("Quelle", row, "entry", available, {render: true, after: entry => {
           if (!entry) return;
           delete row.power;
+          delete row.today;
           delete row.remaining;
           delete row.tomorrow;
           row.name ||= entries.find(item => item.id === entry)?.title || "Forecast.Solar";

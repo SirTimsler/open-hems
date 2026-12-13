@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.3
+
+- In der Systemübersicht die PV-Prognosen auf die geschätzten Gesamterträge für heute und morgen beschränken.
+
 ## 0.16.2
 
 - Stromstärke und Reserve für L1, L2 und L3 am Hausanschluss anzeigen. Die Ladestation in der Systemübersicht unter Verbraucher einordnen.

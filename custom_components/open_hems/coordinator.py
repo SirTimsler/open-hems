@@ -174,6 +174,7 @@ class OpenHemsCoordinator(
             "battery_soc": soc,
             "forecast_power_now": forecast["power"],
             "forecast_remaining_today": forecast["remaining"],
+            "forecast_today": forecast["today"],
             "forecast_tomorrow": forecast["tomorrow"],
             "washing_machine_recommended": recommended,
             "washing_machine_window_progress": washer_progress,
