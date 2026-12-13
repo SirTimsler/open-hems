@@ -30,6 +30,34 @@ const tabs = [
   ["battery", "Batterie"],
   ["inputs", "Eingänge"], ["outputs", "Ausgänge"], ["tariffs", "Stromtarife"], ["costs", "Energiekosten"],
 ];
+const backupMessages = {
+  de: {
+    title: "Sichern und wiederherstellen",
+    export: "Einstellungen exportieren",
+    import: "Einstellungen importieren",
+    help: "Der Export enthält die gespeicherten Einstellungen. Ein Import ersetzt sie erst beim Speichern.",
+    exportFailed: "Export fehlgeschlagen.",
+    importFailed: "Import fehlgeschlagen.",
+    invalidFile: "Wähle eine unterstützte Open-HEMS-Sicherungsdatei.",
+    invalidJson: "Die Datei enthält kein gültiges JSON.",
+    replaceDraft: "Ungespeicherte Änderungen durch die importierten Einstellungen ersetzen?",
+    draftReady: "Import als Entwurf geladen. Prüfe die Einstellungen und speichere danach.",
+    checkPhases: "Import als Entwurf geladen. Bestätige unter Lasten die Aussenleiter und speichere danach.",
+  },
+  en: {
+    title: "Back up and restore",
+    export: "Export settings",
+    import: "Import settings",
+    help: "The export contains the saved settings. An import replaces them when you save.",
+    exportFailed: "Export failed.",
+    importFailed: "Import failed.",
+    invalidFile: "Choose a supported Open HEMS backup file.",
+    invalidJson: "The file does not contain valid JSON.",
+    replaceDraft: "Replace unsaved changes with the imported settings?",
+    draftReady: "Backup loaded as a draft. Review the settings and then save.",
+    checkPhases: "Backup loaded as a draft. Confirm the phase assignments under Loads before saving.",
+  },
+};
 const phases = ["l1", "l2", "l3"];
 const binaryDomains = ["binary_sensor", "input_boolean", "switch"];
 const contactTypes = [["true", "Schliesser (aktiv bei Ein)"], ["false", "Öffner (aktiv bei Aus)"]];
@@ -325,7 +353,7 @@ export class OpenHemsSettings extends HTMLElement {
     }
   }
 
-  apply(result) {
+  apply(result, {imported = false} = {}) {
     this.config = structuredClone(result);
     this.config.options.workspace ||= {};
     this.config.options.grid_limits ||= {};
@@ -335,7 +363,7 @@ export class OpenHemsSettings extends HTMLElement {
     for (const key of ["groups", "points", "loads", "rules", "device_rules", "permissions", "weekly"]) work[key] ||= [];
     if (this.config.formulas_supported) work.formulas ||= [];
     work.battery_cycle ||= {};
-    this.savedBatteryCycleEnabled = work.battery_cycle.enabled === true;
+    if (!imported) this.savedBatteryCycleEnabled = work.battery_cycle.enabled === true;
     work.battery_rules ||= [];
     work.forecasts ||= [];
     const data = this.config.data;
@@ -352,7 +380,7 @@ export class OpenHemsSettings extends HTMLElement {
     }
     work.voltage ||= {};
     this.confirmations.clear();
-    this.dirty = false;
+    this.dirty = imported;
     this.render();
   }
 
@@ -391,6 +419,62 @@ export class OpenHemsSettings extends HTMLElement {
     } finally {
       this.busy = false;
       this.saveButton.disabled = !this.dirty;
+    }
+  }
+
+  get backupText() {
+    return this.hass.language && !this.hass.language.startsWith("de")
+      ? backupMessages.en : backupMessages.de;
+  }
+
+  async exportSettings() {
+    const entry = this.entry;
+    try {
+      const {data, options} = await this.hass.callWS({type: "open_hems/settings", entry});
+      const backup = {format: "open_hems", version: 1, configuration: {data, options}};
+      const file = new Blob([JSON.stringify(backup, null, 2) + "\n"], {type: "application/json"});
+      const url = URL.createObjectURL(file);
+      const link = el("a");
+      link.href = url;
+      link.download = "open-hems-einstellungen.json";
+      this.content.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      if (this.entry === entry) this.setMessage(error.message || this.backupText.exportFailed, true);
+    }
+  }
+
+  async importSettings(file) {
+    if (!file || this.busy) return;
+    const entry = this.entry;
+    const revision = this.config.revision;
+    const t = this.backupText;
+    this.busy = true;
+    this.render();
+    try {
+      const backup = JSON.parse(await file.text());
+      if (backup?.format !== "open_hems" || backup.version !== 1) {
+        throw new Error(t.invalidFile);
+      }
+      const result = await this.hass.callWS({type: "open_hems/settings/import", entry, revision, backup});
+      if (this.entry !== entry || !this.isConnected) return;
+      if (this.dirty && !window.confirm(t.replaceDraft)) return;
+      this.vseCatalog = null;
+      this.vseStatus = null;
+      this.vseMessage = "";
+      const checkPhases = result.options.workspace.loads.some(load => load.mode === "asymmetric" && !load.phase_confirmed);
+      this.message = checkPhases ? t.checkPhases : t.draftReady;
+      this.messageError = false;
+      this.apply(result, {imported: true});
+    } catch (error) {
+      if (this.entry === entry) {
+        this.setMessage(error instanceof SyntaxError ? t.invalidJson : error.message || t.importFailed, true);
+      }
+    } finally {
+      this.busy = false;
+      if (this.isConnected) this.render();
     }
   }
 
@@ -561,6 +645,21 @@ export class OpenHemsSettings extends HTMLElement {
     this.setMessage(this.message, this.messageError);
   }
 
+  settingsBackup() {
+    const t = this.backupText;
+    const file = el("input");
+    file.type = "file";
+    file.accept = ".json,application/json";
+    file.hidden = true;
+    file.addEventListener("change", () => this.importSettings(file.files[0]));
+    const exportButton = this.button(t.export, () => this.exportSettings());
+    const importButton = this.button(t.import, () => file.click());
+    exportButton.disabled = importButton.disabled = this.busy;
+    const actions = el("div", null, "actions");
+    actions.append(exportButton, importButton, file);
+    return this.box(t.title, actions, el("small", t.help));
+  }
+
   start() {
     const intro = el("p", "Richte die Zuleitung ein. Benenne deine Geräte und Entitäten und ordne sie Gruppen zu. Regeln verbinden deine Messwerte und Eingänge mit Lasten und Ausgängen.");
     const summary = el("div", null, "summary");
@@ -582,7 +681,7 @@ export class OpenHemsSettings extends HTMLElement {
       groups.append(group);
     }
     groups.append(this.button("Gruppe hinzufügen", () => this.add(this.work.groups, {name: ""})));
-    return [intro, summary, groups, el("small", "Beim Speichern lädt Home Assistant den Eintrag neu. Gesteuerte Lasten können dabei kurz pausieren.")];
+    return [intro, summary, this.settingsBackup(), groups, el("small", "Beim Speichern lädt Home Assistant den Eintrag neu. Gesteuerte Lasten können dabei kurz pausieren.")];
   }
 
   grid() {

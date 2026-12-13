@@ -393,7 +393,9 @@ def valid_tariff_url(url: str) -> bool:
         return False
 
 
-def validate_workspace(raw: dict, options: dict, *, core=None) -> dict:
+def validate_workspace(
+    raw: dict, options: dict, *, core=None, require_phase_confirmation: bool = True
+) -> dict:
     """Check references, electrical mappings and the weekly time table."""
     config = _SCHEMA(raw)
     costs = config.get("energy_costs", {})
@@ -522,7 +524,7 @@ def validate_workspace(raw: dict, options: dict, *, core=None) -> dict:
                 raise vol.Invalid(f"{label}: gemeinsamen Strom-Sollwert zuordnen")
             outputs.append(load["common_output"])
         elif mode == "asymmetric":
-            if not load["phase_confirmed"]:
+            if require_phase_confirmation and not load["phase_confirmed"]:
                 raise vol.Invalid(PHASE_WARNING)
             if (
                 mains.keys() != set(PHASES)
