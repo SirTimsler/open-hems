@@ -18,7 +18,7 @@ Bestehende Konfigurationseinträge werden automatisch migriert. Für Änderungen
 
 ## Systemübersicht
 
-Nach der Installation erscheint für Administratoren **Open HEMS** in der Home-Assistant-Seitenleiste. Oben siehst du, ob eine Störung erkannt wurde. Ist eine Strommessung am Hausanschluss eingerichtet, zeigt die Übersicht L1, L2 und L3 mit Stromstärke und Reserve je Aussenleiter. Unter **Verbraucher** findest du die Ladestation und steuerbare Lasten. Die Seite aktualisiert sich alle fünf Sekunden.
+Nach der Installation erscheint für Administratoren **Open HEMS** in der Home-Assistant-Seitenleiste. Oben siehst du, ob eine Störung erkannt wurde. Ist eine Strommessung am Hausanschluss eingerichtet, zeigt die Übersicht L1, L2 und L3 mit Stromstärke und Reserve je Aussenleiter. Unter **Verbraucher** findest du die Ladestation und steuerbare Lasten. Die PV-Prognose zeigt die geschätzten Gesamterträge für heute und morgen. Die Seite aktualisiert sich alle fünf Sekunden.
 
 | Anzeige | Bedeutung |
 | --- | --- |

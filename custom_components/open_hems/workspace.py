@@ -37,7 +37,7 @@ from .load_management import (
     PriceSlot,
 )
 from .readings import BINARY_DOMAINS, POWER_TO_WATTS, input_state, reading
-from .solar_forecast import FORECAST_SOLAR
+from .solar_forecast import FORECAST_METRICS, FORECAST_SOLAR
 from .vse_source import public_https
 from .vse_tariffs import KINDS
 
@@ -131,6 +131,7 @@ _FORECAST = vol.Schema(
         **_META,
         vol.Optional("entry"): _ID,
         vol.Optional("power"): _SENSOR,
+        vol.Optional("today"): _SENSOR,
         vol.Optional("remaining"): _SENSOR,
         vol.Optional("tomorrow"): _SENSOR,
     }
@@ -623,9 +624,7 @@ def validate_workspace(raw: dict, options: dict, *, core=None) -> dict:
                 _validate_condition(rule["name"], condition)
     forecasts = set()
     for source in config["forecasts"]:
-        sensors = [
-            source[key] for key in ("power", "remaining", "tomorrow") if key in source
-        ]
+        sensors = [source[key] for key in FORECAST_METRICS if key in source]
         entry = source.get("entry")
         if bool(entry) == bool(sensors):
             raise vol.Invalid(

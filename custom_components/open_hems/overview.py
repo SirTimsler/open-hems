@@ -9,6 +9,7 @@ from typing import Any
 from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -16,7 +17,6 @@ from .const import (
     CONF_BATTERY_SOC,
     CONF_GRID_POWER,
     DOMAIN,
-    MAX_FORECAST_AGE,
     MAX_SAMPLE_AGE,
 )
 from .coordinator import OpenHemsCoordinator
@@ -39,7 +39,7 @@ from .readings import (
     pv_sources,
 )
 from .settings import async_register_settings
-from .solar_forecast import FORECAST_METRICS
+from .solar_forecast import FORECAST_SOLAR
 from .tariff_source import TARIFF_SOURCE_AGE
 from .vse_tariffs import ZONE
 from .workspace import (
@@ -323,31 +323,19 @@ def overview_snapshot(
         minimum=0,
         maximum=100,
     )
-    for source in coordinator.forecast.sources:
-        for field, entity_id in coordinator.forecast.entities(source).items():
-            point(
-                "pv",
-                f"forecast_{field}",
-                entity_id,
-                age=MAX_FORECAST_AGE,
-                units=FORECAST_METRICS[field][1],
-                minimum=0,
-            )
-    if any(
-        "entry" in source or "tomorrow" in source
-        for source in coordinator.forecast.sources
-    ):
-        tomorrow = (coordinator.data or {}).get("forecast_tomorrow")
-        groups.setdefault("pv", []).append(
-            {
-                "role": "forecast_tomorrow_total",
-                "virtual": True,
-                "value": round(tomorrow, 2)
-                if isinstance(tomorrow, (int, float))
-                else None,
-                "unit": "kWh",
-                "status": "calculated" if tomorrow is not None else "unavailable",
-            }
+    forecast_sources = coordinator.forecast.sources
+    forecast_entities = {
+        entity
+        for source in forecast_sources
+        for entity in coordinator.forecast.entities(source).values()
+        if entity is not None
+    }
+    registry = er.async_get(coordinator.hass)
+
+    def is_forecast(entity_id: str) -> bool:
+        registered = registry.async_get(entity_id)
+        return entity_id in forecast_entities or (
+            registered is not None and registered.platform == FORECAST_SOLAR
         )
 
     phase_currents: dict[str, float | None] = {}
@@ -605,7 +593,7 @@ def overview_snapshot(
                 if previous is None or age is not None and age < previous:
                     rule_readings[entity] = age
     for entity, age in rule_readings.items():
-        if not any(
+        if not is_forecast(entity) and not any(
             row.get("entity") == entity for rows in groups.values() for row in rows
         ):
             point("input", "input", entity, age=age)
@@ -617,7 +605,7 @@ def overview_snapshot(
         point("input", "input", entity, age=age, binary=True)
     for item in point_meta.values():
         entity = item["entity"]
-        if not any(
+        if not is_forecast(entity) and not any(
             row.get("entity") == entity for rows in groups.values() for row in rows
         ):
             kind = item["kind"]
@@ -696,6 +684,12 @@ def overview_snapshot(
         "groups": groups,
         "notices": notices,
         "active_rules": _active_rules(load, now),
+        "pv_forecast": {
+            "today": data.get("forecast_today"),
+            "tomorrow": data.get("forecast_tomorrow"),
+        }
+        if forecast_sources
+        else None,
         "energy_costs": coordinator.energy_costs.snapshot(
             now, ZONE if load.vse else dt_util.DEFAULT_TIME_ZONE
         ),
