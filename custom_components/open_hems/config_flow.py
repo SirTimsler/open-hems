@@ -237,7 +237,7 @@ class OpenHemsOptionsFlow(config_entries.OptionsFlowWithReload):
                 options = {**self.config_entry.options, **user_input}
                 workspace = options.get(WORKSPACE, {})
                 try:
-                    validate_workspace(workspace, options)
+                    validate_workspace(workspace, options, core=self.config_entry.data)
                     old_grid = self.config_entry.options.get(GRID_LIMITS, {})
                     if any(
                         row["mode"] == "asymmetric"

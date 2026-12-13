@@ -116,11 +116,11 @@ class OpenHemsCoordinator(
         self,
     ) -> dict[str, float | str | datetime | bool | None]:
         config = self.entry.data
+        forecast = await self.forecast.update(dt_util.utcnow())
+        load_data = await self.load.async_update(dt_util.utcnow())
         now = dt_util.utcnow()
         sample_time = monotonic()
-
         pv, grid, battery, soc = energy_readings(self.hass, config, now)
-        forecast = await self.forecast.update(now)
 
         balance = energy_balance(
             pv=pv,
@@ -155,14 +155,14 @@ class OpenHemsCoordinator(
             except FormulaError as error:
                 self.formula_errors[formula_id] = error
 
-        load_data = await self.load.async_update(dt_util.utcnow())
         measured_house = balance["house_load"]
         self.energy_costs.update(
-            dt_util.utcnow(),
+            now,
             measured_house
             if measured_house is not None and measured_house >= 0
             else None,
             ZONE if self.load.vse else dt_util.DEFAULT_TIME_ZONE,
+            grid_power=grid,
         )
         return {
             **balance,

@@ -261,6 +261,44 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result["until"], "2027-12-31")
             self.assertEqual(entry.options["workspace"]["weekly"][0]["price"], 0.23)
 
+    async def test_energy_costs_reuse_signed_net_power_from_settings(self):
+        entry = await self.add_open_hems()
+        draft = _snapshot(entry, self.hass)
+        draft["options"]["workspace"] = {"energy_costs": {
+            "enabled": True, "feed_price": 0.10, "fixed_buy_price": 0.30,
+        }}
+        draft["data"].pop("grid_power_entity")
+        with self.assertRaisesRegex(vol.Invalid, "Netzleistung"):
+            _validated(entry, draft, [], self.hass)
+        draft["data"]["grid_power_entity"] = "sensor.test_grid"
+        self.assertFalse(draft["data"]["grid_positive_is_import"])
+        connection = MagicMock()
+        await unwrap(websocket_save)(
+            self.hass, connection, {
+                "id": 1, "entry": entry.entry_id, "revision": draft["revision"],
+                "configuration": draft, "confirmations": [],
+            },
+        )
+        connection.send_error.assert_not_called()
+
+        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        coordinator.energy_costs.previous = None
+        start = datetime(2026, 12, 12, 12, tzinfo=UTC)
+        with patch.object(dt_util, "utcnow") as clock:
+            for seconds, value in ((0, 2), (60, 2), (120, -2), (180, -2)):
+                now = start + timedelta(seconds=seconds)
+                clock.return_value = now
+                self.hass.states.async_set(
+                    "sensor.test_grid", value, {"unit_of_measurement": "kW"},
+                    timestamp=now.timestamp(),
+                )
+                await coordinator.async_refresh()
+        day = coordinator.energy_costs.snapshot(now, UTC)["periods"]["today"]
+        self.assertAlmostEqual(day["imported"], 1 / 24)
+        self.assertAlmostEqual(day["exported"], 1 / 24)
+        self.assertAlmostEqual(day["cost"], 0.20 / 24)
+        self.assertTrue(day["estimated_grid"])
+
     async def test_energy_costs_are_configurable_persisted_and_visible(self):
         entry = await self.add_open_hems()
         draft = _snapshot(entry, self.hass)

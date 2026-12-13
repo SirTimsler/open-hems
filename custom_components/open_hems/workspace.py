@@ -27,6 +27,7 @@ from .const import (
     MAX_FORECAST_AGE,
     MAX_SAMPLE_AGE,
 )
+from .energy_costs import costs_grid_source
 from .formula import FormulaError, compile_formula
 from .load_management import GRID_LIMITS, PHASES, WALLBOX, WALLBOX_RULE_TARGET, PriceSlot
 from .readings import BINARY_DOMAINS, POWER_TO_WATTS, input_state, reading
@@ -310,6 +311,7 @@ _FORMULA_ERRORS = {
 _ENERGY_COSTS = vol.Schema(
     {
         vol.Optional("enabled", default=False): bool,
+        vol.Optional("grid_source"): vol.In(("power", "counters")),
         vol.Optional("import_energy"): _SENSOR,
         vol.Optional("export_energy"): _SENSOR,
         vol.Optional("house_energy"): _SENSOR,
@@ -381,7 +383,7 @@ def valid_tariff_url(url: str) -> bool:
         return False
 
 
-def validate_workspace(raw: dict, options: dict) -> dict:
+def validate_workspace(raw: dict, options: dict, *, core=None) -> dict:
     """Check references, electrical mappings and the weekly time table."""
     config = _SCHEMA(raw)
     costs = config.get("energy_costs", {})
@@ -396,11 +398,9 @@ def validate_workspace(raw: dict, options: dict) -> dict:
         if not all(public_https(vse[key]) for key in ("url", "dynamic_url", "feed_url") if key in vse):
             raise vol.Invalid("Stromtarife: Öffentliche HTTPS-Adresse ohne Anmeldedaten angeben.")
 
-    cost_meters = [
-        costs[key]
-        for key in ("import_energy", "export_energy", "house_energy")
-        if key in costs
-    ]
+    from_power = costs_grid_source(costs) == "power"
+    meter_keys = ("house_energy",) if from_power else ("import_energy", "export_energy", "house_energy")
+    cost_meters = [costs[key] for key in meter_keys if key in costs]
     for load in config["loads"]:
         if bool(load.get("cost_energy")) != bool(load.get("cost_reference_time")):
             raise vol.Invalid(
@@ -412,21 +412,17 @@ def validate_workspace(raw: dict, options: dict) -> dict:
         raise vol.Invalid(
             "Energiekosten · Jeder Zähler darf nur einmal verwendet werden"
         )
-    if (
-        costs.get("enabled")
-        and (
-            not {"import_energy", "export_energy"} <= costs.keys()
-            or (
-                "feed_price" not in costs and not (
-                    costs.get("use_imported_feed") and config["tariff_mode"] == "vse"
-                    and config.get("vse", {}).get("feed_url")
-                )
-            )
-        )
-    ):
-        raise vol.Invalid(
-            "Energiekosten · Zähler für Netzbezug und Einspeisung sowie den Rückliefertarif angeben"
-        )
+    if costs.get("enabled"):
+        if from_power and not (core or {}).get(CONF_GRID_POWER):
+            raise vol.Invalid("Energiekosten · Unter Messungen die Netzleistung zuordnen.")
+        if not from_power and not {"import_energy", "export_energy"} <= costs.keys():
+            raise vol.Invalid("Energiekosten · Zähler für Netzbezug und Einspeisung zuordnen.")
+        if "feed_price" not in costs and not (
+            costs.get("use_imported_feed")
+            and config["tariff_mode"] == "vse"
+            and config.get("vse", {}).get("feed_url")
+        ):
+            raise vol.Invalid("Energiekosten · Rückliefertarif angeben.")
     groups = {item["id"] for item in config["groups"]}
     for key in (
         "groups",

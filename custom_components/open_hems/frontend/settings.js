@@ -1499,12 +1499,31 @@ export class OpenHemsSettings extends HTMLElement {
       else delete this.work.energy_costs;
     };
     const vse = this.work.tariff_mode === "vse";
+    const source = {mode: costs.grid_source ||
+      (costs.import_energy || costs.export_energy ? "counters" : "power")};
+    const grid = this.config.data.grid_power_entity;
+    const gridName = this.hass?.states?.[grid]?.attributes?.friendly_name;
+    const positive = this.config.data.grid_positive_is_import ?? true;
+    const gridFields = source.mode === "power"
+      ? [el("p", grid ? [
+        "Netzleistung aus Messungen",
+        gridName && gridName !== grid ? gridName + " (" + grid + ")" : grid,
+        positive ? "+ Bezug / − Einspeisung" : "+ Einspeisung / − Bezug",
+      ].join(" · ") : "Wähle unter Messungen den Netzleistungssensor und sein Vorzeichen."),
+      el("small", "Open HEMS schätzt Bezug und Einspeisung in kWh aus der Netzleistung.")]
+      : [this.fields(
+        this.field("Zähler für Netzbezug", costs, "import_energy", "entity", {after: store}),
+        this.field("Zähler für Einspeisung", costs, "export_energy", "entity", {after: store}),
+      ), el("small", "Die beiden Zähler liefern fortlaufende Messwerte in Wh, kWh oder MWh.")];
     return [
       this.box("Kosten erfassen",
         this.field("Energiekosten erfassen", costs, "enabled", "checkbox", {after: store}),
+        this.field("Messquelle für Bezug und Einspeisung", source, "mode",
+          [["power", "Konfigurierte Netzleistung übernehmen"], ["counters", "Separate Energiezähler verwenden"]], {
+            render: true, after: mode => { costs.grid_source = mode; store(); },
+          }),
+        ...gridFields,
         this.fields(
-          this.field("Zähler für Netzbezug", costs, "import_energy", "entity", {after: store}),
-          this.field("Zähler für Einspeisung", costs, "export_energy", "entity", {after: store}),
           this.field("Hausverbrauch als Energiezähler (optional)", costs, "house_energy", "entity", {after: store}),
           this.field(vse && costs.use_imported_feed ? "Manueller Ersatzwert Rücklieferung (CHF/kWh)" : "Rückliefertarif (CHF/kWh)",
             costs, "feed_price", "number", {min:-10, max:100, after:store}),
@@ -1516,7 +1535,7 @@ export class OpenHemsSettings extends HTMLElement {
           this.field("Importierten Rückliefertarif verwenden", costs, "use_imported_feed", "checkbox", {after: store, render: true}),
           el("p", "Die Auswertung verwendet den zum Bezugszeitpunkt gültigen VSE-Tarif."),
         ] : []),
-        el("p", "Wähle fortlaufende Zähler in Wh, kWh oder MWh. Trag 0 als Rückliefertarif ein, wenn du keine Vergütung erhältst."),
+        el("p", "Trag 0 als Rückliefertarif ein, wenn du keine Vergütung erhältst."),
         el("p", "Ohne Hausverbrauchszähler schätzt Open HEMS die verbrauchte Energie aus der gemessenen Hausleistung."),
       ),
       this.box("Übliche Startzeiten",
