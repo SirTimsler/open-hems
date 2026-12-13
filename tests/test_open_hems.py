@@ -1157,6 +1157,9 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             "sensor.mains_l3", -2368, {"unit_of_measurement": "mA"}
         )
         summary = overview_snapshot(coordinator, dt_util.utcnow())["summary"]
+        self.assertEqual(
+            summary["phase_current_a"], {"l1": 0.873, "l2": 0.379, "l3": -2.368}
+        )
         self.assertAlmostEqual(summary["reserve_percent"], 90.528)
         self.assertEqual(
             summary["reserve_percent"], summary["phase_reserve_percent"]["l3"]
@@ -1177,6 +1180,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertIsNone(incomplete["reserve_percent"])
         self.assertIsNone(incomplete["phase_reserve_percent"]["l3"])
+        self.assertIsNone(incomplete["phase_current_a"]["l3"])
 
     async def test_overview_lists_mapped_points_and_distinguishes_commands_from_feedback(
         self,

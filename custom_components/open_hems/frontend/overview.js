@@ -40,7 +40,7 @@ const de = {
   chargingWith: "Lädt mit", dischargingWith: "Entlädt mit", batteryIdle: "Batterie ruht",
   serviceEntrance: "Hausanschluss", phaseReserve: "Stromreserve je Phase", tariffTitle: "Stromtarif",
   categories: "Geräte und Messungen", showDetails: "Details anzeigen", pointCount: "Mess- und Schaltpunkte",
-  mains: "Hausanschluss und Lastabwurf",
+  mains: "Messpunkte und Lastabwurf", consumers: "Verbraucher", currentMissing: "Kein Messwert",
   wallbox: "Ladestation",
   tariff: "Tarife und Verbraucher",
   efficiency: "Wirkungsgrad", formula: "Formel", formulaResults: "Ergebnisse",
@@ -174,7 +174,7 @@ const en = {
   chargingWith: "Charging at", dischargingWith: "Discharging at", batteryIdle: "Battery idle",
   serviceEntrance: "Service entrance", phaseReserve: "Current headroom by phase", tariffTitle: "Electricity tariff",
   categories: "Devices and measurements", showDetails: "Show details", pointCount: "measurement and control points",
-  mains: "Service entrance and load shedding",
+  mains: "Measurements and load shedding", consumers: "Consumers", currentMissing: "No reading",
   wallbox: "EV charger",
   tariff: "Tariffs and controlled loads",
   efficiency: "Efficiency", formula: "Formula", formulaResults: "results",
@@ -679,9 +679,9 @@ class OpenHemsOverview extends HTMLElement {
     }
   }
 
-  section(title, content) {
+  section(title, ...content) {
     const section = element("section", null, "overview-section");
-    section.append(element("h2", title), content);
+    section.append(element("h2", title), ...content);
     return section;
   }
 
@@ -739,7 +739,10 @@ class OpenHemsOverview extends HTMLElement {
     const label = element("div", null, "reserve-label");
     label.append(element("strong", t.phaseReserve), element("small", `${t.fuse} · ${this.value(summary.fuse, "A")}`));
     const phases = element("div", null, "phase-reserves");
-    for (const [phase, value] of Object.entries(summary.phase_reserve_percent || {})) {
+    const amps = new Intl.NumberFormat(this.language, {maximumFractionDigits: 2});
+    for (const phase of ["l1", "l2", "l3"]) {
+      const value = summary.phase_reserve_percent?.[phase];
+      const current = summary.phase_current_a?.[phase];
       const node = element("div");
       const caption = element("div", null, "phase-label");
       caption.append(element("span", phase.toUpperCase()), element("strong", this.percent(value), value < 0 ? "warning" : null));
@@ -750,11 +753,14 @@ class OpenHemsOverview extends HTMLElement {
         bar.style.width = `${Math.max(0, Math.min(value, 100))}%`;
         track.append(bar);
       }
-      node.append(caption, track);
+      const measurement = typeof current === "number"
+        ? this.value(amps.format(Math.abs(current)), "A")
+        : t.currentMissing;
+      node.append(caption, track, element("small", measurement, "metric-detail"));
       phases.append(node);
     }
     card.append(label, phases);
-    return this.section(t.serviceEntrance, card);
+    return card;
   }
 
   formulaResult(row) {
@@ -881,6 +887,8 @@ class OpenHemsOverview extends HTMLElement {
     const titles = {...t, battery_cycle: t.battery, energy: t.grid, tariff: t.tariffTitle, ...group_names};
     const order = new Set(["mains", "pv", "battery_cycle", "wallbox", "tariff", ...Object.keys(group_names), ...Object.keys(rowsByGroup)]);
     const categories = [];
+    const consumers = [];
+    const serviceEntrance = summary.mains ? [this.renderReserve(summary)] : [];
     const issues = [];
     for (const id of order) {
       const rows = rowsByGroup[id];
@@ -888,7 +896,9 @@ class OpenHemsOverview extends HTMLElement {
       const key = JSON.stringify([entry, id]);
       const groupTitle = titles[id] || id;
       const category = this.renderGroup(key, groupTitle, rows, this.categoryStatus(id, rows, summary));
-      categories.push(category);
+      if (id === "mains") serviceEntrance.push(category);
+      else if (id === "wallbox" || id === "loads") consumers.push(category);
+      else categories.push(category);
       rows.forEach((row, index) => {
         const reason = faultReason(row);
         if (!reason) return;
@@ -900,7 +910,8 @@ class OpenHemsOverview extends HTMLElement {
     if (active_rules) installation.append(this.renderActiveRules(active_rules));
     if (energy_costs) installation.append(this.renderEnergyCosts(entry, energy_costs));
     installation.append(this.renderPower(summary));
-    if (summary.mains) installation.append(this.renderReserve(summary));
+    if (serviceEntrance.length) installation.append(this.section(t.serviceEntrance, ...serviceEntrance));
+    if (consumers.length) installation.append(this.section(t.consumers, ...consumers));
     if (categories.length) {
       const list = element("div");
       list.append(...categories.filter(category => category.hasAttribute("data-issue")),
