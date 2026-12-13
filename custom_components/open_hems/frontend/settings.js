@@ -60,7 +60,7 @@ const comparisons = [
 ];
 const conditionSources = [
   ["entity", "Entität"], ["calculation", "Mehrere Entitäten berechnen"],
-  ["price", "Aktueller Strompreis"], ["window", "Tariffenster"], ["time", "Uhrzeit"],
+  ["price", "Aktueller Strompreis"], ["tariff_level", "Tarifstufe"], ["window", "Tariffenster"], ["time", "Uhrzeit"],
   ["time_range", "Zeitfenster"], ["weekday", "Wochentage"],
 ];
 const calculations = [
@@ -98,6 +98,7 @@ const reasonLabels = {
   rule_unit_mismatch: "Einheiten passen für die Berechnung nicht zusammen",
   rule_division_zero: "Division durch null",
   rule_price_unavailable: "Aktueller Strompreis fehlt",
+  rule_tariff_level_unavailable: "Tarifstufe ist nicht eindeutig verfügbar",
 };
 
 function el(tag, value, className) {
@@ -781,7 +782,6 @@ export class OpenHemsSettings extends HTMLElement {
           ...phases.map(phase => this.field("Ladestrom " + phase.toUpperCase(), wallbox, "ev_" + phase, "entity")),
           this.field("Mindestladestrom (A)", wallbox, "minimum_a", "number", {default: 6, min: 1}),
           this.field("Maximalladestrom (A)", wallbox, "maximum_a", "number", {default: 16, min: 1}),
-          this.field("Nur im günstigen Tariffenster laden", wallbox, "follow_tariff", "checkbox"),
         )),
     ];
   }
@@ -1006,8 +1006,12 @@ export class OpenHemsSettings extends HTMLElement {
     }
     const conditions = this.conditionsEditor(rule);
     if (bucket === "rules") {
+      const targets = [["", "Last auswählen"], ...this.work.loads.map(load => [load.id, load.name])];
+      if (this.config.options.wallbox.enable_switch && this.config.wallbox_rule_target) {
+        targets.push([this.config.wallbox_rule_target, "Ladestation"]);
+      }
       return [this.fields(
-        this.field("Last", rule, "load", [["", "Last auswählen"], ...this.work.loads.map(load => [load.id, load.name])]),
+        this.field("Last", rule, "load", targets),
         this.field("Aktion", rule, "action", [["on", "Einschalten"], ["off", "Ausschalten"]]),
       ), conditions];
     }
@@ -1059,7 +1063,7 @@ export class OpenHemsSettings extends HTMLElement {
     const fields = [this.field("Quelle", condition, "source", conditionSources, {render: true, after: next => {
       for (const key of ["entity", "attribute", "max_age", "end_time", "calculation", "operands"]) delete condition[key];
       condition.op = "eq";
-      condition.value = {window: "on", time: "00:00", time_range: "00:00", weekday: []}[next] ?? "";
+      condition.value = {window: "on", tariff_level: "low", time: "00:00", time_range: "00:00", weekday: []}[next] ?? "";
       if (next === "calculation") {
         condition.calculation = "sum";
         condition.operands = [{}, {}];
@@ -1076,9 +1080,13 @@ export class OpenHemsSettings extends HTMLElement {
     } else if (source === "time_range") {
       fields.push(this.fields(this.field("Von", condition, "value", "time", {keepEmpty: true}), this.field("Bis", condition, "end_time", "time")));
     } else {
-      const types = {window: [["on", "Aktiv"], ["off", "Inaktiv"]], price: "number", calculation: "number", time: "time"};
+      const types = {
+        window: [["on", "Aktiv"], ["off", "Inaktiv"]],
+        tariff_level: [["high", "Hochtarif"], ["low", "Niedertarif"]],
+        price: "number", calculation: "number", time: "time",
+      };
       fields.push(this.fields(
-        this.field("Vergleich", condition, "op", source === "window" ? comparisons.slice(0, 2) : comparisons),
+        this.field("Vergleich", condition, "op", ["window", "tariff_level"].includes(source) ? comparisons.slice(0, 2) : comparisons),
         this.field("Vergleichswert", condition, "value", types[source] || "text", {keepEmpty: true}),
       ));
     }
@@ -1729,10 +1737,7 @@ export class OpenHemsSettings extends HTMLElement {
     return [...fields, this.box("Günstigstes Zeitfenster", this.fields(
       this.field("Dauer (min)", tariff, "duration_minutes", "number", {default: 120, min: 15, step: 15}),
       this.field("Höchstpreis (CHF/kWh)", tariff, "maximum_price", "number"),
-    ), this.advanced("Bestehende Tarif-Schaltgruppe",
-      this.field("Anlaufstrom aller Lasten je Phase (A)", tariff, "start_current_a", "number", {min: 0.5}),
-      this.entityList(tariff, "switches"),
-    ))];
+    ), el("p", "Unter Regeln kannst du das Tariffenster oder die Tarifstufe als Bedingung für eine Last verwenden."))];
   }
 }
 

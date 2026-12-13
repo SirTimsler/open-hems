@@ -76,19 +76,16 @@
               "ev_l2": "Gemessener Ladestrom L2",
               "ev_l3": "Gemessener Ladestrom L3",
               "minimum_a": "Unterer Ladestrom der Station",
-              "maximum_a": "Oberer Ladestrom der Station",
-              "follow_tariff": "Nur im günstigen Tariffenster laden"
+              "maximum_a": "Oberer Ladestrom der Station"
             }
           },
           "tariff": {
-            "name": "Tarifgesteuerte Verbraucher",
+            "name": "Stromtarife",
             "data": {
               "price_source": "Alternativ: HA-Tarifsensor mit Preisintervallen",
               "price_url": "HTTPS-URL der Tarif-API",
               "duration_minutes": "Dauer des günstigsten zusammenhängenden Zeitfensters je Tag",
-              "maximum_price": "Höchstpreis je Tarifintervall (optional)",
-              "switches": "Verbraucherschalter für das Tariffenster",
-              "start_current_a": "Maximaler Anlaufstrom aller Tarifverbraucher zusammen je Phase"
+              "maximum_price": "Höchstpreis je Tarifintervall (optional)"
             }
           }
         }
@@ -101,7 +98,6 @@
       "shared_switch": "Verwende jeden Schalter nur in einer der Gruppen Lastabwurf, Ladestation oder Tarif.",
       "wallbox_inputs": "Wähle Ladefreigabe, Ladeanforderung, einen A-Sollwert und einen eigenen Ladestromsensor je verwendeter Phase. Prüfe den zulässigen Strombereich.",
       "tariff_source": "Wähle einen Tarifsensor oder eine öffentliche HTTPS-URL ohne Anmeldedaten.",
-      "tariff_headroom": "Gib den gesamten Anlaufstrom je Phase für die Tarifverbraucher an. Er muss in die Stromgrenze mit Reserve passen.",
       "workspace": "Diese Änderung betrifft bereits eingerichtete Lasten. Prüfe die Phasenzuordnung unter Open HEMS → Konfiguration."
     }
   },

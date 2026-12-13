@@ -110,6 +110,37 @@ class VseCalendarTest(unittest.TestCase):
             12.98,
         )
 
+    def test_tariff_level_uses_each_season_and_the_full_week(self):
+        catalog = Catalog(tbw_document())
+        config = selection(catalog)
+        book = Book(catalog.selected(config), config)
+        same_price = 0.3085  # Winter low and summer high in 2026.
+        self.assertEqual(book.tariff_level(at("2026-02-02T21:00"), same_price), "low")
+        self.assertEqual(book.tariff_level(at("2026-04-01T07:00"), same_price), "high")
+        for stamp, expected in (
+            ("2026-02-07T11:00", "low"),
+            ("2027-08-02T06:59", "low"),
+            ("2027-08-02T07:00", "high"),
+            ("2027-08-02T21:00", "low"),
+            ("2027-10-04T07:00", "high"),
+        ):
+            now = at(stamp)
+            self.assertEqual(book.tariff_level(now, read(book, now).price), expected)
+        self.assertIsNone(book.tariff_level(at("2028-01-01T00:00"), same_price))
+
+    def test_rules_compare_tariff_level_and_keep_unknown_indeterminate(self):
+        now = at("2026-02-02T21:00")
+        condition = {"source": "tariff_level", "op": "eq", "value": "low"}
+        rule = {"conditions": [{"source": "group", "logic": "all", "conditions": [condition]}]}
+        for level, expected in ((None, None), ("low", True), ("high", False)):
+            self.assertIs(evaluate_conditions(
+                Mock(), {"current_tariff_level": level}, rule, now, now.astimezone(ZONE), 0.3, False
+            ), expected)
+        condition["op"] = "ne"
+        self.assertIsNone(evaluate_conditions(
+            Mock(), {}, rule, now, now.astimezone(ZONE), 0.3, False
+        ))
+
     def test_year_and_season_rollover_without_refresh(self):
         catalog = Catalog(tbw_document())
         config = selection(catalog)
@@ -138,6 +169,7 @@ class VseCalendarTest(unittest.TestCase):
         book = Book(catalog.selected(config), config)
         self.assertTrue(book.complete)
         self.assertEqual(read(book, now).price, 0.27025)
+        self.assertIsNone(book.tariff_level(now, 0.27025))
         self.assertEqual(
             book.next_change(read(book, now)), (at("2027-01-01T00:00"), None)
         )

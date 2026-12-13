@@ -132,6 +132,17 @@ def _active_rules(load: LoadController, now: datetime) -> list[dict]:
             }
         )
 
+    if (decision := load.wallbox_decision) is not None and decision.rule_id:
+        state = load.hass.states.get(load.ev_switch)
+        command = load.commands.get(load.ev_switch)
+        rules.append({
+            "kind": "load", "name": decision.reason,
+            "target": state.name if state else load.ev_switch,
+            "status": decision.action,
+            "command_status": _command_status(command, state.state if state else None, now)
+            if command and command.target == decision.action else None,
+        })
+
     for run in load.device_rules.active_runs:
         rules.append(
             {
@@ -393,10 +404,6 @@ def overview_snapshot(
         age=TARIFF_SOURCE_AGE,
         tariff=True,
     )
-    for entity_id in load.tariff_switches:
-        point(
-            "tariff", "tariff_switch", entity_id, age=None, binary=True, actuator=True
-        )
 
     for phase, entity in workspace.get("voltage", {}).items():
         point(

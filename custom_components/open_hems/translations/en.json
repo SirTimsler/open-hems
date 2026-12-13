@@ -76,19 +76,16 @@
               "ev_l2": "Measured charging current L2",
               "ev_l3": "Measured charging current L3",
               "minimum_a": "Minimum charger current",
-              "maximum_a": "Maximum charger current",
-              "follow_tariff": "Only charge during the cheap tariff window"
+              "maximum_a": "Maximum charger current"
             }
           },
           "tariff": {
-            "name": "Tariff-controlled loads",
+            "name": "Electricity tariffs",
             "data": {
               "price_source": "Alternative: HA tariff sensor with price intervals",
               "price_url": "Tariff API HTTPS URL",
               "duration_minutes": "Length of the cheapest continuous window each day",
-              "maximum_price": "Maximum price per tariff interval (optional)",
-              "switches": "Load switches for the tariff window",
-              "start_current_a": "Combined maximum startup current per phase"
+              "maximum_price": "Maximum price per tariff interval (optional)"
             }
           }
         }
@@ -101,7 +98,6 @@
       "shared_switch": "Use each switch in only one of load shedding, EV charging or tariff control.",
       "wallbox_inputs": "Select the charger switch, charge request, a current setpoint and a dedicated measured current per active phase. Check the allowed current range.",
       "tariff_source": "Select a tariff sensor or a public HTTPS URL without embedded credentials.",
-      "tariff_headroom": "Enter the total starting current of the tariff-controlled loads per phase. It must fit below the operating limit.",
       "workspace": "This change affects configured loads. Check the phase mapping under Open HEMS → Configuration."
     }
   },

@@ -28,7 +28,7 @@ from .const import (
     MAX_SAMPLE_AGE,
 )
 from .formula import FormulaError, compile_formula
-from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX, PriceSlot
+from .load_management import GRID_LIMITS, PHASES, WALLBOX, WALLBOX_RULE_TARGET, PriceSlot
 from .readings import BINARY_DOMAINS, POWER_TO_WATTS, input_state, reading
 from .solar_forecast import FORECAST_SOLAR
 from .vse_source import public_https
@@ -173,6 +173,7 @@ _CONDITION = vol.Schema(
                 "calculation",
                 "price",
                 "window",
+                "tariff_level",
                 "time",
                 "time_range",
                 "weekday",
@@ -478,9 +479,7 @@ def validate_workspace(raw: dict, options: dict) -> dict:
         raise vol.Invalid(
             "Zuleitung: Messpunkte für Strom, Spannung und Frequenz müssen verschieden sein"
         )
-    shared = set(grid.get("shed_switches", [])) | set(
-        options.get(TARIFF, {}).get("switches", [])
-    )
+    shared = set(grid.get("shed_switches", []))
     legacy = options.get(WALLBOX, {})
     used_outputs = shared | {legacy.get("enable_switch"), legacy.get("current_number")}
     used_currents = set(metering) | {legacy.get(f"ev_{phase}") for phase in PHASES}
@@ -553,6 +552,10 @@ def validate_workspace(raw: dict, options: dict) -> dict:
             load["override_until"] = load["override_until"].isoformat()
 
     load_ids = {load["id"] for load in config["loads"]}
+    if WALLBOX_RULE_TARGET in load_ids:
+        raise vol.Invalid("Die Kennung der Ladestation ist reserviert")
+    if legacy.get("enable_switch"):
+        load_ids.add(WALLBOX_RULE_TARGET)
     for rule in config["rules"]:
         if rule["load"] not in load_ids:
             raise vol.Invalid(f"{rule['name']}: zuerst eine vorhandene Last wählen")
@@ -713,6 +716,10 @@ def _validate_condition(name: str, condition: dict) -> None:
         raise vol.Invalid(f"{name}: Einzelnen Vergleichswert angeben")
     if source == "window" and target not in ("on", "off"):
         raise vol.Invalid(f"{name}: Tarifstatus als on oder off angeben")
+    if source == "tariff_level" and (
+        target not in ("high", "low") or condition["op"] not in ("eq", "ne")
+    ):
+        raise vol.Invalid(f"{name}: Hoch- oder Niedertarif auswählen")
     numeric = source in ("price", "calculation") or (
         source == "entity" and condition["op"] not in ("eq", "ne")
     )
@@ -840,7 +847,7 @@ def decide(
     now: datetime,
     local: datetime,
     price: float | None,
-    window: bool,
+    window: bool | None,
 ) -> Decision:
     if load.get("request"):
         state = hass.states.get(load["request"])
@@ -887,8 +894,9 @@ def evaluate_conditions(
     if not rule["conditions"]:
         return True
     polarities = config.get("input_polarities", {})
+    tariff_level = config.get("current_tariff_level")
     results = [
-        _matches(hass, row, now, local, price, window, polarities, issues)
+        _matches(hass, row, now, local, price, window, polarities, issues, tariff_level)
         for row in rule["conditions"]
     ]
     return _combine_conditions(rule.get("logic", "all"), results)
@@ -1003,13 +1011,14 @@ def _matches(
     window: bool | None,
     polarities: dict[str, bool],
     issues: list | None,
+    tariff_level: str | None,
 ) -> bool | None:
     source = row["source"]
     if source == "group":
         return _combine_conditions(
             row.get("logic", "all"),
             [
-                _matches(hass, member, now, local, price, window, polarities, issues)
+                _matches(hass, member, now, local, price, window, polarities, issues, tariff_level)
                 for member in row["conditions"]
             ],
         )
@@ -1029,6 +1038,11 @@ def _matches(
         value = _calculate_condition(hass, row, now, issues)
     elif source == "price":
         value = price
+    elif source == "tariff_level":
+        if tariff_level is None:
+            _condition_issue(issues, "rule_tariff_level_unavailable")
+            return None
+        value = tariff_level
     elif source == "time":
         value = local.strftime("%H:%M")
     else:

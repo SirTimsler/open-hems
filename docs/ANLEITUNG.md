@@ -51,7 +51,7 @@ Ohne zugeordnete Batterie-Entitäten geht Open HEMS von einer Anlage ohne Speich
 
 ## Hausanschluss, Ladestation und Tarifsteuerung
 
-Unter **Open HEMS → Konfigurieren** kannst du die Hauptsicherung und die Phasenströme hinterlegen. Optional kann Open HEMS Verbraucher abwerfen, den Ladestrom einer Wallbox begrenzen und Verbraucher in einem günstigen Tariffenster freigeben. Die [Einrichtungsanleitung für Lastmanagement](LASTMANAGEMENT.md) beschreibt die benötigten Entitäten und Tarifdaten.
+Unter **Open HEMS → Konfigurieren** kannst du die Hauptsicherung und die Phasenströme hinterlegen. Open HEMS kann Verbraucher bei Überlast abwerfen und den Ladestrom einer Wallbox begrenzen. Unter **Regeln** legst du Schaltungen für Hoch- und Niedertarif oder ein günstiges Tariffenster fest. Die [Einrichtungsanleitung für Lastmanagement](LASTMANAGEMENT.md) beschreibt die benötigten Entitäten und Tarifdaten.
 
 ## Energiekosten und Ersparnis
 

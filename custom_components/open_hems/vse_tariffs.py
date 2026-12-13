@@ -12,7 +12,7 @@ from hashlib import sha256
 from itertools import pairwise
 from zoneinfo import ZoneInfo
 
-from .load_management import PriceSlot
+from .load_management import PriceSlot, two_rate_level
 
 ZONE = ZoneInfo("Europe/Zurich")
 KINDS = ("electricity", "grid", "metering", "regional_fees")
@@ -446,7 +446,9 @@ class Tariff:
         if row["tariffForm"] == "dynamic":
             dynamic = prices.get("dynamic", {})
             _require(
-                isinstance(dynamic, dict) and isinstance(dynamic.get("url"), str),
+                isinstance(dynamic, dict)
+                and isinstance(dynamic.get("url"), str)
+                and bool(dynamic["url"].strip()),
                 "Dynamischer Tarif ohne Preis-URL.",
             )
             dynamic = dynamic["url"]
@@ -531,6 +533,7 @@ class Book:
             kind in self.kinds for kind in ("electricity", "grid")
         ) and ("regional_fees" in self.kinds or config.get("fees_confirmed", False))
         self._cached_day = lru_cache(maxsize=12)(self._day)
+        self._rate_levels = lru_cache(maxsize=12)(self._scheduled_rates)
         self.next_change = lru_cache(maxsize=12)(self._next_change)
 
     def active(self, day):
@@ -540,6 +543,43 @@ class Book:
             for value in group
             if value.start <= day <= value.end
         )
+
+    def _scheduled_rates(self, day: date) -> set[float]:
+        tariffs = self.active(day)
+        if not self.complete or len(tariffs) != len(self.kinds) or any(
+            tariff.dynamic for tariff in tariffs
+        ):
+            return set()
+
+        # Take the entire weekly pattern for the active tariff month. A weekend
+        # can have only one price even though the tariff has two price levels.
+        rates = set()
+        for weekday in range(7):
+            bands = [
+                part.calendar.get((day.month - 1, weekday), ())
+                for tariff in tariffs
+                for part in tariff.energy
+            ]
+            edges = sorted({0, *(band.start for series in bands for band in series)})
+            for minute in edges:
+                current = [
+                    band.rate
+                    for series in bands
+                    for band in series
+                    if band.start <= minute < band.end
+                ]
+                if not current or len(current) != len(bands):
+                    return set()
+                rates.add(float(sum(current, ZERO)))
+                if len(rates) > 2:
+                    return set()
+        return rates
+
+    def tariff_level(self, now: datetime, price: float | None) -> str | None:
+        """Use the active season and recognise exactly two stable price levels."""
+        if price is None:
+            return None
+        return two_rate_level(price, self._rate_levels(now.astimezone(ZONE).date()))
 
     def coverage(self, day):
         """Find the continuous date span of the complete selected component set."""
