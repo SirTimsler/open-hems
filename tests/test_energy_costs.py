@@ -139,6 +139,35 @@ class EnergyCostsTest(unittest.TestCase):
         self.assertAlmostEqual(day["coverage"], 20 / 190 * 100)
         costs.store.async_delay_save.assert_called()
 
+    def test_power_crossing_prices_each_direction_at_its_own_tariff(self):
+        self.load.workspace["energy_costs"]["grid_source"] = "power"
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        self.load.accounting_prices.return_value = (
+            self.price(0, 30, 0.40), self.price(30, 60, 0.90),
+        )
+        costs.update(self.start, None, UTC, grid_power=1000)
+        end = self.start + timedelta(minutes=1)
+        costs.update(end, None, UTC, grid_power=-1000)
+        day = costs.snapshot(end, UTC)["periods"]["today"]
+        unit = 1 / 240
+        self.assertAlmostEqual(day["imported"], unit)
+        self.assertAlmostEqual(day["exported"], unit)
+        self.assertAlmostEqual(day["import_cost"], unit * 0.40)
+        self.assertAlmostEqual(day["feed_credit"], unit * 0.05)
+        self.assertTrue(day["estimated_grid"])
+
+    def test_power_gaps_are_left_unpriced(self):
+        self.load.workspace["energy_costs"] = {"enabled": True, "fixed_buy_price": 0.20, "feed_price": 0.05}
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        for seconds, power in ((0, 1000), (5, None), (10, 1000), (150, 1000), (160, 1000)):
+            end = self.start + timedelta(seconds=seconds)
+            costs.update(end, None, UTC, grid_power=power)
+        day = costs.snapshot(end, UTC)["periods"]["today"]
+        self.assertAlmostEqual(day["imported"], 10 / 3600)
+        self.assertAlmostEqual(day["import_cost"], 0.20 * 10 / 3600)
+        self.assertEqual(day["exported"], 0.0)
+        self.assertEqual(day["coverage"], 100 * 10 / 160)
+
     def test_costs_are_split_at_midnight(self):
         self.start = datetime(2026, 12, 12, 23, 59, 30, tzinfo=UTC)
         self.load.workspace["energy_costs"]["fixed_buy_price"] = 0.20

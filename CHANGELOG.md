@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.0
+
+- Energiekosten aus der bereits konfigurierten Netzleistung und Vorzeicheneinstellung ermitteln.
+- Bezug und Einspeisung bei Vorzeichenwechseln separat bewerten. Zugeordnete Energiezähler bleiben verwendbar.
+
+[Versionshinweise](docs/releases/v0.16.0.md)
+
 ## 0.15.0
 
 - Configure tariff switching and wallbox permissions in Rules. Migrate existing tariff switches and wallbox settings.

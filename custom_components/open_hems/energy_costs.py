@@ -6,6 +6,7 @@ from collections import defaultdict
 from datetime import UTC, datetime, time, timedelta
 from itertools import pairwise
 from math import isfinite
+from typing import NamedTuple
 
 from homeassistant.helpers.storage import Store
 
@@ -14,10 +15,28 @@ from .readings import ENERGY_TO_KWH, number
 
 _SAMPLE_GAP = 120
 _MINUTE = 60
+_WATT_SECONDS_PER_KWH = 3_600_000
 _MAX_SESSION = 24 * 3600
 _FLOW_RETENTION = 4 * _MAX_SESSION
 _DAY_RETENTION = 400
 COST_ENERGY_UNITS = {unit: factor for unit, factor in ENERGY_TO_KWH.items() if unit}
+
+
+def costs_grid_source(config):
+    """Preserve configured energy counters and default new setups to grid power."""
+    return config.get("grid_source") or (
+        "counters"
+        if config.get("import_energy") or config.get("export_energy")
+        else "power"
+    )
+
+
+class CostSample(NamedTuple):
+    stamp: float
+    counters: tuple[float | None, float | None, float | None]
+    house_power: float | None
+    loads: dict
+    grid_power: float | None
 
 
 def costs_store(hass, entry_id):
@@ -40,6 +59,23 @@ def _diff(before, after):
     return energy if isfinite(energy) else None
 
 
+def _power_energy(before, after, start_fraction, end_fraction, duration):
+    """Integrate signed power in a subinterval and split at a zero crossing."""
+    if before is None or after is None:
+        return None, None
+    a = before * (1 - start_fraction) + after * start_fraction
+    b = before * (1 - end_fraction) + after * end_fraction
+    scale = duration / _WATT_SECONDS_PER_KWH
+    if (a < 0 < b) or (b < 0 < a):
+        positive, negative = max(a, b), -min(a, b)
+        peak = max(positive, negative)
+        up, down = positive / peak, negative / peak
+        triangle = scale / 2 / (up + down)
+        return triangle * up * positive, triangle * down * negative
+    energy = (a / 2 + b / 2) * scale
+    return max(0.0, energy), max(0.0, -energy)
+
+
 class EnergyCosts:
     """Store historical prices with energy and keep a short ledger for load comparisons."""
 
@@ -47,6 +83,7 @@ class EnergyCosts:
         self.hass = hass
         self.load = load
         self.config = load.workspace.get("energy_costs", {})
+        self.from_power = costs_grid_source(self.config) == "power"
         self.loads = [
             device
             for device in load.managed.active
@@ -88,16 +125,21 @@ class EnergyCosts:
     def _increase(row, key, value):
         row[key] = row.get(key, 0) + value
 
-    def update(self, now, house_power, zone):
+    def update(self, now, house_power, zone, *, grid_power=None):
         if not self.enabled:
             return
         stamp = now.timestamp()
         local_day = now.astimezone(zone).date()
         self._zone = zone
         self._today = local_day
-        counters = tuple(
-            self._counter(self.config.get(key))
-            for key in ("import_energy", "export_energy", "house_energy")
+        counters = (
+            None
+            if self.from_power
+            else self._counter(self.config.get("import_energy")),
+            None
+            if self.from_power
+            else self._counter(self.config.get("export_energy")),
+            self._counter(self.config.get("house_energy")),
         )
         loads = {
             row["id"]: (
@@ -106,59 +148,104 @@ class EnergyCosts:
             )
             for row in self.loads
         }
-        sample = (stamp, counters, house_power, loads)
-        previous, self.previous = self.previous, sample
+        previous, self.previous = (
+            self.previous,
+            CostSample(stamp, counters, house_power, loads, grid_power),
+        )
         if previous is None:
             return
-        elapsed = stamp - previous[0]
+        elapsed = stamp - previous.stamp
         if not 0 < elapsed <= _SAMPLE_GAP:
             self.runs.clear()
             return
 
-        start = previous[0]
+        start = previous.stamp
         start_time = datetime.fromtimestamp(start, UTC)
         vse = self.load.vse
         price = self.config.get("fixed_buy_price") if vse is None else None
-        buy_slots = self.load.accounting_prices(start_time, now) if price is None else ()
+        buy_slots = (
+            self.load.accounting_prices(start_time, now) if price is None else ()
+        )
         feed_price = self.config.get("feed_price")
         sell_slots = (
             vse.accounting(start_time, now, feed=True)
-            if vse and self.config.get("use_imported_feed") else ()
+            if vse and self.config.get("use_imported_feed")
+            else ()
         )
 
         def overlapping(slots):
-            return [(slot.start.timestamp(), slot.end.timestamp(), slot.price) for slot in slots
-                    if slot.end.timestamp() > start and slot.start.timestamp() < stamp]
+            return [
+                (slot.start.timestamp(), slot.end.timestamp(), slot.price)
+                for slot in slots
+                if slot.end.timestamp() > start and slot.start.timestamp() < stamp
+            ]
 
         buys, sells = overlapping(buy_slots), overlapping(sell_slots)
         boundaries = [
             minute * _MINUTE
             for minute in range(int(start // _MINUTE) + 1, int(stamp // _MINUTE) + 1)
         ]
-        boundaries.extend(t for left, right, _ in (*buys, *sells) for t in (left, right))
+        boundaries.extend(
+            t for left, right, _ in (*buys, *sells) for t in (left, right)
+        )
         pieces = list(_split(start, stamp, boundaries))
         imported, exported, house = (
-            _diff(a, b) for a, b in zip(previous[1], counters, strict=True)
+            _diff(a, b) for a, b in zip(previous.counters, counters, strict=True)
         )
-        if (
-            not self.config.get("house_energy")
-            and previous[2] is not None
-            and house_power is not None
-        ):
-            house = (previous[2] + house_power) / 2 * elapsed / 3_600_000
 
         def rate_at(slot_start, intervals, default):
-            return next((rate for begin, end, rate in intervals if begin <= slot_start < end), default)
+            return next(
+                (rate for begin, end, rate in intervals if begin <= slot_start < end),
+                default,
+            )
 
-        rates = [(rate_at(left, buys, price), rate_at(left, sells, feed_price)) for left, _ in pieces]
+        rates = [
+            (rate_at(left, buys, price), rate_at(left, sells, feed_price))
+            for left, _ in pieces
+        ]
         estimated_tariff = (
             (bool(imported) and len({buy for buy, _ in rates}) > 1)
             or (bool(exported) and len({sell for _, sell in rates}) > 1)
             or (bool(house) and len({buy for buy, _ in rates}) > 1)
         )
         for (left, right), (buy, sell) in zip(pieces, rates, strict=True):
-            self._record(left, right - left, elapsed, imported, exported, house, buy, sell,
-                         estimated_tariff)
+            duration = right - left
+            fraction = duration / elapsed
+            begin_fraction, end_fraction = (
+                (left - start) / elapsed,
+                (right - start) / elapsed,
+            )
+            if self.from_power:
+                piece_import, piece_export = _power_energy(
+                    previous.grid_power,
+                    grid_power,
+                    begin_fraction,
+                    end_fraction,
+                    duration,
+                )
+            else:
+                piece_import = imported * fraction if imported is not None else None
+                piece_export = exported * fraction if exported is not None else None
+            if self.config.get("house_energy"):
+                piece_house = house * fraction if house is not None else None
+            else:
+                piece_house, _ = _power_energy(
+                    previous.house_power,
+                    house_power,
+                    begin_fraction,
+                    end_fraction,
+                    duration,
+                )
+            self._record(
+                left,
+                duration,
+                piece_import,
+                piece_export,
+                piece_house,
+                buy,
+                sell,
+                estimated_tariff,
+            )
         self._track_runs(previous, loads, pieces, stamp)
         self._book_pending(stamp)
         if self.dirty and stamp >= self._next_save:
@@ -166,13 +253,11 @@ class EnergyCosts:
             self._prune(stamp)
             self.store.async_delay_save(lambda: self.data, 1)
 
-    def _record(self, stamp, duration, elapsed, imported, exported, house, buy, sell,
-                estimated_tariff):
+    def _record(
+        self, stamp, duration, imported, exported, house, buy, sell, estimated_tariff
+    ):
         if imported is None or exported is None:
             return
-        fraction = duration / elapsed
-        imported *= fraction
-        exported *= fraction
         day = self._day(stamp)
         for key, value in (
             ("sampled", duration),
@@ -181,9 +266,13 @@ class EnergyCosts:
         ):
             self._increase(day, key, value)
         self.dirty = True
+        if self.from_power:
+            self._increase(day, "estimated_grid_seconds", duration)
         if estimated_tariff:
             self._increase(day, "estimated_tariff_seconds", duration)
-        buy_valid = buy is not None and isfinite(imported * buy) and isfinite(buy * duration)
+        buy_valid = (
+            buy is not None and isfinite(imported * buy) and isfinite(buy * duration)
+        )
         sell_valid = sell is not None and isfinite(exported * sell)
         if buy_valid:
             self._increase(day, "import_cost", imported * buy)
@@ -195,7 +284,7 @@ class EnergyCosts:
             return
         self._increase(day, "priced", duration)
         if house is not None:
-            self._increase(day, "reference", house * fraction * buy)
+            self._increase(day, "reference", house * buy)
             self._increase(day, "reference_net", imported * buy - exported * sell)
             self._increase(day, "reference_seconds", duration)
             if not self.config.get("house_energy"):
@@ -212,7 +301,7 @@ class EnergyCosts:
         for device in self.loads:
             key, switch = device["id"], device["switch"]
             current_energy, current = loads[key]
-            before_energy, before = previous[3][key]
+            before_energy, before = previous.loads[key]
             state = current.state if current else None
             energy = _diff(before_energy, current_energy)
             run = self.runs.get(key)
@@ -233,7 +322,7 @@ class EnergyCosts:
                     run = self.runs[key] = {
                         "name": device["name"],
                         "start": min(
-                            stamp, max(previous[0], command.sent_at.timestamp())
+                            stamp, max(previous.stamp, command.sent_at.timestamp())
                         ),
                         "usual": device["cost_reference_time"],
                         "profile": {},
@@ -248,7 +337,7 @@ class EnergyCosts:
                 self.runs.pop(key)
                 continue
             if energy > 0:
-                energy_start = max(previous[0], run["start"])
+                energy_start = max(previous.stamp, run["start"])
                 if energy_start == stamp:
                     self._increase(
                         run["profile"], str(int((stamp - 0.000001) // _MINUTE)), energy
@@ -382,7 +471,11 @@ class EnergyCosts:
             )
             known_import = bool(totals["import_priced"] or has_data)
             known_feed = bool(totals["feed_priced"] or has_data)
-            cost = totals["import_cost"] - totals["feed_credit"] if known_import or known_feed else None
+            cost = (
+                totals["import_cost"] - totals["feed_credit"]
+                if known_import or known_feed
+                else None
+            )
             shift = totals["shift"] if totals["comparisons"] else None
             reference_seconds = totals["reference_seconds"]
             pv = (
@@ -407,6 +500,7 @@ class EnergyCosts:
                 "reference_coverage": 100 * reference_seconds / priced if priced else 0,
                 "missing_comparisons": int(totals["missing_comparisons"]),
                 "estimated_house": totals["estimated_seconds"] > 0,
+                "estimated_grid": totals["estimated_grid_seconds"] > 0,
                 "estimated_tariff": totals["estimated_tariff_seconds"] > 0,
                 "coverage": min(100, 100 * priced / elapsed) if elapsed > 0 else 0,
                 "events": [

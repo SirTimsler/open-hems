@@ -168,7 +168,7 @@ def _validated(
     configured = {key: value for key, value in raw_options.items() if key != WORKSPACE}
     sections = _OPTIONS_SCHEMA(configured)
     options = {**entry.options, **sections}
-    workspace = validate_workspace(raw_options.get(WORKSPACE, {}), options)
+    workspace = validate_workspace(raw_options.get(WORKSPACE, {}), options, core=core)
     if hass:
         registry = er.async_get(hass)
         for formula in workspace["formulas"]:
