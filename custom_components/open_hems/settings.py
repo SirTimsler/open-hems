@@ -24,7 +24,7 @@ from .config_flow import (
     pv_sources_error,
 )
 from .const import CONF_PV_POWER, DOMAIN, MAX_FORECAST_AGE, MAX_SAMPLE_AGE
-from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX
+from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX, WALLBOX_RULE_TARGET
 from .readings import pv_sources
 from .solar_forecast import FORECAST_SOLAR, SolarForecast, forecast_entries
 from .tariff_source import async_fetch_prices
@@ -94,6 +94,7 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
         "formulas_supported": True,
         "energy_costs_supported": True,
         "vse_tariffs_supported": True,
+        "wallbox_rule_target": WALLBOX_RULE_TARGET,
         "flat_rules_supported": True,
         "battery_rule_priorities_supported": True,
         "rule_forecast_age_seconds": MAX_FORECAST_AGE.total_seconds(),
@@ -240,16 +241,9 @@ def _validated(
         key: value for key, value in tariff.items() if key not in ("price_url", "price_source")
     }
     if error := _load_options_error(
-        options[GRID_LIMITS], options[WALLBOX], live_tariff, scheduled=mode in ("weekly", "vse")
+        options[GRID_LIMITS], options[WALLBOX], live_tariff
     ):
         raise vol.Invalid(_OPTION_ERRORS[error])
-    if mode == "off" and (
-        tariff.get("switches") or options[WALLBOX].get("follow_tariff")
-    ):
-        raise vol.Invalid(
-            "Stromtarife: Tarifsteuerung der Verbraucher oder der Ladestation zuerst deaktivieren"
-        )
-
     old_loads = {load["id"]: load for load in old.get("loads", [])}
     for load in workspace["loads"]:
         if load["mode"] != "asymmetric":
@@ -280,7 +274,6 @@ _OPTION_ERRORS = {
     "shared_switch": "Ein Schalter ist mehreren Laststeuerungen zugeordnet.",
     "wallbox_inputs": "Ladestation: Ladefreigabe, Ladeanforderung, Sollwert, Phasenströme und Stromgrenzen prüfen.",
     "tariff_source": "Stromtarife: eine gültige Preisquelle auswählen.",
-    "tariff_headroom": "Stromtarife: zulässigen Anlaufstrom für die ausgewählten Schalter angeben.",
 }
 _CONFIG_MESSAGE = {
     vol.Required("entry"): str,

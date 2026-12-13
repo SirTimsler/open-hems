@@ -25,6 +25,7 @@ from custom_components.open_hems import coordinator as coordinator_module
 from custom_components.open_hems.battery_cycle import CycleState, pv_surplus
 from custom_components.open_hems.const import DOMAIN, EVENT_ADVISORY
 from custom_components.open_hems.energy import SustainedCondition, energy_balance
+from custom_components.open_hems.load_management import WALLBOX_RULE_TARGET
 from custom_components.open_hems.managed_loads import asymmetric_targets
 from custom_components.open_hems.overview import (
     overview_snapshot,
@@ -215,8 +216,18 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             discovery = connection.send_result.call_args.args[1]
             option = next(item for item in discovery["products"] if item["type"] == "electricity")
             draft = _snapshot(entry, self.hass)
+            draft["options"].setdefault("grid_limits", {}).update(l1="sensor.test_tariff_mains", import_positive=True)
             draft["options"]["workspace"] = {
                 "tariff_mode": "vse",
+                "loads": [{
+                    "id": "tariff-load", "name": "Tariflast", "switch": "switch.tariff_load",
+                    "enabled": True, "mode": "switch", "phases": [{"phase": "l1", "maximum": 2}],
+                }],
+                "rules": [{
+                    "id": "tariff-rule", "name": "Bei Niedertarif", "load": "tariff-load",
+                    "enabled": True, "action": "on",
+                    "conditions": [{"source": "tariff_level", "op": "eq", "value": "low"}],
+                }],
                 "weekly": [{"day": 0, "start": "00:00", "end": "24:00", "price": 0.23}],
                 "vse": {
                     "url": url, "operator": discovery["number"], "vat": "gross",
@@ -232,12 +243,21 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             await coordinator.load.vse.async_refresh(force=True)
             self.assertEqual(self.get_state(entry, "sensor", "current_tariff"), "0.3518")
             self.assertEqual(coordinator.data["tariff_next_change"], now + timedelta(seconds=1))
+            self.assertEqual(coordinator.load.workspace["current_tariff_level"], "high")
+            self.hass.states.async_set(
+                "sensor.test_tariff_mains", 5, {"unit_of_measurement": "A"}, timestamp=now.timestamp()
+            )
+            preview = coordinator.load.preview
+            self.assertEqual(preview(entry.options["workspace"], entry.options, now)[0]["action"], "off")
             clock.return_value = now + timedelta(seconds=1)
             await coordinator.async_refresh()
             self.assertEqual(self.get_state(entry, "sensor", "current_tariff"), "0.3085")
             unwrap(websocket_vse_status)(self.hass, connection, {"id": 3, "entry": entry.entry_id})
             result = connection.send_result.call_args.args[1]
             self.assertEqual(result["price"], 0.3085)
+            self.assertEqual(result["tariff_level"], "low")
+            self.assertEqual(coordinator.load.workspace["current_tariff_level"], "low")
+            self.assertEqual(preview(entry.options["workspace"], entry.options, clock.return_value)[0]["action"], "on")
             self.assertEqual(result["until"], "2027-12-31")
             self.assertEqual(entry.options["workspace"]["weekly"][0]["price"], 0.23)
 
@@ -684,7 +704,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             await self.hass.config_entries.async_add(entry)
         dismiss.assert_any_call(self.hass, "open_hems_washing_machine")
         self.assertEqual(entry.state, ConfigEntryState.LOADED)
-        self.assertEqual(entry.version, 4)
+        self.assertEqual(entry.version, 5)
         self.assertEqual(entry.data, _BASE_DATA)
         self.assertEqual(self.hass.states.get(actuator).state, "on")
         self.assertIsNone(registry.async_get(diagnostic))
@@ -726,7 +746,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         for store in stores:
             await store.async_save({"sample": 4})
         self.assertTrue(await self.hass.config_entries.async_setup(entry.entry_id))
-        self.assertEqual(entry.version, 4)
+        self.assertEqual(entry.version, 5)
         self.assertNotIn("inverter", entry.options)
         self.assertNotIn("battery", entry.options)
         self.assertNotIn("heating", entry.options)
@@ -839,8 +859,6 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             },
             "tariff": {
                 "price_source": "sensor.prices",
-                "switches": ["switch.heater"],
-                "start_current_a": 3,
             },
         }
         form = await flow.async_init(entry.entry_id)
@@ -850,6 +868,24 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         result = await flow.async_configure(form["flow_id"], options)
         self.assertEqual(result["type"], "create_entry")
         await self.hass.async_block_till_done()
+        self.assertTrue(await self.hass.config_entries.async_unload(entry.entry_id))
+        previous = dict(entry.options)
+        previous["tariff"] = {**previous["tariff"], "switches": ["switch.heater"], "start_current_a": 3}
+        previous["wallbox"] = {**previous["wallbox"], "follow_tariff": True}
+        self.hass.config_entries.async_update_entry(entry, options=previous, version=4)
+        self.assertTrue(await self.hass.config_entries.async_setup(entry.entry_id))
+        self.assertEqual(entry.version, 5)
+        self.assertNotIn("switches", entry.options["tariff"])
+        migrated = entry.options["workspace"]
+        load, = migrated["loads"]
+        self.assertEqual(load["switch"], "switch.heater")
+        self.assertTrue(all(phase["maximum"] == 3 for phase in load["phases"]))
+        heater, wallbox = migrated["rules"]
+        self.assertEqual(heater["load"], load["id"])
+        self.assertEqual(heater["conditions"], [{"source": "window", "op": "eq", "value": "on"}])
+        self.assertEqual(wallbox["load"], WALLBOX_RULE_TARGET)
+        self.assertEqual(wallbox["conditions"], heater["conditions"])
+        self.assertNotIn("follow_tariff", entry.options["wallbox"])
 
         calls = []
 
@@ -883,7 +919,6 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             self.hass.states.async_set("binary_sensor.test_lock", "off")
             self.hass.states.async_set("binary_sensor.ev_requested", "on")
             self.hass.states.async_set("switch.ev", "on")
-            self.hass.states.async_set("switch.heater", "off")
             self.hass.states.async_set("switch.sheddable", "on")
             self.hass.states.async_set(
                 "number.ev_limit",
@@ -894,6 +929,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             hour = timedelta(hours=1)
             first = dt_util.start_of_local_day()
             now = first + hour
+            self.hass.states.async_set("switch.heater", "off", timestamp=now.timestamp())
             slots = [
                 {
                     "start": (first + index * hour).isoformat(),

@@ -33,6 +33,12 @@ Gleich teure, überlappende Intervalle derselben Komponente werden zusammengefü
 
 [VSE-Tarifdefinition](https://tariffconverter.strom.ch/ch-electricity-tariffs-openapi.yml) · [VSE-FAQ](https://www.strom.ch/de/media/15523/download) · [Groupe E Vario](https://www.groupe-e.ch/de/sites/default/files/download-items/groupe-e-vario-dynamischer-tarif-option.pdf)
 
+## Hoch- und Niedertarif als Regel verwenden
+
+Wähle in der Regel **Bedingung hinzufügen → Tarifstufe → Gleich → Niedertarif** oder **Hochtarif**. Bei einem VSE-Tarif mit zwei eindeutigen Preisstufen wertet Open HEMS das gültige Monats- und Wochenprofil aus. Damit gilt die gleiche Regel im Sommer und Winter und am Wochenende. Ein manueller Wochentarif mit genau zwei Preisen wird ebenfalls unterstützt. Bei Einheitstarifen, dynamischen Preisen und mehrdeutigen Plänen bleibt die Tarifstufe unbekannt. Für diese Quellen kannst du den Preis oder das günstige Tariffenster als Bedingung wählen.
+
+Bestehende Schalter der Tarif-Schaltgruppe erscheinen nach dem Update als Lasten mit Regeln für das günstige Tariffenster. Sie starten mit der bisherigen Gruppenreserve je Schalter, einzeln nach Prüfung der Strommessung. Die bisherige Ladefreigabe der Ladestation erscheint ebenfalls unter **Regeln**.
+
 ## Betrieb und Kostenrechnung
 
 Die Tarifübersicht zeigt Quelle, Gültigkeit, die Preisbestandteile, den nächsten Wechsel, die bekannten Tiefst- und Höchstpreise der nächsten 24 Stunden sowie den Verlauf der nächsten 48 Stunden. Fehlende Prognoseintervalle bleiben im Verlauf offen. Der aktuelle Gesamtbezugspreis, Rücklieferpreis, nächste Tarifwechsel und Quellenstatus sind auch als Home-Assistant-Entitäten verfügbar. Ladeplanung, Regeln und preisabhängige Steuerungen laufen in Open HEMS.

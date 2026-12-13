@@ -105,7 +105,7 @@ export function displayVseStatus(parent, data, el) {
   const extremes = data.min === null ? "—" : formatRp(data.min) + " / " + formatRp(data.max);
   for (const [title, value, details] of [
     [data.partial ? "Teilpreis" : "Aktueller Bezugspreis", price(data.price),
-      [...data.labels, data.current_from ? `${clock.format(new Date(data.current_from))} – ${clock.format(new Date(data.current_until))}` : ""].filter(Boolean).join(" · ")],
+      [({high: "Hochtarif", low: "Niedertarif"})[data.tariff_level], ...data.labels, data.current_from ? `${clock.format(new Date(data.current_from))} – ${clock.format(new Date(data.current_until))}` : ""].filter(Boolean).join(" · ")],
     ["Nächster Tarifwechsel", timestamp(data.next), [until(data.next), price(data.next_price)].filter(Boolean).join(" · ")],
     ["Tiefst- und Höchstpreis · 24 h", extremes, data.covered ? "Rp./kWh" : "Rp./kWh · Teilabdeckung"],
     ["Nächste günstigste Periode", cheapest, data.cheapest?.length ? "Bis " + timestamp(data.cheapest[1]) : ""],

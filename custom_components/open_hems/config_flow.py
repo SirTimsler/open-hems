@@ -147,7 +147,6 @@ _OPTIONS_SCHEMA = vol.Schema(
                     vol.Required(
                         "maximum_a", default=DEFAULT_CHARGE_MAX
                     ): _number_selector(1, 100, 1, "A"),
-                    vol.Required("follow_tariff", default=False): bool,
                 }
             ),
             {"collapsed": True},
@@ -163,10 +162,6 @@ _OPTIONS_SCHEMA = vol.Schema(
                     vol.Optional("maximum_price"): _number_selector(
                         -10, 100, 0.001, "CHF/kWh"
                     ),
-                    vol.Optional("switches"): _SWITCHES,
-                    vol.Optional("start_current_a"): _number_selector(
-                        0.5, 1000, 0.5, "A"
-                    ),
                 }
             ),
             {"collapsed": True},
@@ -178,7 +173,7 @@ _OPTIONS_SCHEMA = vol.Schema(
 class OpenHemsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Configure an Open HEMS installation."""
 
-    VERSION = 4
+    VERSION = 5
 
     @staticmethod
     @callback
@@ -236,8 +231,6 @@ class OpenHemsOptionsFlow(config_entries.OptionsFlowWithReload):
                 user_input[GRID_LIMITS],
                 user_input[WALLBOX],
                 user_input[TARIFF],
-                scheduled=self.config_entry.options.get(WORKSPACE, {}).get("tariff_mode")
-                in ("weekly", "vse"),
             ):
                 errors["base"] = load_error
             else:
@@ -273,8 +266,6 @@ def _load_options_error(
     grid: dict[str, Any],
     wallbox: dict[str, Any],
     tariff: dict[str, Any],
-    *,
-    scheduled: bool = False,
 ) -> str | None:
     phases = {phase: grid[phase] for phase in PHASES if grid.get(phase)}
     currents = {
@@ -289,7 +280,6 @@ def _load_options_error(
             wallbox["maximum_a"],
             tariff["duration_minutes"],
             tariff.get("maximum_price", 0),
-            tariff.get("start_current_a", 0),
         )
     ):
         return "invalid_number"
@@ -301,18 +291,16 @@ def _load_options_error(
         return "grid_inputs"
 
     shed = set(grid.get("shed_switches", []))
-    managed = set(tariff.get("switches", []))
     ev_switch = wallbox.get("enable_switch")
     ev_settings = (
         ev_switch
         or wallbox.get("current_number")
         or wallbox.get("request")
         or currents
-        or wallbox["follow_tariff"]
     )
-    if (shed or managed or ev_settings) and not (phases and grid["import_positive"]):
+    if (shed or ev_settings) and not (phases and grid["import_positive"]):
         return "grid_control"
-    if not shed.isdisjoint(managed) or ev_switch in shed | managed:
+    if ev_switch in shed:
         return "shared_switch"
     if ev_settings and not (
         ev_switch
@@ -330,12 +318,4 @@ def _load_options_error(
     url = tariff.get("price_url", "").strip()
     if url and (not valid_tariff_url(url) or tariff.get("price_source")):
         return "tariff_source"
-    if (managed or wallbox["follow_tariff"]) and not (
-        scheduled or url or tariff.get("price_source")
-    ):
-        return "tariff_source"
-    if managed and not (
-        0 < tariff.get("start_current_a", 0) <= grid["fuse_a"] - grid["reserve_a"]
-    ):
-        return "tariff_headroom"
     return None

@@ -758,6 +758,8 @@ class VseSource:
             "from": span[0].isoformat() if span else None,
             "until": span[1].isoformat() if span else None,
             "price": current.price if current else None,
+            "tariff_level": revision.book.tariff_level(now, current.price)
+            if current else None,
             "fallback": self.fallback(),
             "partial": bool(current and not complete),
             "labels": current.labels if current else (),

@@ -10,6 +10,7 @@ from typing import Any
 
 GRID_LIMITS = "grid_limits"
 WALLBOX = "wallbox"
+WALLBOX_RULE_TARGET = "open_hems_wallbox"
 TARIFF = "tariff"
 PHASES = ("l1", "l2", "l3")
 
@@ -70,6 +71,13 @@ def price_slots(data: Any, *, max_slots: int = 672) -> tuple[PriceSlot, ...]:
     if any(a.end > b.start for a, b in pairwise(slots)):
         return ()
     return tuple(slots)
+
+
+def two_rate_level(price: float | None, rates: set[float]) -> str | None:
+    """Classify a price within a schedule with two distinct published rates."""
+    if len(rates) == 2 and price in rates:
+        return "high" if price == max(rates) else "low"
+    return None
 
 
 def cheapest_window(

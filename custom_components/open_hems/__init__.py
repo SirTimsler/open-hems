@@ -12,7 +12,11 @@ from .battery_cycle import cycle_store
 from .const import DOMAIN, PLATFORMS
 from .coordinator import OpenHemsCoordinator
 from .energy_costs import costs_store
-from .migration import async_remove_legacy_efficiency, migrate_input_rules
+from .migration import (
+    async_remove_legacy_efficiency,
+    migrate_input_rules,
+    migrate_tariff_rules,
+)
 from .overview import async_hide_overview, async_setup_overview, async_show_overview
 from .vse_source import vse_store
 
@@ -26,12 +30,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Upgrade input gates and retire legacy efficiency profiles."""
-    if entry.version > 4:
+    if entry.version > 5:
         return False
     if entry.version < 3:
         migrate_input_rules(hass, entry)
     if entry.version < 4:
         await async_remove_legacy_efficiency(hass, entry)
+    if entry.version < 5:
+        migrate_tariff_rules(hass, entry)
     return True
 
 

@@ -13,6 +13,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
+from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX, WALLBOX_RULE_TARGET
 from .workspace import WORKSPACE
 
 _LOGGER = logging.getLogger(__name__)
@@ -148,3 +149,76 @@ async def async_remove_legacy_efficiency(
     if WORKSPACE in options:
         options[WORKSPACE] = workspace
     hass.config_entries.async_update_entry(entry, options=options, version=4)
+
+
+def migrate_tariff_rules(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Move switching intent to rules while retaining current limiting."""
+    options = dict(entry.options)
+    tariff = dict(options.get(TARIFF, {}))
+    wallbox = dict(options.get(WALLBOX, {}))
+    switches = tariff.pop("switches", ())
+    allowance = tariff.pop("start_current_a", None)
+    follow_tariff = wallbox.pop("follow_tariff", False)
+    if switches or wallbox.get("enable_switch"):
+        workspace = dict(options.get(WORKSPACE, {}))
+        loads = list(workspace.get("loads", ()))
+        rules = list(workspace.get("rules", ()))
+        conditions = [{"source": "window", "op": "eq", "value": "on"}]
+        grid = options.get(GRID_LIMITS, {})
+        phases = [
+            {"phase": phase, "maximum": allowance}
+            for phase in PHASES
+            if grid.get(phase)
+        ]
+
+        def add_rule(name, target, conditions):
+            rules.append(
+                {
+                    "id": uuid4().hex,
+                    "name": name,
+                    "load": target,
+                    "action": "on",
+                    "priority": 0,
+                    "enabled": True,
+                    "conditions": [dict(row) for row in conditions],
+                }
+            )
+
+        assigned = {load["switch"] for load in loads}
+        for switch in switches:
+            if switch in assigned:
+                continue
+            name = f"Tariffenster · {switch}"[:80]
+            load_id = uuid4().hex
+            # A legacy group's full reserve is a conservative bound per
+            # migrated switch. The normal load controller sequences starts.
+            loads.append(
+                {
+                    "id": load_id,
+                    "name": name,
+                    "switch": switch,
+                    "mode": "switch",
+                    "enabled": True,
+                    "phases": phases,
+                    "min_on": 0,
+                    "min_off": 0,
+                }
+            )
+            assigned.add(switch)
+            add_rule(name, load_id, conditions)
+        if wallbox.get("enable_switch") and not any(
+            rule["load"] == WALLBOX_RULE_TARGET for rule in rules
+        ):
+            add_rule(
+                "Ladestation im Tariffenster"
+                if follow_tariff
+                else "Ladestation bei Ladeanforderung",
+                WALLBOX_RULE_TARGET,
+                conditions if follow_tariff else [],
+            )
+        options[WORKSPACE] = {**workspace, "loads": loads, "rules": rules}
+    if TARIFF in options:
+        options[TARIFF] = tariff
+    if WALLBOX in options:
+        options[WALLBOX] = wallbox
+    hass.config_entries.async_update_entry(entry, options=options, version=5)

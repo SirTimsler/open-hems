@@ -8,7 +8,7 @@ Für die Entitätsauswahl suche nach dem Anzeigenamen oder der Entitäts-ID. Die
 | --- | --- |
 | **Start** | Einrichtungsstand und Gerätegruppen. |
 | **Zuleitung** | Hauptsicherung je Aussenleiter, Regelreserve, Netzstrom und Netzspannung für L1–L3, Netzfrequenz und zulässige Schieflast. |
-| **Regeln** | Lasten schalten und Geräteabläufe mit Schaltern, Zahlenwerten, Auswahloptionen und Tasten einrichten. Bedingungen können Entitäten, den aktuellen Preis, das Tariffenster und die lokale Uhrzeit vergleichen. |
+| **Regeln** | Lasten schalten und Geräteabläufe mit Schaltern, Zahlenwerten, Auswahloptionen und Tasten einrichten. Bedingungen können Entitäten, den aktuellen Preis, Hoch- und Niedertarif, das Tariffenster und die lokale Uhrzeit vergleichen. |
 | **Lasten** | Verbraucher benennen, gruppieren und den Freigabeschalter zuordnen. Regelart, Stromgrenzen, Mindestzeiten und vorübergehende Handvorgabe einstellen. |
 | **Messungen** | Sensoren für Energie, Leistung und weitere Messgrössen zuordnen, benennen und gruppieren. |
 | **PV-Prognosen** | Forecast.Solar-Einträge oder einzelne Prognosesensoren zuordnen und kombinieren. |
@@ -16,7 +16,7 @@ Für die Entitätsauswahl suche nach dem Anzeigenamen oder der Entitäts-ID. Die
 | **Batterie** | Lade- und Entladegrenzen, PV-Freigabe und Fronius-Entitäten zuordnen. |
 | **Eingänge** | Binäre Eingänge und Freigaben zuordnen, benennen und gruppieren. |
 | **Ausgänge** | Schalter und Sollwerte benennen und gruppieren. |
-| **Stromtarife** | HTTPS-API testen, einen vorhandenen Tarifsensor wählen oder einen eigenen Wochentarif erfassen. |
+| **Stromtarife** | VSE-Tarife importieren, eine HTTPS-API oder einen Tarifsensor verwenden oder einen Wochentarif erfassen. |
 | **Energiekosten** | Energiezähler, Rückliefertarif und übliche Startzeiten für die [Kostenauswertung](ENERGIEKOSTEN.md) einrichten. |
 
 Unter **Messungen**, **Eingänge** und **Ausgänge** kannst du eine bereits verwendete Entität direkt aus der Liste übernehmen und ihr einen Anzeigenamen und eine Gruppe geben. Verwendet eine Last oder Berechnung dieselbe Entität, erscheint sie mit ihrer Funktion in der Gruppe. Die Übersicht zeigt den letzten Befehl, den gemeldeten Zustand und den Grund für die Entscheidung. Die letzten Entscheidungen sind bis zum Neustart oder Neuladen in der Ansicht verfügbar.
@@ -61,7 +61,7 @@ Eine **Eingangsfreigabe** gibt die gewünschte Stellung eines Eingangs vor. Ein 
 
 Bei genau zwei Bedingungen bedeutet XNOR, dass beide denselben Wahrheitswert haben. Eine Bedingungsgruppe erlaubt gemischte Logik wie `(A AND B) OR C`. Wähle dafür **OR** auf Regelebene und **AND** für die Gruppe mit A und B. Fehlende Messwerte lassen sich nicht durch eine Negation als bestätigte Bedingung verwenden. Eine Regel ohne Bedingungen gilt jederzeit.
 
-Als Quellen stehen Entitätszustände und einzelne Attribute, Strompreis, Tariffenster, Uhrzeit, Zeitfenster und Wochentage zur Auswahl. Unter der gewählten Entität steht ihr aktueller Wert mit Einheit. Das optionale **Maximale Meldealter (s)** gilt auch für jeden Einzelwert einer Berechnung. Normale Sensoren verwenden standardmässig 120 Sekunden, Forecast.Solar-Sensoren zwei Stunden. In der Vorschau von Batterieregeln siehst du, ob das Zeitfenster geschlossen ist, ein Vergleich nicht zutrifft oder welcher Eingang fehlt oder zu alt ist. Ein Zeitfenster von 22:00 bis 06:00 läuft über Mitternacht. Wochentage beziehen sich auf das aktuelle lokale Datum.
+Als Quellen stehen Entitätszustände und einzelne Attribute, Strompreis, Tarifstufe, Tariffenster, Uhrzeit, Zeitfenster und Wochentage zur Auswahl. Unter der gewählten Entität steht ihr aktueller Wert mit Einheit. Das optionale **Maximale Meldealter (s)** gilt auch für jeden Einzelwert einer Berechnung. Normale Sensoren verwenden standardmässig 120 Sekunden, Forecast.Solar-Sensoren zwei Stunden. In der Vorschau von Batterieregeln siehst du, ob das Zeitfenster geschlossen ist, ein Vergleich nicht zutrifft oder welcher Eingang fehlt oder zu alt ist. Ein Zeitfenster von 22:00 bis 06:00 läuft über Mitternacht. Wochentage beziehen sich auf das aktuelle lokale Datum.
 
 Mit **Mehrere Entitäten berechnen** kannst du zum Beispiel die Leistungen zweier MPPT-Sensoren addieren und prüfen, ob die Summe grösser als 1’500 W ist. Zur Wahl stehen Summe, Differenz, Mittelwert, Minimum, Maximum, Produkt und Quotient. Bei einer Differenz oder einem Quotienten beginnt die Berechnung mit dem ersten Wert. Leistung wird in W, Energie in kWh, Strom in A, Spannung in V und Frequenz in Hz vereinheitlicht. Bei einer Summe, Differenz oder einem Vergleich der Einzelwerte müssen die Einheiten zusammenpassen. Das angezeigte Ergebnis zeigt, in welcher Einheit du den Grenzwert eingibst.
 
@@ -130,7 +130,7 @@ Bei asymmetrischer Steuerung zeigt die Konfiguration eine Warnung und verlangt d
 
 Verwende pro Phase einen tatsächlichen, zeitnah aktualisierten Messwert. Open HEMS prüft die Struktur und Aktualität der Zuordnung. Die physische Zuordnung ist an der Anlage zu verifizieren. Der Schieflastvergleich verwendet die aus Netzstrom und Spannung ermittelten Phasenwerte. Werden erforderliche Werte ungültig oder überschreitet der Vorschlag die eingestellten Grenzen, wird der Verbraucher pausiert. Bei Kommunikationsausfall muss die Ladeeinrichtung vor Ort auf einen sicheren Wert begrenzen oder stoppen. [WV-CH 2025, Kapitel 1.6](https://www.strom.ch/de/media/13359/download#page=11) · [Kapitel 12.1](https://www.strom.ch/de/media/13359/download#page=41)
 
-Der bisherige Wallbox-Regler bleibt unter **Lasten → Bestehenden Wallbox-Regler konfigurieren** erreichbar. Zum Wechsel auf ein neues Regelprofil entferne dort zuerst die alten Zuordnungen und verwende die neue Last als einziges Profil für die betroffenen Schalter und Sollwerte.
+Die Messpunkte und Ausgänge des bestehenden Wallbox-Reglers stehen unter **Lasten → Bestehenden Wallbox-Regler konfigurieren**. Wähle unter **Regeln → Last schalten** das Ziel **Ladestation**, um die Ladefreigabe zu programmieren. Zum Wechsel auf ein neues Lastprofil entferne die bisherige Ladestationsregel und ordne Schalter und Sollwert dem neuen Profil zu.
 
 ## Tarif und Wirkungsgrad
 

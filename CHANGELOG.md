@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.15.0
+
+- Configure tariff switching and wallbox permissions in Rules. Migrate existing tariff switches and wallbox settings.
+- Compare high and low tariff levels in rules using the active VSE season or a two-rate manual schedule.
+
+[Release notes](docs/releases/v0.15.0.md)
+
 ## 0.14.0
 
 - Import VSE tariffs with product and component selection, a 48-hour price view and separate fixed and demand charges.
