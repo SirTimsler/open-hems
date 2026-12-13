@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.4
+
+- Gespeicherte Einstellungen als JSON exportieren und als prüfbaren Entwurf importieren.
+
 ## 0.16.3
 
 - In der Systemübersicht die PV-Prognosen auf die geschätzten Gesamterträge für heute und morgen beschränken.

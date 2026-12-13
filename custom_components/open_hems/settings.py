@@ -44,6 +44,7 @@ from .workspace import (
 _SAVE_LOCK = f"{DOMAIN}_settings_lock"
 _READ = "open_hems/settings"
 _SAVE = "open_hems/settings/save"
+_IMPORT = "open_hems/settings/import"
 _PREVIEW = "open_hems/settings/preview"
 _API_TEST = "open_hems/settings/test_tariff"
 _BATTERY_CONTROL_SETTINGS = {
@@ -60,8 +61,14 @@ _BATTERY_CONTROL_SETTINGS = {
 def async_register_settings(hass: HomeAssistant) -> None:
     hass.data[_SAVE_LOCK] = Lock()
     for handler in (
-        websocket_get, websocket_save, websocket_preview, websocket_tariff,
-        websocket_vse_test, websocket_vse_status, websocket_vse_refresh,
+        websocket_get,
+        websocket_save,
+        websocket_import,
+        websocket_preview,
+        websocket_tariff,
+        websocket_vse_test,
+        websocket_vse_status,
+        websocket_vse_refresh,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -153,6 +160,8 @@ def _validated(
     body: dict,
     confirmations: list[str],
     hass: HomeAssistant | None = None,
+    *,
+    preparing_import: bool = False,
 ) -> tuple[dict, dict]:
     core = {**entry.data, **PANEL_CORE_SCHEMA(body["data"])}
     for key in PANEL_CORE_SCHEMA.schema:
@@ -173,7 +182,12 @@ def _validated(
     configured = {key: value for key, value in raw_options.items() if key != WORKSPACE}
     sections = _OPTIONS_SCHEMA(configured)
     options = {**entry.options, **sections}
-    workspace = validate_workspace(raw_options.get(WORKSPACE, {}), options, core=core)
+    workspace = validate_workspace(
+        raw_options.get(WORKSPACE, {}),
+        options,
+        core=core,
+        require_phase_confirmation=not preparing_import,
+    )
     if hass:
         registry = er.async_get(hass)
         for formula in workspace["formulas"]:
@@ -264,8 +278,11 @@ def _validated(
                 previous, entry.options.get(GRID_LIMITS, {}), old.get("voltage", {})
             )
         )
-        if changed and load["id"] not in confirmations:
-            raise vol.Invalid(PHASE_WARNING)
+        if changed:
+            if preparing_import:
+                load["phase_confirmed"] = False
+            elif load["id"] not in confirmations:
+                raise vol.Invalid(PHASE_WARNING)
     options[WORKSPACE] = workspace
     return core, options
 
@@ -280,12 +297,10 @@ _OPTION_ERRORS = {
     "wallbox_inputs": "Ladestation: Ladefreigabe, Ladeanforderung, Sollwert, Phasenströme und Stromgrenzen prüfen.",
     "tariff_source": "Stromtarife: eine gültige Preisquelle auswählen.",
 }
+_CONFIGURATION = {vol.Required("data"): dict, vol.Required("options"): dict}
 _CONFIG_MESSAGE = {
     vol.Required("entry"): str,
-    vol.Required("configuration"): {
-        vol.Required("data"): dict,
-        vol.Required("options"): dict,
-    },
+    vol.Required("configuration"): _CONFIGURATION,
     vol.Optional("confirmations", default=list): [str],
 }
 
@@ -365,6 +380,45 @@ async def websocket_save(
                 ):
                     registry.async_remove(entity_id)
         connection.send_result(msg["id"], _snapshot(entry, hass))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": _IMPORT,
+        vol.Required("entry"): str,
+        vol.Required("revision"): str,
+        vol.Required("backup"): {
+            vol.Required("format"): "open_hems",
+            vol.Required("version"): 1,
+            vol.Required("configuration"): _CONFIGURATION,
+        },
+    }
+)
+@websocket_api.require_admin
+@callback
+def websocket_import(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Validate a backup and return an editable configuration without saving."""
+    coordinator = _coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    entry = coordinator.entry
+    if msg["revision"] != _revision(entry):
+        connection.send_error(
+            msg["id"], "conflict", "Die Konfiguration hat sich geändert. Bitte neu laden."
+        )
+        return
+    try:
+        core, options = _validated(
+            entry, msg["backup"]["configuration"], [], hass, preparing_import=True
+        )
+    except (ValueError, TypeError, KeyError, vol.Invalid) as exc:
+        connection.send_error(msg["id"], "invalid_config", str(exc))
+        return
+    connection.send_result(
+        msg["id"], {**_snapshot(entry, hass), "data": core, "options": options}
+    )
 
 
 @websocket_api.websocket_command({"type": _PREVIEW, **_CONFIG_MESSAGE})

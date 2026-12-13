@@ -6,7 +6,7 @@ Für die Entitätsauswahl suche nach dem Anzeigenamen oder der Entitäts-ID. Die
 
 | Reiter | Einrichtung |
 | --- | --- |
-| **Start** | Einrichtungsstand und Gerätegruppen. |
+| **Start** | Einrichtungsstand, Sicherung der Einstellungen und Gerätegruppen. |
 | **Zuleitung** | Hauptsicherung je Aussenleiter, Regelreserve, Netzstrom und Netzspannung für L1–L3, Netzfrequenz und zulässige Schieflast. |
 | **Regeln** | Lasten schalten und Geräteabläufe mit Schaltern, Zahlenwerten, Auswahloptionen und Tasten einrichten. Bedingungen können Entitäten, den aktuellen Preis, Hoch- und Niedertarif, das Tariffenster und die lokale Uhrzeit vergleichen. |
 | **Lasten** | Verbraucher benennen, gruppieren und den Freigabeschalter zuordnen. Regelart, Stromgrenzen, Mindestzeiten und vorübergehende Handvorgabe einstellen. |
@@ -26,6 +26,12 @@ Die **Systemübersicht** zeigt zuerst die Auffälligkeiten. Mit **Details anzeig
 Unter **Geräte und Messungen** siehst du die Kategorien mit Kurzstatus. Auffällige Kategorien starten aufgeklappt. Tippe auf einen Titel, um die Kategorie ein- oder auszuklappen. Deine Auswahl bleibt beim Aktualisieren der Messwerte erhalten.
 
 Unter **Messungen → PV-Erzeugung** kannst du mehrere Leistungssensoren hinzufügen, zum Beispiel die DC-Leistung von MPPT 1 und MPPT 2. Wähle je Messpfad entweder den Gesamtwert oder seine einzelnen Eingänge, damit deren Leistung einmal gezählt wird. Open HEMS zeigt die Quellen und ihre Summe in der Übersicht und nutzt sie für die Energiebilanz und die PV-Freigabe der Batterie. Die Summe ist verfügbar, sobald alle ausgewählten Quellen gültige aktuelle Werte melden. Eine bestehende Einzelquelle steht bereits in der Liste.
+
+## Einstellungen sichern und wiederherstellen
+
+Unter **Konfiguration → Start → Sichern und wiederherstellen** lädt **Einstellungen exportieren** die gespeicherte Konfiguration der ausgewählten Open-HEMS-Installation als JSON-Datei herunter. Enthalten sind die Entitätszuordnungen, Gerätegruppen, Regeln, Lasten, Batterieeinstellungen, Formeln, Tarife und die Konfiguration der Energiekosten. Messhistorie und Laufzeitdaten fallen unter die Datensicherung von Home Assistant.
+
+Mit **Einstellungen importieren** öffnest du die Datei als Entwurf. Der Import ersetzt beim Speichern die bisherige Open-HEMS-Konfiguration. Prüfe vor dem Speichern die Entitätszuordnungen, Forecast.Solar-Einträge und die Steuerung der Geräte. Für eine neue asymmetrische Stromvorgabe bestätigst du unter **Lasten** die physische Zuordnung der Aussenleiter. Mit **Änderungen speichern** wird der Entwurf angewendet.
 
 ## Kontaktart der Eingänge
 

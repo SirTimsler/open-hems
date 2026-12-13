@@ -35,6 +35,7 @@ from custom_components.open_hems.settings import (
     _snapshot,
     _validated,
     websocket_get,
+    websocket_import,
     websocket_save,
     websocket_vse_status,
     websocket_vse_test,
@@ -1319,6 +1320,93 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         await self.hass.config_entries.async_remove(entry.entry_id)
         self.assertNotIn("open-hems", panels)
 
+    async def test_settings_backup_restores_saved_configuration_only_on_save(self):
+        entry = await self.add_open_hems()
+        initial = _snapshot(entry)
+        draft = _snapshot(entry)
+        draft["data"]["notify_enabled"] = False
+        draft["options"] = {
+            "grid_limits": {"fuse_a": 32},
+            "workspace": {
+                "groups": [{"id": "pv", "name": "PV-Anlage"}],
+                "formulas": [
+                    {
+                        "id": "yield",
+                        "name": "Ertrag",
+                        "group": "pv",
+                        "unit": "kWh",
+                        "decimals": 3,
+                        "tokens": [{"kind": "number", "value": 12.345}],
+                    }
+                ],
+            },
+        }
+        save = unwrap(websocket_save)
+        load_backup = unwrap(websocket_import)
+        connection = MagicMock()
+
+        async def save_draft(configuration, revision):
+            connection.reset_mock()
+            await save(
+                self.hass,
+                connection,
+                {
+                    "id": 1,
+                    "entry": entry.entry_id,
+                    "revision": revision,
+                    "configuration": configuration,
+                    "confirmations": [],
+                },
+            )
+            connection.send_error.assert_not_called()
+            return connection.send_result.call_args.args[1]
+
+        saved = await save_draft(draft, initial["revision"])
+        backup = {
+            "format": "open_hems",
+            "version": 1,
+            "configuration": {key: saved[key] for key in ("data", "options")},
+        }
+        reset = await save_draft(initial, saved["revision"])
+        self.assertTrue(reset["data"]["notify_enabled"])
+        self.assertEqual(reset["options"]["workspace"]["formulas"], [])
+
+        msg = {
+            "id": 2,
+            "entry": entry.entry_id,
+            "revision": saved["revision"],
+            "backup": backup,
+        }
+        connection.reset_mock()
+        load_backup(self.hass, connection, msg)
+        self.assertEqual(connection.send_error.call_args.args[1], "conflict")
+
+        msg["revision"] = reset["revision"]
+        connection.reset_mock()
+        load_backup(self.hass, connection, msg)
+        connection.send_error.assert_not_called()
+        imported = connection.send_result.call_args.args[1]
+        self.assertEqual(imported["revision"], reset["revision"])
+        self.assertEqual(_snapshot(entry, self.hass), reset)
+        self.assertEqual(imported["options"], saved["options"])
+        self.assertEqual(imported["data"], saved["data"])
+
+        restored = await save_draft(imported, imported["revision"])
+        self.assertEqual(restored["revision"], saved["revision"])
+        self.assertAlmostEqual(
+            float(self.get_state(entry, "sensor", "formula_yield")), 12.345
+        )
+
+        backup["configuration"]["options"] = {
+            "workspace": {"groups": [{"name": "Missing ID"}]}
+        }
+        msg["revision"] = restored["revision"]
+        connection.reset_mock()
+        load_backup(self.hass, connection, msg)
+        connection.send_result.assert_not_called()
+        self.assertEqual(connection.send_error.call_args.args[1], "invalid_config")
+        self.assertEqual(_snapshot(entry, self.hass), restored)
+
     async def test_settings_save_requires_confirmation_and_groups_actuators(self):
         self.set_measurements()
         entry = await self.add_open_hems()
@@ -1449,6 +1537,35 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(vol.Invalid, "Aussenleiter"):
             _validated(entry, new, [])
         _validated(entry, new, ["charger"])
+
+        connection.reset_mock()
+        unwrap(websocket_import)(
+            self.hass,
+            connection,
+            {
+                "id": 4,
+                "entry": entry.entry_id,
+                "revision": new["revision"],
+                "backup": {
+                    "format": "open_hems",
+                    "version": 1,
+                    "configuration": {key: new[key] for key in ("data", "options")},
+                },
+            },
+        )
+        connection.send_error.assert_not_called()
+        imported = connection.send_result.call_args.args[1]
+        load = imported["options"]["workspace"]["loads"][0]
+        self.assertFalse(load["phase_confirmed"])
+        self.assertEqual(load["phases"][0]["output"], "number.replacement")
+        self.assertEqual(
+            entry.options["workspace"]["loads"][0]["phases"][0]["output"],
+            "number.ev_l1",
+        )
+        with self.assertRaisesRegex(vol.Invalid, "Aussenleiter"):
+            _validated(entry, imported, [])
+        load["phase_confirmed"] = True
+        _validated(entry, imported, ["charger"])
 
     async def test_asymmetric_controller_sends_per_phase_targets_after_confirmation(
         self,
