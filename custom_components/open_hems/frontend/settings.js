@@ -43,6 +43,36 @@ const backupMessages = {
     replaceDraft: "Ungespeicherte Änderungen durch die importierten Einstellungen ersetzen?",
     draftReady: "Import als Entwurf geladen. Prüfe die Einstellungen und speichere danach.",
     checkPhases: "Import als Entwurf geladen. Bestätige unter Lasten die Aussenleiter und speichere danach.",
+    withEntities: "Mit Entitätszuordnungen",
+    withoutEntities: "Ohne Entitätszuordnungen",
+    remap: "Vorhandene Entitätszuordnungen beim Import ersetzen",
+    map: "Entitäten zuordnen",
+    next: "Weiter",
+    back: "Zurück",
+    discard: "Einstellung verwerfen",
+    discarded: "Verworfen oder deaktiviert",
+    discardedSetting: "Zum Verwerfen markiert",
+    cancel: "Import abbrechen",
+    review: "Entwurf prüfen",
+    reviewHelp: "Prüfe die Zuordnungen. Du kannst zurückgehen und sie korrigieren.",
+    forecastEntry: "Forecast.Solar-Eintrag auswählen",
+    scope: {
+      pv_power_entity:"PV-Leistung", grid_power_entity:"Netzleistung", battery_power_entity:"Batterieleistung",
+      battery_soc_entity:"Ladezustand", forecast_power_entity:"PV-Prognoseleistung", forecast_remaining_entity:"PV-Restertrag",
+      grid_limits:"Zuleitung", wallbox:"Ladestation", price_source:"Tarifsensor", voltage:"Netzspannungen",
+      frequency:"Netzfrequenz", battery_cycle:"Batteriesteuerung", energy_costs:"Energiekosten",
+      forecasts:"PV-Prognose", points:"Entität", loads:"Last", permissions:"Eingangsfreigabe",
+      rules:"Regel", device_rules:"Geräteablauf", battery_rules:"Batterieregel", formulas:"Formel",
+    },
+    roles: {
+      entity:"Entität", entry:"Forecast.Solar-Eintrag", power:"PV-Prognoseleistung", today:"Gesamtertrag heute",
+      remaining:"Restertrag heute", tomorrow:"Gesamtertrag morgen", l1:"L1", l2:"L2", l3:"L3",
+      ev_l1:"Ladestrom L1", ev_l2:"Ladestrom L2", ev_l3:"Ladestrom L3", current:"Verbraucherstrom", output:"Strom-Sollwert",
+      switch:"Freigabeschalter", enable_switch:"Ladefreigabe", shed_switches:"Lastabwurf",
+      request:"Anforderung", common_output:"Gemeinsamer Strom-Sollwert", current_number:"Ladestrom-Sollwert",
+      cost_energy:"Energiezähler", import_energy:"Bezugszähler", export_energy:"Einspeisezähler", house_energy:"Hausverbrauchszähler",
+      mode_entity:"Betriebsart", grid_charge_switch:"Netzladefreigabe",
+    },
   },
   en: {
     title: "Back up and restore",
@@ -56,6 +86,36 @@ const backupMessages = {
     replaceDraft: "Replace unsaved changes with the imported settings?",
     draftReady: "Backup loaded as a draft. Review the settings and then save.",
     checkPhases: "Backup loaded as a draft. Confirm the phase assignments under Loads before saving.",
+    withEntities: "With entity assignments",
+    withoutEntities: "Without entity assignments",
+    remap: "Replace existing entity assignments during import",
+    map: "Assign entities",
+    next: "Next",
+    back: "Back",
+    discard: "Discard setting",
+    discarded: "Discarded or disabled",
+    discardedSetting: "Marked for discard",
+    cancel: "Cancel import",
+    review: "Review draft",
+    reviewHelp: "Review the assignments. You can go back to change them.",
+    forecastEntry: "Select a Forecast.Solar entry",
+    scope: {
+      pv_power_entity:"PV power", grid_power_entity:"Grid power", battery_power_entity:"Battery power",
+      battery_soc_entity:"State of charge", forecast_power_entity:"Forecast PV power", forecast_remaining_entity:"Remaining PV forecast",
+      grid_limits:"Service entrance", wallbox:"EV charger", price_source:"Tariff sensor", voltage:"Grid voltages",
+      frequency:"Grid frequency", battery_cycle:"Battery control", energy_costs:"Energy costs",
+      forecasts:"PV forecast", points:"Entity", loads:"Load", permissions:"Input permission",
+      rules:"Rule", device_rules:"Device sequence", battery_rules:"Battery rule", formulas:"Formula",
+    },
+    roles: {
+      entity:"Entity", entry:"Forecast.Solar entry", power:"Forecast PV power", today:"Total production today",
+      remaining:"Remaining production today", tomorrow:"Total production tomorrow", l1:"L1", l2:"L2", l3:"L3",
+      ev_l1:"Charging current L1", ev_l2:"Charging current L2", ev_l3:"Charging current L3", current:"Load current", output:"Current setpoint",
+      switch:"Enable switch", enable_switch:"Charge enable", shed_switches:"Load shedding",
+      request:"Request", common_output:"Shared current setpoint", current_number:"Charging current setpoint",
+      cost_energy:"Energy meter", import_energy:"Import meter", export_energy:"Export meter", house_energy:"House consumption meter",
+      mode_entity:"Operating mode", grid_charge_switch:"Grid charging permission",
+    },
   },
 };
 const phases = ["l1", "l2", "l3"];
@@ -333,6 +393,7 @@ export class OpenHemsSettings extends HTMLElement {
 
   async open(entry) {
     this.entry = entry;
+    this.transfer = null;
     this.openRules.clear();
     this.vseCatalog = null;
     this.vseStatus = null;
@@ -427,16 +488,17 @@ export class OpenHemsSettings extends HTMLElement {
       ? backupMessages.en : backupMessages.de;
   }
 
-  async exportSettings() {
+  async exportSettings(includeEntities) {
     const entry = this.entry;
     try {
-      const {data, options} = await this.hass.callWS({type: "open_hems/settings", entry});
-      const backup = {format: "open_hems", version: 1, configuration: {data, options}};
+      const backup = await this.hass.callWS({
+        type: "open_hems/settings/export", entry, include_entities: includeEntities,
+      });
       const file = new Blob([JSON.stringify(backup, null, 2) + "\n"], {type: "application/json"});
       const url = URL.createObjectURL(file);
       const link = el("a");
       link.href = url;
-      link.download = "open-hems-einstellungen.json";
+      link.download = includeEntities ? "open-hems-einstellungen.json" : "open-hems-vorlage.json";
       this.content.append(link);
       link.click();
       link.remove();
@@ -446,7 +508,7 @@ export class OpenHemsSettings extends HTMLElement {
     }
   }
 
-  async importSettings(file) {
+  async importSettings(file, remap) {
     if (!file || this.busy) return;
     const entry = this.entry;
     const revision = this.config.revision;
@@ -455,19 +517,21 @@ export class OpenHemsSettings extends HTMLElement {
     this.render();
     try {
       const backup = JSON.parse(await file.text());
-      if (backup?.format !== "open_hems" || backup.version !== 1) {
+      if (backup?.format !== "open_hems" || ![1, 2].includes(backup.version)) {
         throw new Error(t.invalidFile);
       }
-      const result = await this.hass.callWS({type: "open_hems/settings/import", entry, revision, backup});
+      const result = await this.hass.callWS({type: "open_hems/settings/import", entry, revision, backup, remap});
       if (this.entry !== entry || !this.isConnected) return;
       if (this.dirty && !window.confirm(t.replaceDraft)) return;
-      this.vseCatalog = null;
-      this.vseStatus = null;
-      this.vseMessage = "";
-      const checkPhases = result.options.workspace.loads.some(load => load.mode === "asymmetric" && !load.phase_confirmed);
-      this.message = checkPhases ? t.checkPhases : t.draftReady;
-      this.messageError = false;
-      this.apply(result, {imported: true});
+      if (result.settings) {
+        this.transfer = {
+          backup: result.backup, settings: result.settings, entry, revision,
+          index: 0, assignments: Object.create(null), discarded: new Set(),
+        };
+        this.setMessage("");
+      } else {
+        this.applyImportedSettings(result);
+      }
     } catch (error) {
       if (this.entry === entry) {
         this.setMessage(error instanceof SyntaxError ? t.invalidJson : error.message || t.importFailed, true);
@@ -476,6 +540,118 @@ export class OpenHemsSettings extends HTMLElement {
       this.busy = false;
       if (this.isConnected) this.render();
     }
+  }
+
+  applyImportedSettings(result) {
+    const t = this.backupText;
+    this.transfer = null;
+    this.vseCatalog = null;
+    this.vseStatus = null;
+    this.vseMessage = "";
+    const checkPhases = result.options.workspace.loads.some(load => load.mode === "asymmetric" && !load.phase_confirmed);
+    this.message = checkPhases ? t.checkPhases : t.draftReady;
+    if (result.omitted?.length) {
+      this.message += " " + t.discarded + " · " + result.omitted.map(item => this.importSettingName(item)).join(", ");
+    }
+    this.messageError = false;
+    this.apply(result, {imported: true});
+  }
+
+  importSettingName(setting) {
+    const scope = this.backupText.scope[setting.kind] || setting.kind;
+    return setting.name ? scope + " · " + setting.name : scope;
+  }
+
+  async finishSettingsImport() {
+    const transfer = this.transfer;
+    if (this.busy) return;
+    this.busy = true;
+    this.render();
+    try {
+      const result = await this.hass.callWS({
+        type: "open_hems/settings/import",
+        entry: transfer.entry, revision: transfer.revision, backup: transfer.backup,
+        assignments: transfer.assignments, discarded: [...transfer.discarded],
+      });
+      if (this.transfer === transfer && this.isConnected) this.applyImportedSettings(result);
+    } catch (error) {
+      this.setMessage(error.message || this.backupText.importFailed, true);
+    } finally {
+      this.busy = false;
+      if (this.isConnected) this.render();
+    }
+  }
+
+  renderSettingsImport() {
+    const t = this.backupText;
+    const draft = this.transfer;
+    const setting = draft.settings[draft.index];
+    const page = el("section");
+    page.append(el("h2", t.map));
+    if (setting) page.append(el("p", (draft.index + 1) + " / " + draft.settings.length));
+    const actions = el("div", null, "actions");
+    const move = offset => {
+      draft.index += offset;
+      this.setMessage("");
+      this.render();
+    };
+    const cancel = this.button(t.cancel, () => {
+      this.transfer = null;
+      this.setMessage("");
+      this.render();
+    });
+    const back = this.button(t.back, () => move(-1));
+    back.disabled = !draft.index || this.busy;
+    cancel.disabled = this.busy;
+    if (setting) {
+      const form = this.box(this.importSettingName(setting));
+      if (draft.discarded.has(setting.id)) form.append(el("p", t.discardedSetting));
+      const ready = () => setting.fields.every(field => draft.assignments[field.slot]);
+      const next = this.button(t.next, () => {
+        draft.discarded.delete(setting.id);
+        move(1);
+      }, true);
+      next.disabled = !ready();
+      const fields = setting.fields.map(field => {
+        const label = field.uses.map(({role, context}) =>
+          [t.roles[role] || t.scope[role] || role, ...context].join(" · ")
+        ).join(" / ");
+        const update = value => {
+          draft.assignments[field.slot] = value;
+          next.disabled = !ready();
+        };
+        if (field.domain !== "forecast_solar_entry") {
+          return entityField(() => this.hass, label, draft.assignments[field.slot] || "", [field.domain], update);
+        }
+        const entries = [["", t.forecastEntry], ...this.config.forecast_solar_entries.map(entry => [entry.id, entry.title])];
+        const selected = {entry: draft.assignments[field.slot]};
+        return this.field(label, selected, "entry", entries, {after: update, changeDraft: false});
+      });
+      form.append(this.fields(...fields));
+      const discard = this.button(t.discard, () => {
+        draft.discarded.add(setting.id);
+        move(1);
+      });
+      actions.append(back, next, discard, cancel);
+      page.append(form);
+    } else {
+      page.append(el("p", t.reviewHelp));
+      if (draft.discarded.size) {
+        const list = el("ul");
+        for (const item of draft.settings) {
+          if (draft.discarded.has(item.id)) list.append(el("li", this.importSettingName(item)));
+        }
+        page.append(el("strong", t.discarded), list);
+      }
+      const review = this.button(t.review, () => this.finishSettingsImport(), true);
+      review.disabled = this.busy;
+      actions.append(back, review, cancel);
+    }
+    this.messageNode = el("p");
+    this.messageNode.setAttribute("role", "status");
+    page.append(actions, this.messageNode);
+    this.content.append(page);
+    this.setMessage(this.message, this.messageError);
   }
 
   async preview(parent, type, args, display) {
@@ -499,7 +675,7 @@ export class OpenHemsSettings extends HTMLElement {
     const update = value => {
       if (value === "" && !options.keepEmpty) delete object[key];
       else object[key] = value;
-      this.changed();
+      if (options.changeDraft !== false) this.changed();
       options.after?.(value);
       if (options.render) this.render();
     };
@@ -607,6 +783,10 @@ export class OpenHemsSettings extends HTMLElement {
       this.content.append(this.messageNode);
       return;
     }
+    if (this.transfer) {
+      this.renderSettingsImport();
+      return;
+    }
     if (this.entries.length > 1) {
       const current = {entry: this.entry};
       this.content.append(this.field("Installation", current, "entry",
@@ -651,13 +831,21 @@ export class OpenHemsSettings extends HTMLElement {
     file.type = "file";
     file.accept = ".json,application/json";
     file.hidden = true;
-    file.addEventListener("change", () => this.importSettings(file.files[0]));
-    const exportButton = this.button(t.export, () => this.exportSettings());
+    const remap = {enabled: false};
+    file.addEventListener("change", () => {
+      this.importSettings(file.files[0], remap.enabled);
+      file.value = "";
+    });
+    const exportButton = this.button(t.withEntities, () => this.exportSettings(true));
+    const templateButton = this.button(t.withoutEntities, () => this.exportSettings(false));
     const importButton = this.button(t.import, () => file.click());
-    exportButton.disabled = importButton.disabled = this.busy;
-    const actions = el("div", null, "actions");
-    actions.append(exportButton, importButton, file);
-    return this.box(t.title, actions, el("small", t.help));
+    exportButton.disabled = templateButton.disabled = importButton.disabled = this.busy;
+    const exports = el("div", null, "actions");
+    exports.append(exportButton, templateButton);
+    const imports = el("div", null, "actions");
+    imports.append(importButton, file);
+    const remapField = this.field(t.remap, remap, "enabled", "checkbox", {changeDraft: false});
+    return this.box(t.title, el("strong", t.export), exports, remapField, imports, el("small", t.help));
   }
 
   start() {
