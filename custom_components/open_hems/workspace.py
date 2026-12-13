@@ -31,6 +31,8 @@ from .formula import FormulaError, compile_formula
 from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX, PriceSlot
 from .readings import BINARY_DOMAINS, POWER_TO_WATTS, input_state, reading
 from .solar_forecast import FORECAST_SOLAR
+from .vse_source import public_https
+from .vse_tariffs import KINDS
 
 WORKSPACE = "workspace"
 AUTOMATIC_BATTERY_PRIORITY = 10001
@@ -311,9 +313,27 @@ _ENERGY_COSTS = vol.Schema(
         vol.Optional("export_energy"): _SENSOR,
         vol.Optional("house_energy"): _SENSOR,
         vol.Optional("feed_price"): bounded(-10, 100),
+        vol.Optional("use_imported_feed", default=False): bool,
         vol.Optional("fixed_buy_price"): bounded(-10, 100),
     }
 )
+VSE_SETTINGS = vol.Schema({
+    vol.Optional("name"): text(150),
+    vol.Optional("url"): vol.All(str, str.strip, vol.Length(max=2048)),
+    vol.Optional("operator"): vol.All(int, vol.Range(min=10**10, max=10**11 - 1)),
+    vol.Optional("product"): vol.Match(r"^[a-f0-9]{24}$"),
+    vol.Optional("components", default=dict): {vol.In(KINDS): vol.Match(r"^[a-f0-9]{24}$")},
+    vol.Optional("refresh_hours", default=24): vol.All(vol.Coerce(int), vol.Range(min=1, max=168)),
+    vol.Optional("vat"): vol.In(("gross", "net")),
+    vol.Optional("vat_rate"): bounded(0, 100),
+    vol.Optional("municipality"): vol.All(vol.Coerce(int), vol.Range(min=0, max=9999)),
+    vol.Optional("canton"): vol.Match(r"^[A-Z]{2}$"),
+    vol.Optional("fees_in_grid", default=False): bool,
+    vol.Optional("fees_confirmed", default=False): bool,
+    vol.Optional("dynamic_url"): vol.All(str, vol.Length(max=2048)),
+    vol.Optional("feed_url"): vol.All(str, vol.Length(max=2048)),
+    vol.Optional("fallback"): bounded(-10, 100),
+})
 _SCHEMA = vol.Schema(
     {
         vol.Optional("groups", default=list): vol.All([_GROUP], vol.Length(max=100)),
@@ -333,12 +353,13 @@ _SCHEMA = vol.Schema(
         ),
         vol.Optional("energy_costs"): _ENERGY_COSTS,
         vol.Optional("formulas", default=list): vol.All([_FORMULA], vol.Length(max=40)),
+        vol.Optional("vse"): VSE_SETTINGS,
         vol.Optional("weekly", default=list): vol.All([_WEEKLY], vol.Length(max=336)),
         vol.Optional("voltage", default=dict): {vol.In(PHASES): _SENSOR},
         vol.Optional("frequency"): _SENSOR,
         vol.Optional("imbalance_va"): bounded(1, 100000),
         vol.Optional("tariff_mode", default="legacy"): vol.In(
-            ("legacy", "weekly", "api", "sensor", "off")
+            ("legacy", "weekly", "vse", "api", "sensor", "off")
         ),
     }
 )
@@ -363,6 +384,17 @@ def validate_workspace(raw: dict, options: dict) -> dict:
     """Check references, electrical mappings and the weekly time table."""
     config = _SCHEMA(raw)
     costs = config.get("energy_costs", {})
+    if config["tariff_mode"] == "vse":
+        vse = config.get("vse", {})
+        if not all(vse.get(key) for key in ("operator", "url", "product", "components", "vat")):
+            raise vol.Invalid("Stromtarife: Verbindung testen und Tarifprodukt, Komponenten sowie MWST auswählen.")
+        if vse["product"] not in vse["components"].values():
+            raise vol.Invalid("Stromtarife: Das Tarifprodukt muss einer gewählten Komponente entsprechen.")
+        if vse["vat"] == "net" and "vat_rate" not in vse:
+            raise vol.Invalid("Stromtarife: MWST-Satz für Nettopreise angeben.")
+        if not all(public_https(vse[key]) for key in ("url", "dynamic_url", "feed_url") if key in vse):
+            raise vol.Invalid("Stromtarife: Öffentliche HTTPS-Adresse ohne Anmeldedaten angeben.")
+
     cost_meters = [
         costs[key]
         for key in ("import_energy", "export_energy", "house_energy")
@@ -381,7 +413,15 @@ def validate_workspace(raw: dict, options: dict) -> dict:
         )
     if (
         costs.get("enabled")
-        and not {"import_energy", "export_energy", "feed_price"} <= costs.keys()
+        and (
+            not {"import_energy", "export_energy"} <= costs.keys()
+            or (
+                "feed_price" not in costs and not (
+                    costs.get("use_imported_feed") and config["tariff_mode"] == "vse"
+                    and config.get("vse", {}).get("feed_url")
+                )
+            )
+        )
     ):
         raise vol.Invalid(
             "Energiekosten · Zähler für Netzbezug und Einspeisung sowie den Rückliefertarif angeben"
@@ -960,7 +1000,7 @@ def _matches(
     now: datetime,
     local: datetime,
     price: float | None,
-    window: bool,
+    window: bool | None,
     polarities: dict[str, bool],
     issues: list | None,
 ) -> bool | None:
@@ -992,6 +1032,9 @@ def _matches(
     elif source == "time":
         value = local.strftime("%H:%M")
     else:
+        if window is None:
+            _condition_issue(issues, "rule_price_unavailable")
+            return None
         value = "on" if window else "off"
     if source in ("price", "calculation") or (
         source == "entity"

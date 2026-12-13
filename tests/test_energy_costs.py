@@ -15,6 +15,7 @@ class EnergyCostsTest(unittest.TestCase):
         self.hass = SimpleNamespace(states={})
         self.load = SimpleNamespace(
             managed=SimpleNamespace(active=[], status={}),
+            vse=None,
             commands={},
             accounting_prices=Mock(return_value=()),
             workspace={
@@ -107,6 +108,24 @@ class EnergyCostsTest(unittest.TestCase):
         self.assertAlmostEqual(day["shift_saving"], -0.05)
         self.assertAlmostEqual(day["total_saving"], 0.25)
         self.assertAlmostEqual(day["events"][0]["saved"], -0.05)
+
+    def test_vse_uses_historical_import_and_feed_rates_in_same_meter_sample(self):
+        self.load.vse = SimpleNamespace(accounting=Mock(return_value=(
+            self.price(0, 30, 0.03), self.price(30, 60, 0.09),
+        )))
+        self.load.workspace["energy_costs"].update(use_imported_feed=True, fixed_buy_price=0.99)
+        self.load.accounting_prices.return_value = (self.price(0, 60, 0.30),)
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        self.tick(costs, 0)
+        day = self.tick(costs, 60, imported=1, exported=1, house=2)
+        self.assertAlmostEqual(day["import_cost"], 0.30)
+        self.assertAlmostEqual(day["feed_credit"], 0.06)
+        self.assertTrue(day["estimated_tariff"])
+        self.load.vse.accounting.return_value = ()
+        self.load.accounting_prices.return_value = (self.price(60, 120, 0.40),)
+        day = self.tick(costs, 120, imported=2, exported=2, house=4)
+        self.assertAlmostEqual(day["import_cost"], 0.70)
+        self.assertAlmostEqual(day["feed_credit"], 0.11)
 
     def test_reset_and_gap_do_not_charge_an_unknown_delta(self):
         self.load.workspace["energy_costs"]["fixed_buy_price"] = 0.20

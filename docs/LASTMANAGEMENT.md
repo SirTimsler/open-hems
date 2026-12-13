@@ -1,5 +1,7 @@
 # Hausanschluss, Ladestation und Stromtarife
 
+Für maschinenlesbare Schweizer Tarifdateien siehe [JSON / VSE-Standard und das TBW-Beispiel](STROMTARIFE.md).
+
 Öffne **Einstellungen → Geräte & Dienste → Open HEMS → Konfigurieren**. Die drei Bereiche sind optional. Du kannst mit der Anzeige am Hausanschluss und einer Meldung beginnen und die Schaltfunktionen später aktivieren.
 
 ## Hausanschluss und Lastabwurf

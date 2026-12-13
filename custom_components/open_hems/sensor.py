@@ -104,6 +104,21 @@ _TARIFF_SENSORS = (
     ),
 )
 
+_VSE_SENSORS = (
+    SensorEntityDescription(
+        key="current_feed_tariff",
+        translation_key="current_feed_tariff",
+        native_unit_of_measurement="CHF/kWh",
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    SensorEntityDescription(
+        key="tariff_next_change",
+        translation_key="tariff_next_change",
+        device_class=SensorDeviceClass.TIMESTAMP,
+    ),
+    SensorEntityDescription(key="tariff_source_status", translation_key="tariff_source_status"),
+)
+
 _PROGRESS_KEYS = {
     "washing_machine_window_progress",
 }
@@ -122,9 +137,11 @@ async def async_setup_entry(
     if (
         load.tariff_source.entity
         or load.tariff_source.url
-        or load.tariff_mode == "weekly"
+        or load.tariff_mode in ("weekly", "vse")
     ):
         descriptions.extend(_TARIFF_SENSORS)
+    if load.vse:
+        descriptions.extend(_VSE_SENSORS)
     entities = [
         OpenHemsSensor(coordinator, entry.entry_id, item) for item in descriptions
     ]
@@ -181,4 +198,4 @@ class OpenHemsSensor(CoordinatorEntity[OpenHemsCoordinator], SensorEntity):
             return round(value * 100, 1)
         if key.startswith("formula_"):
             return value
-        return round(value, 4 if key == "current_tariff" else 2)
+        return round(value, 4 if key in ("current_tariff", "current_feed_tariff") else 2)

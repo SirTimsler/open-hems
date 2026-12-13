@@ -63,6 +63,8 @@ The **Batterie** configuration tab lets you set an upper state of charge for PV 
 
 ## Load management and electricity tariffs
 
+Choose **JSON / VSE-Standard** to import published Swiss tariff products. The panel shows current and upcoming prices, components and a 48-hour chart. The [Swiss tariff guide](docs/STROMTARIFE.md) covers the TBW example, HACS setup, price validation and fallback behaviour.
+
 Open **Configure** on the integration to enter the main fuse rating and select the current sensors at the service entrance. Start with a Home Assistant alert and optionally select loads to shed. Use a Home Assistant charge-enable switch, current setpoint and measured charging currents for dynamic wallbox control. Manufacturer integrations and Home Assistant Modbus can supply these entities.
 
 Select a tariff sensor or a JSON tariff API to see the current price and plan a shared daily window for flexible loads. The integration checks the phase currents and applies the configured input permission rules before enabling loads. See the [German setup guide](docs/LASTMANAGEMENT.md) for prerequisites, wiring-independent configuration and the price format.

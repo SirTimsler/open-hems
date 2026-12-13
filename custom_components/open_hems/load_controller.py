@@ -40,6 +40,8 @@ from .load_management import (
 from .managed_loads import ManagedLoads
 from .readings import input_state, number, reading
 from .tariff_source import TariffSource
+from .vse_source import VseSource
+from .vse_tariffs import ZONE
 from .workspace import (
     WORKSPACE,
     blocked_priority,
@@ -96,6 +98,10 @@ class LoadController:
         self.device_rules = DeviceRules(self, entry)
         self.battery_cycle = BatteryCycle(self, entry)
         self.tariff_mode = self.workspace.get("tariff_mode", "legacy")
+        self.vse = (
+            VseSource(hass, entry, self.workspace.get("vse", {}))
+            if self.tariff_mode == "vse" else None
+        )
         self._weekly_day = None
         self._weekly_slots = ()
         self.current_price: float | None = None
@@ -173,6 +179,8 @@ class LoadController:
         )
 
     def _current_price_slots(self, now: datetime) -> tuple[PriceSlot, ...]:
+        if self.vse:
+            return self.vse.planning(now)
         local = dt_util.as_local(now)
         if self.tariff_mode != "weekly":
             return self.tariff_source.read(now)
@@ -187,6 +195,8 @@ class LoadController:
         self, start: datetime, end: datetime
     ) -> tuple[PriceSlot, ...]:
         """Retrieve each price interval overlapping the latest meter sample."""
+        if self.vse:
+            return self.vse.accounting(start, end)
         slots = self._current_price_slots(end)
         if self.tariff_mode == "weekly":
             earlier, later = dt_util.as_local(start), dt_util.as_local(end)
@@ -199,8 +209,8 @@ class LoadController:
                 )
         return slots
 
-    def _tariff_values(self, now: datetime) -> tuple[float | None, bool]:
-        local = dt_util.as_local(now)
+    def _tariff_values(self, now: datetime) -> tuple[float | None, bool | None]:
+        local = now.astimezone(ZONE) if self.vse else dt_util.as_local(now)
         slots = self._current_price_slots(now)
         current = next(
             (slot.price for slot in slots if slot.start <= now < slot.end), None
@@ -218,6 +228,11 @@ class LoadController:
                 self.tariff.get("maximum_price"),
             )
         active = self._window is not None and self._window[0] <= now < self._window[1]
+        if self.vse:
+            if current is None:
+                return self.vse.fallback(), None
+            if self._window is None:
+                return current, None
         return current, active
 
     def _state(self, entity_id: str | None) -> str | None:
@@ -510,6 +525,8 @@ class LoadController:
                         reserved=device_targets(self.hass, self.battery_cycle.outputs),
                     )
 
+            vse_state = self.vse.status(now) if self.vse else {}
+            next_tariff = vse_state.get("next")
             return {
                 "service_max_current": highest,
                 "service_margin": None if highest is None else self.fuse - highest,
@@ -519,6 +536,9 @@ class LoadController:
                 "tariff_window_start": self._window[0] if self._window else None,
                 "tariff_window_end": self._window[1] if self._window else None,
                 "tariff_window_active": planned,
+                "tariff_next_change": datetime.fromisoformat(next_tariff) if next_tariff else None,
+                "tariff_source_status": vse_state.get("state"),
+                "current_feed_tariff": self.vse.feed_price(now) if self.vse else None,
             }
 
     def _input_block_priority(self, now: datetime) -> int:
@@ -579,6 +599,11 @@ class LoadController:
             if grid.get(phase)
         }
         price, window = self.current_price, self.current_window
+        if config["tariff_mode"] == "vse":
+            if self.vse and self.vse.config == config.get("vse"):
+                price, window = self._tariff_values(now)
+            else:
+                price, window = config.get("vse", {}).get("fallback"), None
         if config["tariff_mode"] == "weekly":
             slots = weekly_slots(config["weekly"], local.date(), local.tzinfo)
             price = next(
@@ -712,6 +737,8 @@ class LoadController:
 
     async def async_close(self) -> None:
         """Stop issuing commands and pause managed tariff loads on a normal unload."""
+        if self.vse:
+            await self.vse.async_close()
         async with self._lock:
             self._closed = True
             if self.grid.get("import_positive"):

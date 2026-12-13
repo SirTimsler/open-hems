@@ -3,6 +3,17 @@ const pickerUrl = new URL("entity-search.js", moduleUrl);
 pickerUrl.search = moduleUrl.search;
 const {entityField, loadEntityPicker} = await import(pickerUrl.href);
 
+const vseViewUrl = new URL("vse-view.js", moduleUrl);
+vseViewUrl.search = moduleUrl.search;
+const {displayVseStatus} = await import(vseViewUrl.href);
+
+const vseComponents = {
+  electricity: "Energielieferung",
+  grid: "Netznutzung",
+  metering: "Messung",
+  regional_fees: "Abgaben und Zuschläge",
+};
+
 const formulaSigns = {"+":"+", "-":"−", "*":"×", "/":"÷", "(":"(", ")":")"};
 const formatFormulaNumber = new Intl.NumberFormat("de-CH", {maximumSignificantDigits:12});
 
@@ -245,6 +256,20 @@ const style = `
   .rule-item[data-target] details { outline: 2px solid var(--hems-focus); background: var(--hems-surface-tinted); }
   .rule-readout { display: block; margin: 6px 0 10px; overflow-wrap: anywhere; }
   .rule-days { display: flex; flex-wrap: wrap; gap: 0 12px; }
+  .vse-source-status { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; color: var(--hems-muted); margin-block: 12px; }
+  .vse-source-status strong { color: var(--hems-ink); }
+  .vse-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 8px; }
+  .vse-card { margin: 0; display: grid; gap: 4px; }
+  .vse-card strong { font-size: 1.25rem; }
+  .vse-prices { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 10px; }
+  .vse-components { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 6px; margin-block: 10px; }
+  .vse-components dt { overflow-wrap: anywhere; }
+  .vse-components dd { margin: 0; text-align: end; }
+  .vse-chart { width: 100%; display: block; color: var(--hems-muted); }
+  .vse-chart text { fill: currentColor; font-size: 12px; }
+  .vse-line { stroke: var(--hems-focus); stroke-width: 3; fill: none; }
+  .vse-grid { stroke: var(--hems-line); }
+  @media (max-width: 620px) { .vse-prices { grid-template-columns: 1fr; } }
   .tariff-preview { margin: 8px 0 0; padding-inline-start: 22px; }
   .empty { padding: 12px; }
   .footer { position: sticky; bottom: 0; padding: 6px 0; background: var(--hems-background); z-index: 1; }
@@ -280,6 +305,9 @@ export class OpenHemsSettings extends HTMLElement {
   async open(entry) {
     this.entry = entry;
     this.openRules.clear();
+    this.vseCatalog = null;
+    this.vseStatus = null;
+    this.vseMessage = "";
     this.config = null;
     this.dirty = false;
     this.confirmations.clear();
@@ -475,7 +503,12 @@ export class OpenHemsSettings extends HTMLElement {
     if (current) current.querySelector("input").checked = false;
   }
 
+  disconnectedCallback() {
+    clearInterval(this.vseTimer);
+  }
+
   render() {
+    clearInterval(this.vseTimer);
     this.cancelRuleDrag?.();
     for (const details of this.content.querySelectorAll("details[data-rule-key]")) {
       if (details.open) this.openRules.add(details.dataset.ruleKey);
@@ -534,7 +567,7 @@ export class OpenHemsSettings extends HTMLElement {
       ["Zuleitung", phases.map(p => this.config.options.grid_limits[p]).filter(Boolean).length + " Strommesspunkte", "grid"],
       ["Lasten", this.work.loads.length + " konfiguriert", "loads"],
       ["Regeln", ([...this.work.rules, ...this.work.device_rules, ...this.work.battery_rules].filter(row => row.enabled).length + Number(Boolean(this.work.battery_cycle.enabled))) + " aktiv", "rules"],
-      ["Stromtarife", this.work.tariff_mode === "weekly" ? "Wochentarif" : this.config.options.tariff.price_url || this.config.options.tariff.price_source ? "Preisquelle zugeordnet" : "Keine Preisquelle", "tariffs"],
+      ["Stromtarife", this.work.tariff_mode === "vse" ? "JSON / VSE-Standard" : this.work.tariff_mode === "weekly" ? "Wochentarif" : this.config.options.tariff.price_url || this.config.options.tariff.price_source ? "Preisquelle zugeordnet" : "Keine Preisquelle", "tariffs"],
     ]) {
       const card = el("div", null, "card");
       card.append(el("h3", title), el("p", status), this.button("Öffnen", () => { this.active = tab; this.render(); }));
@@ -1457,6 +1490,7 @@ export class OpenHemsSettings extends HTMLElement {
       if (Object.keys(costs).length) this.work.energy_costs = costs;
       else delete this.work.energy_costs;
     };
+    const vse = this.work.tariff_mode === "vse";
     return [
       this.box("Kosten erfassen",
         this.field("Energiekosten erfassen", costs, "enabled", "checkbox", {after: store}),
@@ -1464,10 +1498,17 @@ export class OpenHemsSettings extends HTMLElement {
           this.field("Zähler für Netzbezug", costs, "import_energy", "entity", {after: store}),
           this.field("Zähler für Einspeisung", costs, "export_energy", "entity", {after: store}),
           this.field("Hausverbrauch als Energiezähler (optional)", costs, "house_energy", "entity", {after: store}),
-          this.field("Rückliefertarif (CHF/kWh)", costs, "feed_price", "number", {min:-10, max:100, after:store}),
-          this.field("Fester Bezugstarif für die Auswertung (optional, CHF/kWh)", costs, "fixed_buy_price", "number", {min:-10, max:100, after:store}),
+          this.field(vse && costs.use_imported_feed ? "Manueller Ersatzwert Rücklieferung (CHF/kWh)" : "Rückliefertarif (CHF/kWh)",
+            costs, "feed_price", "number", {min:-10, max:100, after:store}),
+          ...(vse ? [] : [
+            this.field("Fester Bezugstarif für die Auswertung (optional, CHF/kWh)", costs, "fixed_buy_price", "number", {min:-10, max:100, after:store}),
+          ]),
         ),
-        el("p", "Wähle fortlaufende Zähler in Wh, kWh oder MWh. Trag 0 als Rückliefertarif ein, wenn du keine Vergütung erhältst. Bei leerem Bezugstarif verwendet die Auswertung deine Stromtarife."),
+        ...(vse ? [
+          this.field("Importierten Rückliefertarif verwenden", costs, "use_imported_feed", "checkbox", {after: store, render: true}),
+          el("p", "Die Auswertung verwendet den zum Bezugszeitpunkt gültigen VSE-Tarif."),
+        ] : []),
+        el("p", "Wähle fortlaufende Zähler in Wh, kWh oder MWh. Trag 0 als Rückliefertarif ein, wenn du keine Vergütung erhältst."),
         el("p", "Ohne Hausverbrauchszähler schätzt Open HEMS die verbrauchte Energie aus der gemessenen Hausleistung."),
       ),
       this.box("Übliche Startzeiten",
@@ -1480,13 +1521,184 @@ export class OpenHemsSettings extends HTMLElement {
     ];
   }
 
+  async vseRequest(action, config, entry) {
+    const type = "open_hems/settings/vse_" + action;
+    const message = {type, entry};
+    if (config) message.configuration = config;
+    return this.hass.callWS(message);
+  }
+
+  async testVse(config, expectedOperator) {
+    const entry = this.entry;
+    const draft = structuredClone(config);
+    this.vseMessage = "Verbindung wird geprüft …";
+    this.render();
+    try {
+      const catalog = await this.vseRequest("test", draft, entry);
+      if (this.entry !== entry || config !== this.work.vse || config.url !== draft.url) return;
+      if (expectedOperator && expectedOperator !== catalog.number) {
+        config.url = this.previousVseUrl;
+        this.vseMessage = "Die Adresse meldet eine andere Netzbetreiber-ID.";
+        this.render();
+        return;
+      }
+      if (config.operator && config.operator !== catalog.number) {
+        this.vseMessage = "Andere Netzbetreiber-ID erkannt. Wähle das Produkt des neuen Versorgers erneut.";
+        delete config.product;
+        config.components = {};
+        delete config.municipality;
+        delete config.canton;
+        delete config.vat;
+        config.fees_confirmed = false;
+        config.fees_in_grid = false;
+      } else {
+        this.vseMessage = catalog.selection_error ||
+          `Verbunden · ${catalog.name} · ${catalog.products.length} Tarifbestandteile erkannt`;
+      }
+      config.operator = catalog.number;
+      config.name ||= catalog.name;
+      this.vseCatalog = catalog;
+      this.vseCatalogUrl = config.url;
+      this.changed();
+      this.render();
+    } catch (error) {
+      if (this.entry !== entry || config !== this.work.vse) return;
+      this.vseMessage = error.message || "Verbindung konnte nicht geprüft werden.";
+      this.render();
+    }
+  }
+
+  vseTariffSettings() {
+    const config = this.work.vse ||= {components: {}};
+    config.components ||= {};
+    const entry = this.entry;
+    const preview = el("div");
+    const candidate = el("div", null, "actions");
+    const actions = el("div", null, "actions");
+    const message = el("p", this.vseMessage);
+    message.setAttribute("role", "status");
+    const applyStatus = result => {
+      this.vseStatus = result;
+      displayVseStatus(preview, result, el);
+      candidate.replaceChildren();
+      if (result?.candidate) {
+        const use = this.button("Adresse prüfen", () => {
+          this.previousVseUrl = config.url;
+          config.url = result.candidate;
+          this.changed();
+          this.testVse(config, config.operator);
+        });
+        candidate.append(el("span", "Adresse gemäss ElCom " + result.candidate), use);
+      }
+    };
+    const refresh = this.button("Jetzt aktualisieren", async () => {
+      refresh.disabled = true;
+      try {
+        const result = await this.vseRequest("refresh", null, entry);
+        if (preview.isConnected) applyStatus(result);
+      } catch (error) {
+        message.textContent = error.message || "Tarif konnte nicht aktualisiert werden.";
+      } finally {
+        refresh.disabled = false;
+      }
+    });
+    actions.append(this.button("Verbindung testen", () => this.testVse(config)), refresh);
+
+    const catalog = this.vseCatalogUrl === config.url ? this.vseCatalog : null;
+    const products = catalog?.products || [];
+    const selectedLabel = id => id ? "Gespeicherte Auswahl" : "Nach Verbindungstest wählen";
+    const choices = (items, value, emptyLabel) => [
+      ["", emptyLabel],
+      ...(value && !items.some(item => item.id === value) ? [[value, selectedLabel(value)]] : []),
+      ...items.map(item => [item.id, [item.name, item.customer, item.standard ? "Standard" : ""].filter(Boolean).join(" · ")]),
+    ];
+    const vatField = this.field("MWST der publizierten Preise", config, "vat",
+      [["", "Steuerbasis auswählen"], ["gross", "MWST enthalten"], ["net", "MWST ergänzen"]],
+      {render: true});
+    const product = this.field("Tarifprodukt", config, "product",
+      choices(products.filter(item => item.type === "electricity" || item.type === "grid"),
+        config.product, "Tarifprodukt wählen"), {
+        render: true,
+        after: id => {
+          config.components = {...products.find(item => item.id === id)?.suggestions};
+          config.fees_confirmed = false;
+        },
+      });
+    const branchChoices = (items, value, label) => [["", label],
+      ...(!items.length && value ? [[value, String(value)]] : []), ...items];
+    displayVseStatus(preview, this.vseStatus, el);
+    const status = async () => {
+      try {
+        const result = await this.vseRequest("status", null, entry);
+        if (!preview.isConnected || this.entry !== entry) return;
+        if (!catalog && result?.catalog && !this.dirty && result.catalog.number === config.operator) {
+          this.vseCatalog = result.catalog;
+          this.vseCatalogUrl = config.url;
+          this.vseStatus = result;
+          this.render();
+          return;
+        }
+        applyStatus(result);
+      } catch (error) {
+        if (preview.isConnected) message.textContent = error.message || "Tarifstatus ist nicht verfügbar.";
+      }
+    };
+    queueMicrotask(status);
+    this.vseTimer = setInterval(status, 15000);
+
+    return [
+      this.box("Tarifquelle",
+        this.fields(this.field("Name des Energieversorgers", config, "name"), product,
+          this.field("Aktualisierung alle (Stunden)", config, "refresh_hours", "number",
+            {default: 24, min: 1, max: 168, step: 1})),
+        this.field("HTTPS-URL der JSON-Datei", config, "url", "url"),
+        this.fields(vatField,
+          ...(config.vat === "net" ? [this.field("MWST-Satz (%)", config, "vat_rate", "number", {min: 0, max: 100})] : []),
+        ),
+        ...(products.find(item => item.id === config.product)?.note
+          ? [el("p", "Hinweis des Versorgers · " + products.find(item => item.id === config.product).note)] : []),
+        actions, message, candidate,
+      ),
+      this.advanced("Preiskomponenten und Abgaben",
+        this.fields(...Object.entries(vseComponents).map(([kind, label]) => this.field(
+          label, config.components, kind,
+          choices(products.filter(item => item.type === kind), config.components[kind], "Keine Auswahl"),
+        ))),
+        this.fields(
+          this.field("Gemeinde für Abgaben", config, "municipality", branchChoices(
+            [[0, "Keine Gemeindeabgabe gemäss Tarif"], ...Object.entries(catalog?.municipalities || {})],
+            config.municipality, "Automatisch bei eindeutiger Gemeinde"
+          ), {numeric: true}),
+          this.field("Kanton für Abgaben", config, "canton", branchChoices(
+            (catalog?.cantons || []).map(value => [value, value]), config.canton, "Automatisch bei eindeutigem Kanton"
+          )),
+        ),
+        this.field("Unter kantonalen Abgaben aufgeführte Zuschläge sind im Netzpreis enthalten", config, "fees_in_grid", "checkbox"),
+        this.field("Ohne ausgewählte Abgaben sind alle Abgaben bereits enthalten oder entfallen", config, "fees_confirmed", "checkbox"),
+      ),
+      preview,
+      this.advanced("Ersatzwert und weitere Preisquellen",
+        this.fields(
+          this.field("Manueller Ersatzwert für Bezug (CHF/kWh)", config, "fallback", "number", {min: -10, max: 100}),
+          this.field("Bestätigte externe URL für dynamische Bezugspreise", config, "dynamic_url", "url"),
+          this.field("HTTPS-API für Rücklieferpreise", config, "feed_url", "url"),
+        ),
+        el("p", "Der Ersatzwert gilt für Preisgrenzen. Für die Wahl eines günstigen Zeitfensters braucht Open HEMS gültige Tarifintervalle."),
+      ),
+    ];
+  }
+
   tariffs() {
     const tariff = this.config.options.tariff;
     const mode = this.work.tariff_mode || (tariff.price_url ? "api" : tariff.price_source ? "sensor" : "off");
     const type = {mode: mode === "legacy" ? (tariff.price_url ? "api" : tariff.price_source ? "sensor" : "off") : mode};
-    const fields = [this.field("Preisquelle", type, "mode", [["off", "Aus"], ["api", "HTTPS-API"], ["sensor", "Home-Assistant-Tarifsensor"], ["weekly", "Eigener Wochentarif"]], {
+    const sources = [["off", "Aus"], ["weekly", "Manuelle Tariferfassung"]];
+    if (this.config.vse_tariffs_supported) sources.push(["vse", "JSON / VSE-Standard"]);
+    sources.push(["api", "Weitere Quelle · HTTPS-API"], ["sensor", "Weitere Quelle · Home-Assistant-Tarifsensor"]);
+    const fields = [this.field("Preisquelle", type, "mode", sources, {
       render: true, after: mode => { this.work.tariff_mode = mode; },
     })];
+    if (type.mode === "vse") fields.push(...this.vseTariffSettings());
     if (type.mode === "api") {
       const result = el("div");
       fields.push(this.field("HTTPS-URL der Tarif-API", tariff, "price_url", "url"),

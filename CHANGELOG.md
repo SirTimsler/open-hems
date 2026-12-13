@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.14.0
+
+- Import VSE tariffs with product and component selection, a 48-hour price view and separate fixed and demand charges.
+- Retain valid tariffs across outages and restarts. Record dated revisions and apply the applicable import and feed-in rates in energy accounting.
+- Expose the next tariff change, feed-in rate and source status in Home Assistant.
+
+[Release notes](docs/releases/v0.14.0.md)
+
 ## 0.13.0
 
 - Add an Energy costs & savings card with day, month and year totals in CHF.
