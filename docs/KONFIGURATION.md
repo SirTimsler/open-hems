@@ -29,9 +29,16 @@ Unter **Messungen → PV-Erzeugung** kannst du mehrere Leistungssensoren hinzuf�
 
 ## Einstellungen sichern und wiederherstellen
 
-Unter **Konfiguration → Start → Sichern und wiederherstellen** lädt **Einstellungen exportieren** die gespeicherte Konfiguration der ausgewählten Open-HEMS-Installation als JSON-Datei herunter. Enthalten sind die Entitätszuordnungen, Gerätegruppen, Regeln, Lasten, Batterieeinstellungen, Formeln, Tarife und die Konfiguration der Energiekosten. Messhistorie und Laufzeitdaten fallen unter die Datensicherung von Home Assistant.
+Unter **Konfiguration → Start → Sichern und wiederherstellen** kannst du die gespeicherte Konfiguration der ausgewählten Open-HEMS-Installation als JSON exportieren.
 
-Mit **Einstellungen importieren** öffnest du die Datei als Entwurf. Der Import ersetzt beim Speichern die bisherige Open-HEMS-Konfiguration. Prüfe vor dem Speichern die Entitätszuordnungen, Forecast.Solar-Einträge und die Steuerung der Geräte. Für eine neue asymmetrische Stromvorgabe bestätigst du unter **Lasten** die physische Zuordnung der Aussenleiter. Mit **Änderungen speichern** wird der Entwurf angewendet.
+- **Mit Entitätszuordnungen** sichert die bestehenden Entitäts-IDs und Forecast.Solar-Zuordnungen.
+- **Ohne Entitätszuordnungen** erstellt eine Vorlage mit Platzhaltern. Gerätegruppen, Regeln, Lasten, Batterieeinstellungen, Formeln und Tarife werden übertragen. Vorübergehende Handvorgaben werden bei einer neuen Zuordnung verworfen.
+
+**Einstellungen importieren** öffnet eine Sicherung mit Zuordnungen direkt als Entwurf. Aktiviere **Vorhandene Entitätszuordnungen beim Import ersetzen**, wenn du auch eine solche Sicherung auf eine andere Anlage übertragen willst.
+
+Bei einer Vorlage führt dich der Import durch die Einstellungen mit offenen Zuordnungen. Wähle passende Entitäten oder Forecast.Solar-Einträge und gehe mit **Weiter** zum nächsten Schritt. Dieselbe Entität musst du nur einmal zuordnen. **Einstellung verwerfen** überspringt beispielsweise eine einzelne Formel, Last oder Regel. Open HEMS meldet im Entwurf auch abhängige Einstellungen, die dadurch entfallen oder deaktiviert werden. Beim Verwerfen einer Last entfallen ihre Schaltregeln.
+
+Mit **Entwurf prüfen** übernimmst du die Vorlage in die Konfiguration. Prüfe Zuordnungen und Gerätefunktionen. Bei geänderten asymmetrischen Stromvorgaben bestätigst du unter **Lasten** die Zuordnung der Aussenleiter. Erst **Änderungen speichern** ersetzt die bisherige Konfiguration. Messhistorie und Laufzeitdaten fallen unter die Datensicherung von Home Assistant.
 
 ## Kontaktart der Eingänge
 

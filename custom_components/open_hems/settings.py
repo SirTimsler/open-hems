@@ -17,6 +17,13 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
+from .backup import (
+    FULL_BACKUP,
+    PORTABLE_BACKUP,
+    portable_configuration,
+    portable_settings,
+    resolve_portable,
+)
 from .config_flow import (
     _OPTIONS_SCHEMA,
     PANEL_CORE_SCHEMA,
@@ -45,6 +52,7 @@ _SAVE_LOCK = f"{DOMAIN}_settings_lock"
 _READ = "open_hems/settings"
 _SAVE = "open_hems/settings/save"
 _IMPORT = "open_hems/settings/import"
+_EXPORT = "open_hems/settings/export"
 _PREVIEW = "open_hems/settings/preview"
 _API_TEST = "open_hems/settings/test_tariff"
 _BATTERY_CONTROL_SETTINGS = {
@@ -63,6 +71,7 @@ def async_register_settings(hass: HomeAssistant) -> None:
     for handler in (
         websocket_get,
         websocket_save,
+        websocket_export,
         websocket_import,
         websocket_preview,
         websocket_tariff,
@@ -384,14 +393,47 @@ async def websocket_save(
 
 @websocket_api.websocket_command(
     {
+        "type": _EXPORT,
+        vol.Required("entry"): str,
+        vol.Optional("include_entities", default=True): bool,
+    }
+)
+@websocket_api.require_admin
+@callback
+def websocket_export(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Return the saved settings with IDs or portable placeholders."""
+    if (coordinator := _coordinator(hass, connection, msg)) is None:
+        return
+    entry = coordinator.entry
+    configuration = {"data": dict(entry.data), "options": dict(entry.options)}
+    include_entities = msg["include_entities"]
+    connection.send_result(
+        msg["id"],
+        {
+            "format": DOMAIN,
+            "version": FULL_BACKUP if include_entities else PORTABLE_BACKUP,
+            "configuration": configuration
+            if include_entities
+            else portable_configuration(configuration),
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {
         "type": _IMPORT,
         vol.Required("entry"): str,
         vol.Required("revision"): str,
         vol.Required("backup"): {
-            vol.Required("format"): "open_hems",
-            vol.Required("version"): 1,
+            vol.Required("format"): DOMAIN,
+            vol.Required("version"): vol.In((FULL_BACKUP, PORTABLE_BACKUP)),
             vol.Required("configuration"): _CONFIGURATION,
         },
+        vol.Optional("remap", default=False): bool,
+        vol.Optional("assignments"): {str: str},
+        vol.Optional("discarded", default=list): [str],
     }
 )
 @websocket_api.require_admin
@@ -409,15 +451,36 @@ def websocket_import(
             msg["id"], "conflict", "Die Konfiguration hat sich geändert. Bitte neu laden."
         )
         return
+    backup = msg["backup"]
+    configuration = backup["configuration"]
+    omitted = []
     try:
+        portable = backup["version"] == PORTABLE_BACKUP
+        if not portable and msg.get("remap"):
+            configuration = portable_configuration(configuration)
+            backup = {**backup, "version": PORTABLE_BACKUP, "configuration": configuration}
+            portable = True
+        if portable:
+            if "assignments" not in msg and (settings := portable_settings(configuration)):
+                connection.send_result(
+                    msg["id"], {"backup": backup, "settings": settings}
+                )
+                return
+            configuration, omitted = resolve_portable(
+                configuration,
+                msg.get("assignments", {}),
+                msg.get("discarded", []),
+                {entry["id"] for entry in forecast_entries(hass)},
+            )
         core, options = _validated(
-            entry, msg["backup"]["configuration"], [], hass, preparing_import=True
+            entry, configuration, [], hass, preparing_import=True
         )
-    except (ValueError, TypeError, KeyError, vol.Invalid) as exc:
+    except (AttributeError, ValueError, TypeError, KeyError, vol.Invalid) as exc:
         connection.send_error(msg["id"], "invalid_config", str(exc))
         return
     connection.send_result(
-        msg["id"], {**_snapshot(entry, hass), "data": core, "options": options}
+        msg["id"],
+        {**_snapshot(entry, hass), "data": core, "options": options, "omitted": omitted},
     )
 
 

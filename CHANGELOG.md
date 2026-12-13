@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.5
+
+- Einstellungen mit oder ohne Entitätszuordnungen exportieren. Beim Import Entitäten schrittweise neu zuordnen oder einzelne Einstellungen verwerfen.
+
 ## 0.16.4
 
 - Gespeicherte Einstellungen als JSON exportieren und als prüfbaren Entwurf importieren.

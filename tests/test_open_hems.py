@@ -22,6 +22,11 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from custom_components.open_hems import coordinator as coordinator_module
+from custom_components.open_hems.backup import (
+    portable_configuration,
+    portable_settings,
+    resolve_portable,
+)
 from custom_components.open_hems.battery_cycle import CycleState, pv_surplus
 from custom_components.open_hems.const import DOMAIN, EVENT_ADVISORY
 from custom_components.open_hems.energy import SustainedCondition, energy_balance
@@ -34,6 +39,7 @@ from custom_components.open_hems.overview import (
 from custom_components.open_hems.settings import (
     _snapshot,
     _validated,
+    websocket_export,
     websocket_get,
     websocket_import,
     websocket_save,
@@ -58,6 +64,38 @@ _BASE_DATA = {
 
 
 class EnergyCalculationsTest(unittest.TestCase):
+    def test_portable_forecast_entry_uses_target_config_entry(self):
+        backup = portable_configuration(
+            {
+                "data": {},
+                "options": {
+                    "workspace": {
+                        "forecasts": [
+                            {
+                                "id": "roof",
+                                "name": "Dach",
+                                "entry": "old-installation-id",
+                            },
+                        ]
+                    }
+                },
+            }
+        )
+        self.assertNotIn("old-installation-id", json.dumps(backup))
+        field = portable_settings(backup)[0]["fields"][0]
+        self.assertEqual(field["domain"], "forecast_solar_entry")
+        assignments = {field["slot"]: "target-installation-id"}
+        with self.assertRaisesRegex(vol.Invalid, "Entitätszuordnung"):
+            resolve_portable(backup, assignments, [], set())
+        restored, omitted = resolve_portable(
+            backup, assignments, [], {"target-installation-id"}
+        )
+        self.assertEqual(
+            restored["options"]["workspace"]["forecasts"][0]["entry"],
+            "target-installation-id",
+        )
+        self.assertEqual(omitted, [])
+
     def test_battery_direction_and_pv_thresholds(self):
         cycle = CycleState()
         config = {
@@ -1406,6 +1444,141 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         connection.send_result.assert_not_called()
         self.assertEqual(connection.send_error.call_args.args[1], "invalid_config")
         self.assertEqual(_snapshot(entry, self.hass), restored)
+
+    async def test_portable_settings_rebind_shared_entities_and_discard_one_setting(
+        self,
+    ):
+        entry = await self.add_open_hems()
+        draft = _snapshot(entry)
+        draft["data"]["pv_power_entity"] = ["sensor.original_pv"]
+        draft["options"] = {
+            "grid_limits": {"l1": "sensor.original_grid", "import_positive": True},
+            "workspace": {
+                "loads": [
+                    {
+                        "id": "heat",
+                        "name": "Boiler",
+                        "switch": "switch.old_boiler",
+                        "phases": [{"phase": "l1", "maximum": 6}],
+                    },
+                ],
+                "rules": [
+                    {
+                        "id": "heat",
+                        "name": "PV-Überschuss",
+                        "load": "heat",
+                        "action": "on",
+                        "conditions": [
+                            {
+                                "source": "entity",
+                                "entity": "sensor.original_pv",
+                                "op": "ge",
+                                "value": 1500,
+                            }
+                        ],
+                    },
+                ],
+                "formulas": [
+                    {
+                        "id": "pv",
+                        "name": "PV",
+                        "tokens": [{"kind": "entity", "entity": "sensor.original_pv"}],
+                    },
+                ],
+            },
+        }
+        core, options = _validated(entry, draft, [], self.hass)
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        saved = _snapshot(entry)
+
+        connection = MagicMock()
+        export = unwrap(websocket_export)
+        export(
+            self.hass,
+            connection,
+            {"id": 1, "entry": entry.entry_id, "include_entities": False},
+        )
+        backup = connection.send_result.call_args.args[1]
+        self.assertEqual(backup["version"], 2)
+        self.assertNotIn("sensor.original_pv", json.dumps(backup))
+        self.assertNotIn("switch.old_boiler", json.dumps(backup))
+
+        load_backup = unwrap(websocket_import)
+        msg = {
+            "id": 2,
+            "entry": entry.entry_id,
+            "revision": saved["revision"],
+            "backup": backup,
+        }
+        load_backup(self.hass, connection, msg)
+        plan = connection.send_result.call_args.args[1]
+        by_kind = {item["kind"]: item for item in plan["settings"]}
+        pv_slot = by_kind["pv_power_entity"]["fields"][0]["slot"]
+        self.assertEqual(by_kind["rules"]["fields"][0]["slot"], pv_slot)
+        self.assertEqual(by_kind["formulas"]["fields"][0]["slot"], pv_slot)
+
+        full = {
+            "format": DOMAIN,
+            "version": 1,
+            "configuration": {key: saved[key] for key in ("data", "options")},
+        }
+        load_backup(self.hass, connection, {**msg, "backup": full, "remap": True})
+        self.assertEqual(connection.send_result.call_args.args[1]["backup"], backup)
+
+        assignments = {
+            field["slot"]: f"{field['domain']}.rebound_{field['slot'][4:]}"
+            for item in plan["settings"]
+            for field in item["fields"]
+        }
+        connection.reset_mock()
+        load_backup(
+            self.hass,
+            connection,
+            {
+                **msg,
+                "assignments": {**assignments, pv_slot: "switch.wrong"},
+            },
+        )
+        self.assertEqual(connection.send_error.call_args.args[1], "invalid_config")
+        connection.reset_mock()
+        load_backup(
+            self.hass,
+            connection,
+            {
+                **msg,
+                "assignments": assignments,
+                "discarded": [by_kind["formulas"]["id"]],
+            },
+        )
+        connection.send_error.assert_not_called()
+        imported = connection.send_result.call_args.args[1]
+        workspace = imported["options"]["workspace"]
+        self.assertEqual(imported["data"]["pv_power_entity"], [assignments[pv_slot]])
+        self.assertEqual(
+            workspace["rules"][0]["conditions"][0]["entity"], assignments[pv_slot]
+        )
+        self.assertEqual(workspace["formulas"], [])
+        self.assertEqual(imported["omitted"], [{"kind": "formulas", "name": "PV"}])
+        self.assertEqual(_snapshot(entry), saved)
+
+        connection.reset_mock()
+        load_backup(
+            self.hass,
+            connection,
+            {
+                **msg,
+                "assignments": assignments,
+                "discarded": [by_kind["grid_limits"]["id"]],
+            },
+        )
+        connection.send_error.assert_not_called()
+        imported = connection.send_result.call_args.args[1]
+        self.assertEqual(imported["options"]["workspace"]["rules"], [])
+        self.assertEqual(imported["options"]["workspace"]["loads"], [])
+        self.assertEqual(
+            {row["kind"] for row in imported["omitted"]},
+            {"grid_limits", "loads", "rules"},
+        )
 
     async def test_settings_save_requires_confirmation_and_groups_actuators(self):
         self.set_measurements()
