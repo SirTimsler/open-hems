@@ -22,6 +22,7 @@ from .const import (
 from .coordinator import OpenHemsCoordinator
 from .energy import energy_balance
 from .energy_costs import COST_ENERGY_UNITS
+from .formula import DEFAULT_FORMULA_DECIMALS
 from .load_controller import (
     CURRENT_SOURCE_AGE,
     CURRENT_UNITS,
@@ -470,15 +471,6 @@ def overview_snapshot(
                 )
     for formula in coordinator.formulas:
         group = formula.get("group")
-        for token in formula["tokens"]:
-            if token["kind"] == "entity":
-                point(
-                    "efficiency",
-                    "formula_source",
-                    token["entity"],
-                    age=None,
-                    load_group=group,
-                )
         bucket = groups.setdefault(f"group:{group}" if group else "efficiency", [])
         result = coordinator.data.get(f"formula_{formula['id']}")
         error = coordinator.formula_errors.get(formula["id"])
@@ -488,13 +480,13 @@ def overview_snapshot(
                 "role": "formula",
                 "virtual": True,
                 "unit": formula.get("unit"),
+                "decimals": formula.get("decimals", DEFAULT_FORMULA_DECIMALS),
                 "value": result,
                 "status": error.code
                 if error
                 else "calculated"
                 if result is not None
                 else "awaiting_calculation",
-                "detail": error.entity if error else None,
             }
         )
     cycle = load.battery_cycle

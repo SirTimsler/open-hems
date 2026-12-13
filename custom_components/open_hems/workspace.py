@@ -28,8 +28,14 @@ from .const import (
     MAX_SAMPLE_AGE,
 )
 from .energy_costs import costs_grid_source
-from .formula import FormulaError, compile_formula
-from .load_management import GRID_LIMITS, PHASES, WALLBOX, WALLBOX_RULE_TARGET, PriceSlot
+from .formula import MAX_FORMULA_DECIMALS, FormulaError, compile_formula
+from .load_management import (
+    GRID_LIMITS,
+    PHASES,
+    WALLBOX,
+    WALLBOX_RULE_TARGET,
+    PriceSlot,
+)
 from .readings import BINARY_DOMAINS, POWER_TO_WATTS, input_state, reading
 from .solar_forecast import FORECAST_SOLAR
 from .vse_source import public_https
@@ -299,6 +305,9 @@ _FORMULA = vol.Schema(
         **_META,
         vol.Optional("group"): _ID,
         vol.Optional("unit"): text(24),
+        vol.Optional("decimals"): vol.All(
+            int, vol.Range(min=0, max=MAX_FORMULA_DECIMALS)
+        ),
         vol.Required("tokens"): vol.All([_FORMULA_TOKEN], vol.Length(min=1, max=150)),
     }
 )

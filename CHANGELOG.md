@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.16.1
+
+- In der Systemübersicht pro Formel nur Name und Endergebnis anzeigen.
+- Nachkommastellen pro Formel einstellen und in der Live-Vorschau prüfen.
+
 ## 0.16.0
 
 - Energiekosten aus der bereits konfigurierten Netzleistung und Vorzeicheneinstellung ermitteln.

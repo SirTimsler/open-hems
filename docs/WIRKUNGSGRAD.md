@@ -4,8 +4,8 @@
 
 1. Füge mit **+ Entität** die gewünschten Home-Assistant-Entitäten hinzu. Neben jeder Entität siehst du den aktuellen Wert mit Einheit.
 2. Füge die Rechenzeichen `+`, `−`, `×`, `÷`, Klammern und bei Bedarf über **+ Zahl** Konstanten hinzu. Verschiebe alle Bausteine mit dem Griff oder den Pfeilen. Die Formel folgt der Reihenfolge von oben nach unten und berücksichtigt Klammern sowie Punkt vor Strich.
-3. Gib die Ergebniseinheit ein. Unter **Live-Ergebnis** siehst du den aktuellen Wert und die Formel mit eingesetzten Zahlen.
-4. Speichere die Formel. Sie erscheint in der Systemübersicht unter ihrer Gerätegruppe oder unter **Wirkungsgrad**. Home Assistant legt für jede gespeicherte Formel einen Sensor am Gerät **Open HEMS** an.
+3. Gib unter **Live-Ergebnis** die Ergebniseinheit ein und wähle unter **Nachkommastellen** zwischen 0 und 12. Die Vorschau zeigt sofort das gerundete Ergebnis. Standardmässig werden zwei Nachkommastellen angezeigt.
+4. Speichere die Formel. Die Systemübersicht zeigt ihren Namen und das gerundete Ergebnis unter der zugewiesenen Gerätegruppe oder unter **Wirkungsgrad**. Home Assistant legt am Gerät **Open HEMS** einen Sensor mit der vollen Rechengenauigkeit und der gewählten Standardanzeige an.
 
 Die Formel rechnet mit den Zahlenwerten in den angezeigten Entitätseinheiten. Wenn du W und kW oder Wh und kWh kombinierst, füge den entsprechenden Umrechnungsfaktor selbst ein. Die Ergebniseinheit beschriftet das Ergebnis. Ein fehlender numerischer Wert, eine Division durch null oder ein Ergebnis ausserhalb des Zahlenbereichs macht den Formelsensor vorübergehend unverfügbar. Sobald gültige Werte vorliegen, wird er wieder aktualisiert.
 

@@ -43,7 +43,7 @@ const de = {
   mains: "Hausanschluss und Lastabwurf",
   wallbox: "Ladestation",
   tariff: "Tarife und Verbraucher",
-  efficiency: "Wirkungsgrad", formula: "Formel", formula_source: "Formel-Entität",
+  efficiency: "Wirkungsgrad", formula: "Formel", formulaResults: "Ergebnisse",
   formula_missing_value: "Numerischer Wert fehlt", formula_division_by_zero: "Division durch null",
   formula_invalid_result: "Ergebnis ausserhalb des Zahlenbereichs",
   pv_power: "PV-Leistung",
@@ -177,7 +177,7 @@ const en = {
   mains: "Service entrance and load shedding",
   wallbox: "EV charger",
   tariff: "Tariffs and controlled loads",
-  efficiency: "Efficiency", formula: "Formula", formula_source: "Formula entity",
+  efficiency: "Efficiency", formula: "Formula", formulaResults: "results",
   formula_missing_value: "Numeric reading missing", formula_division_by_zero: "Division by zero",
   formula_invalid_result: "Result outside the numeric range",
   pv_power: "PV power",
@@ -493,6 +493,7 @@ template.innerHTML = `
     td span, td small { display: block; }
     td small, td span + span { margin-top: 3px; }
     tr.problem { background: var(--hems-error-surface); }
+    .formula-row td:last-child { text-align: end; font-variant-numeric: tabular-nums; padding-inline-end: 16px; }
     .mobile-label { display: none; }
     @media (max-width: 590px) {
       main { padding: 18px 12px 32px; }
@@ -509,6 +510,9 @@ template.innerHTML = `
       }
       td, td:first-child { border: 0; padding: 0; width: auto; }
       td:first-child, td:last-child { grid-column: 1 / -1; }
+      .formula-row { grid-template-columns: minmax(0, 1fr) minmax(0, auto); }
+      .formula-row > td { grid-column: auto; }
+      .formula-row td:last-child { padding-inline-end: 0; }
       .mobile-label { display: block; margin: 0 0 3px; }
       td:empty { display: none; }
     }
@@ -753,6 +757,15 @@ class OpenHemsOverview extends HTMLElement {
     return this.section(t.serviceEntrance, card);
   }
 
+  formulaResult(row) {
+    if (typeof row.value !== "number") return faultReason(row) ? this.strings.unavailable : "–";
+    const places = row.decimals ?? 2;
+    const formatted = new Intl.NumberFormat(this.language, {
+      minimumFractionDigits: places, maximumFractionDigits: places,
+    }).format(row.value);
+    return this.value(formatted, row.unit);
+  }
+
   categoryStatus(id, rows, summary) {
     const t = this.strings;
     switch (id) {
@@ -769,6 +782,7 @@ class OpenHemsOverview extends HTMLElement {
         ? `${this.power(Math.abs(summary.grid_power))} · ${this.gridDirection(summary.grid_power)}` : "–";
       case "wallbox": return this.value(summary.charge_limit, "A");
       case "tariff": return this.value(summary.price, "CHF/kWh");
+      case "efficiency": return rows.length === 1 ? this.formulaResult(rows[0]) : `${rows.length} ${t.formulaResults}`;
       default: return `${rows.length} ${t.pointCount}`;
     }
   }
@@ -963,6 +977,16 @@ class OpenHemsOverview extends HTMLElement {
         tr.tabIndex = -1;
         tr.dataset.focusKey = JSON.stringify([key, row.role, row.entity, row.name, index]);
       }
+      if (row.role === "formula") {
+        tr.classList.add("formula-row");
+        const name = element("td");
+        name.append(element("strong", row.name));
+        const result = element("td", this.formulaResult(row), problem ? "warning" : null);
+        result.colSpan = 3;
+        tr.append(name, result);
+        body.append(tr);
+        continue;
+      }
       const point = element("td");
       const role = t[row.role] || row.role.toUpperCase();
       point.append(element("strong", row.name || role));
@@ -1021,7 +1045,8 @@ class OpenHemsOverview extends HTMLElement {
       tr.append(point, reading, lastCommand, status);
       body.append(tr);
     }
-    table.append(head, body);
+    if (rows.some(row => row.role !== "formula")) table.append(head);
+    table.append(body);
     group.append(summary, table);
     return group;
   }

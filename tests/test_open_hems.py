@@ -811,6 +811,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             "id": "heat",
             "name": "Heizwirkung",
             "unit": "K/kWh",
+            "decimals": 0,
             "tokens": [
                 {"kind": "operator", "value": "("},
                 {"kind": "entity", "entity": "sensor.room_end"},
@@ -847,6 +848,18 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             self.hass.states.get(entity).attributes["unit_of_measurement"], "K/kWh"
         )
+        self.assertEqual(
+            registry.async_get(entity).options["sensor"]["suggested_display_precision"],
+            0,
+        )
+        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        rows = overview_snapshot(coordinator, dt_util.utcnow())["groups"]["efficiency"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(
+            (rows[0]["role"], rows[0]["name"], rows[0]["decimals"], rows[0]["unit"]),
+            ("formula", "Heizwirkung", 0, "K/kWh"),
+        )
+        self.assertAlmostEqual(rows[0]["value"], 0.75)
         formula["tokens"][-1] = {"kind": "entity", "entity": entity}
         with self.assertRaisesRegex(vol.Invalid, "ursprünglichen Messentitäten"):
             _validated(entry, draft, [], self.hass)
@@ -854,6 +867,9 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.hass.states.async_set("sensor.heating_energy", 0)
         await self.hass.data[DOMAIN][entry.entry_id].async_refresh()
         self.assertEqual(self.get_state(entry, "sensor", "formula_heat"), "unavailable")
+        rows = overview_snapshot(coordinator, dt_util.utcnow())["groups"]["efficiency"]
+        self.assertIsNone(rows[0]["value"])
+        self.assertEqual(rows[0]["status"], "formula_division_by_zero")
         self.hass.states.async_set("sensor.heating_energy", 3.6)
         await self.hass.data[DOMAIN][entry.entry_id].async_refresh()
         self.assertAlmostEqual(

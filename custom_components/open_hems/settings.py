@@ -24,6 +24,7 @@ from .config_flow import (
     pv_sources_error,
 )
 from .const import CONF_PV_POWER, DOMAIN, MAX_FORECAST_AGE, MAX_SAMPLE_AGE
+from .formula import DEFAULT_FORMULA_DECIMALS, MAX_FORMULA_DECIMALS
 from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX, WALLBOX_RULE_TARGET
 from .readings import pv_sources
 from .solar_forecast import FORECAST_SOLAR, SolarForecast, forecast_entries
@@ -92,6 +93,10 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
         "battery_rules_supported": True,
         "battery_after_upper_soc_supported": True,
         "formulas_supported": True,
+        "formula_decimals": {
+            "default": DEFAULT_FORMULA_DECIMALS,
+            "maximum": MAX_FORMULA_DECIMALS,
+        },
         "energy_costs_supported": True,
         "vse_tariffs_supported": True,
         "wallbox_rule_target": WALLBOX_RULE_TARGET,

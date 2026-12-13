@@ -24,6 +24,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import OpenHemsCoordinator
+from .formula import DEFAULT_FORMULA_DECIMALS
 
 
 def _power_sensor(key: str, name: str) -> SensorEntityDescription:
@@ -153,6 +154,9 @@ async def async_setup_entry(
                 key=f"formula_{formula['id']}",
                 name=formula["name"],
                 native_unit_of_measurement=formula.get("unit"),
+                suggested_display_precision=formula.get(
+                    "decimals", DEFAULT_FORMULA_DECIMALS
+                ),
             ),
         )
         for formula in coordinator.formulas

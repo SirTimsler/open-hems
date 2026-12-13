@@ -1405,6 +1405,12 @@ export class OpenHemsSettings extends HTMLElement {
     const result = el("div", null, "formula-result");
     result.append(el("strong", "Live-Ergebnis"), value, numbers,
       this.field("Ergebniseinheit", formula, "unit", "text", {after:update}));
+    const precision = this.config.formula_decimals;
+    if (precision) {
+      const choices = Array.from({length: precision.maximum + 1}, (_, places) => [places, String(places)]);
+      result.append(this.field("Nachkommastellen", formula, "decimals", choices,
+        {numeric:true, default:precision.default, after:update}));
+    }
     const editor = el("div", null, "formula-grid");
     const blocks = el("div");
     blocks.dataset.formulaId = formula.id;
@@ -1434,7 +1440,12 @@ export class OpenHemsSettings extends HTMLElement {
     if (numbers.textContent !== resolvedText) numbers.textContent = resolvedText;
     let resultText;
     try {
-      resultText = [formatFormulaNumber.format(this.evaluateFormula(formula.tokens)), formula.unit].filter(Boolean).join(" ");
+      const precision = this.config.formula_decimals;
+      const places = formula.decimals ?? precision?.default;
+      const formatter = places == null ? formatFormulaNumber : new Intl.NumberFormat(this.hass?.language || "de-CH", {
+        minimumFractionDigits: places, maximumFractionDigits: places,
+      });
+      resultText = [formatter.format(this.evaluateFormula(formula.tokens)), formula.unit].filter(Boolean).join(" ");
       value.classList.remove("error");
     } catch (error) {
       resultText = error.message;

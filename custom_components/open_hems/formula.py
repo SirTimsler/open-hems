@@ -7,6 +7,9 @@ from math import isfinite
 from operator import add, mul, sub, truediv
 from typing import Any
 
+DEFAULT_FORMULA_DECIMALS = 2
+MAX_FORMULA_DECIMALS = 12
+
 _NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?")
 _OPERATORS = {"+": add, "-": sub, "*": mul, "/": truediv}
 
