@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.2
+
+- Stromstärke und Reserve für L1, L2 und L3 am Hausanschluss anzeigen. Die Ladestation in der Systemübersicht unter Verbraucher einordnen.
+
 ## 0.16.1
 
 - In der Systemübersicht pro Formel nur Name und Endergebnis anzeigen.

@@ -350,6 +350,7 @@ def overview_snapshot(
             }
         )
 
+    phase_currents: dict[str, float | None] = {}
     phase_reserves: dict[str, float | None] = {}
     for phase, entity_id in load.phases.items():
         current = point(
@@ -360,6 +361,7 @@ def overview_snapshot(
             units=CURRENT_UNITS,
             fuse=load.fuse,
         )
+        phase_currents[phase] = current
         phase_reserves[phase] = (
             100 * (load.fuse - abs(current)) / load.fuse
             if current is not None
@@ -711,6 +713,7 @@ def overview_snapshot(
             "margin": data.get("service_margin"),
             "reserve_percent": reserve_percent,
             "phase_reserve_percent": phase_reserves,
+            "phase_current_a": phase_currents,
             "wallbox": bool(load.ev_switch),
             "charge_limit": data.get("wallbox_current_limit"),
             "tariff": tariff,
