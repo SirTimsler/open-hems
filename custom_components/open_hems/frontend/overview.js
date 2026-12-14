@@ -1,5 +1,35 @@
 const de = {
   overview: "Systemübersicht",
+  health: "Systemstatus", infoLabel: "Info zu", infoClose: "Schliessen",
+  help: {
+    health: "Hier siehst du fehlende oder veraltete Messwerte, Probleme bei der Steuerung und weitere Auffälligkeiten. Über «Details anzeigen» gelangst du zum betroffenen Punkt.",
+    activeRules: "Hier stehen Regeln, die gerade eine Last oder die Batterie steuern, sowie Eingänge, die eine Freigabe sperren.",
+    pvGeneration: "Aktuelle Leistung deiner Solaranlage. Wenn mehrere PV-Quellen zugeordnet sind, addiert Open HEMS ihre Leistung.",
+    houseLoad: "So viel elektrische Leistung verbraucht dein Haushalt gerade. Open HEMS berechnet den Wert aus PV-Leistung, Netzfluss und gegebenenfalls Batterieleistung.",
+    battery: "Die Prozentzahl zeigt den Ladezustand. Die Leistung darunter zeigt, wie stark die Batterie gerade lädt oder entlädt.",
+    grid: "Zeigt, wie viel Leistung du gerade aus dem Stromnetz beziehst oder ins Netz einspeist.",
+    forecastToday: "Geschätzte PV-Energie für den ganzen heutigen Tag in kWh. Open HEMS addiert die Tageswerte der zugeordneten Prognosequellen.",
+    forecastTomorrow: "Geschätzte PV-Energie für den ganzen morgigen Tag in kWh. Open HEMS addiert die Tageswerte der zugeordneten Prognosequellen.",
+    phaseReserve: "Zeigt für jede Phase den noch freien Anteil des Nennstroms der Hauptsicherung. Ein negativer Wert bedeutet, dass der gemessene Strom darüber liegt.",
+    energyCosts: "Vergleicht Stromkosten und geschätzte Einsparungen für den gewählten Zeitraum. Die Abdeckung zeigt, für welchen Anteil Messwerte und Preise vorliegen.",
+    costNet: "Kosten für den Netzbezug abzüglich der Vergütung für eingespeisten Strom im gewählten Zeitraum.",
+    costPv: "Geschätzte Ersparnis durch PV und Batterie. Als Vergleich dient derselbe Verbrauch, wenn die Energie vollständig aus dem Netz käme.",
+    costShift: "Geschätzte Ersparnis durch verschobene Laststarts. Open HEMS vergleicht die Kosten zur tatsächlichen Startzeit mit der üblichen Startzeit.",
+    costTotal: "Summe der geschätzten Beiträge von PV, Batterie und Lastverschiebung. Der Wert erscheint, wenn für die bepreisten Messintervalle genügend Vergleichsdaten vorliegen.",
+    mains: "Zeigt die zugeordneten Strom-, Spannungs- und Frequenzmesswerte sowie die Ausgänge, die bei einem Lastabwurf geschaltet werden können.",
+    pv: "Zeigt die einzelnen Messpunkte der PV-Anlage und ihre zuletzt gemeldete Leistung.",
+    battery_cycle: "Zeigt die Batteriemesswerte, den Zustand des Ladezyklus und die Rückmeldung zu gesendeten Befehlen.",
+    energy: "Zeigt die zugeordneten Messpunkte zum Netzbezug und zur Einspeisung.",
+    wallbox: "Zeigt Ladeanforderung, Ladefreigabe, gemeldete Ströme und den von Open HEMS berechneten Ladestrom.",
+    loads: "Zeigt die zugeordneten Verbraucher und den Status ihrer Steuerung, einschliesslich Rückmeldungen zu gesendeten Befehlen.",
+    tariff: "Zeigt die aktuelle Preisquelle, den Strompreis und ein günstiges Tariffenster, sofern eines berechnet wurde.",
+    efficiency: "Zeigt das Endergebnis deiner hinterlegten Berechnungen. Formeln und Nachkommastellen findest du unter Konfiguration → Wirkungsgrad.",
+    measurement: "Zeigt die zugeordneten Messwerte mit Einheit, Zeit der letzten Meldung und Status.",
+    input: "Zeigt eingelesene Zustände, die Open HEMS zum Beispiel in Regeln oder für Freigaben verwendet.",
+    output: "Zeigt den gemeldeten Zustand der zugeordneten Ausgänge und den letzten Befehl, sofern Open HEMS einen gesendet hat.",
+    cost_meters: "Zeigt die zugeordneten Energiezähler für Bezug, Einspeisung, Hausverbrauch und Lasten.",
+    group: "Diese Gerätegruppe fasst die zugeordneten Mess- und Schaltpunkte zusammen. Klappe die Gruppe auf, um Werte, Meldungen und Befehle zu sehen.",
+  },
   settings: "Konfiguration", loads: "Lasten", measurement: "Messungen", input: "Eingänge", output: "Ausgänge",
   voltage_l1: "Spannung L1", voltage_l2: "Spannung L2", voltage_l3: "Spannung L3", frequency: "Netzfrequenz",
   setpoint_l1: "Sollwert L1", setpoint_l2: "Sollwert L2", setpoint_l3: "Sollwert L3",
@@ -131,6 +161,36 @@ const de = {
 
 const en = {
   overview: "System overview",
+  health: "System status", infoLabel: "Info about", infoClose: "Close",
+  help: {
+    health: "Shows missing or stale measurements, control problems and other issues. Choose Show details to jump to the affected point.",
+    activeRules: "Shows rules currently controlling a load or the battery, and inputs currently blocking permission.",
+    pvGeneration: "Current power from your solar system. Open HEMS adds the power of all assigned PV sources.",
+    houseLoad: "Current household power consumption. Open HEMS calculates it from solar production, grid flow and battery power where available.",
+    battery: "The percentage is the state of charge. The power below it shows how fast the battery is charging or discharging.",
+    grid: "Shows how much power you are currently drawing from the grid or feeding into it.",
+    forecastToday: "Estimated solar energy for all of today in kWh. Open HEMS adds the daily estimates from your assigned forecast sources.",
+    forecastTomorrow: "Estimated solar energy for all of tomorrow in kWh. Open HEMS adds the daily estimates from your assigned forecast sources.",
+    phaseReserve: "Shows how much of the main fuse rating is still available on each phase. A negative value means the measured current exceeds the rating.",
+    energyCosts: "Compares energy costs and estimated savings for the selected period. Coverage shows how much of the period has readings and prices.",
+    costNet: "Cost of grid imports minus the credit for exported electricity during the selected period.",
+    costPv: "Estimated savings from solar and battery use, compared with supplying the same consumption entirely from the grid.",
+    costShift: "Estimated savings from shifting load starts. Open HEMS compares costs at the actual and usual start times.",
+    costTotal: "Combined estimated savings from solar, the battery and shifting loads. A total is shown when there is enough reference data for the priced intervals.",
+    mains: "Shows assigned current, voltage and frequency measurements and the outputs that can be switched for load shedding.",
+    pv: "Shows the individual PV measurement points and their last reported power.",
+    battery_cycle: "Shows the battery measurements, charge cycle status and feedback on sent commands.",
+    energy: "Shows the assigned measurement points for grid imports and exports.",
+    wallbox: "Shows the charging request, permission, measured currents and charging current calculated by Open HEMS.",
+    loads: "Shows assigned loads and their control status, including feedback on sent commands.",
+    tariff: "Shows the current price source, electricity price and low-cost window when one has been calculated.",
+    efficiency: "Shows the results of your calculations. Manage the formulas and decimal places under Configuration → Efficiency.",
+    measurement: "Shows assigned readings with their unit, last report time and status.",
+    input: "Shows input states used by Open HEMS, for example in rules or as permissions.",
+    output: "Shows the reported status of the assigned outputs and the last command if Open HEMS sent one.",
+    cost_meters: "Shows the assigned energy meters for grid imports, exports, household consumption and loads.",
+    group: "This device group brings together its assigned measurements and controls. Expand it to see readings, status and commands.",
+  },
   settings: "Configuration", loads: "Loads", measurement: "Measurements", input: "Inputs", output: "Outputs",
   voltage_l1: "Voltage L1", voltage_l2: "Voltage L2", voltage_l3: "Voltage L3", frequency: "Mains frequency",
   setpoint_l1: "Setpoint L1", setpoint_l2: "Setpoint L2", setpoint_l3: "Setpoint L3",
@@ -384,6 +444,74 @@ template.innerHTML = `
     }
     .issue-link span:last-child { text-decoration: underline; text-underline-offset: 3px; }
     .issue-link:focus-visible { outline: 2px solid var(--hems-focus); outline-offset: 2px; }
+    .with-info { position: relative; }
+    .info-button {
+      position: absolute;
+      inset-block-start: 2px;
+      inset-inline-end: 2px;
+      z-index: 1;
+      display: grid;
+      place-items: center;
+      width: 38px;
+      height: 38px;
+      padding: 0;
+      border: 0;
+      border-radius: 50%;
+      background: transparent;
+      color: var(--hems-primary);
+      cursor: pointer;
+    }
+    .info-button:hover { background: var(--hems-surface-tinted); }
+    .info-button:focus-visible, .info-close:focus-visible {
+      outline: 2px solid var(--hems-focus);
+      outline-offset: -2px;
+    }
+    .info-symbol {
+      display: grid;
+      place-items: center;
+      box-sizing: border-box;
+      width: 17px;
+      height: 17px;
+      border: 1.5px solid currentColor;
+      border-radius: 50%;
+      font: bold 12px/1 var(--hems-text-font);
+    }
+    .info-dialog {
+      box-sizing: border-box;
+      width: min(26rem, calc(100% - 32px));
+      padding: 0;
+      border: 1px solid var(--hems-line);
+      border-radius: var(--hems-radius);
+      background: var(--hems-surface);
+      color: var(--hems-ink);
+      box-shadow: 0 12px 36px rgb(0 0 0 / 28%);
+      overflow-wrap: anywhere;
+    }
+    .info-dialog::backdrop { background: rgb(0 0 0 / 47%); }
+    .info-dialog > div { padding: 18px; }
+    .info-dialog p { margin-block: 10px 16px; }
+    .info-actions { display: flex; justify-content: flex-end; }
+    .info-close {
+      border: 0;
+      border-radius: var(--ha-border-radius-md, 8px);
+      padding: 8px 12px;
+      background: var(--hems-surface-tinted);
+      color: var(--hems-ink);
+      font: inherit;
+      cursor: pointer;
+    }
+    .health > strong, .active-rules h2, .cost-heading, .reserve-label {
+      padding-inline-end: 30px;
+    }
+    .metric.with-info > small:first-child {
+      display: block;
+      min-height: 24px;
+      padding-inline-end: 26px;
+      overflow-wrap: anywhere;
+    }
+    .group-card { margin-top: 7px; }
+    .group-card .group { margin-top: 0; }
+    .group-card .group > summary { padding-inline-end: 42px; }
     .overview-section { margin-top: 18px; }
     .overview-section h2 { margin-bottom: 8px; }
     .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
@@ -514,6 +642,13 @@ template.innerHTML = `
   </style>
   <header><ha-menu-button></ha-menu-button><span>Open HEMS</span><div class="header-actions"><button type="button"></button></div></header>
   <main><h1></h1><div id="content"></div></main>
+  <dialog class="info-dialog" aria-labelledby="info-title" aria-describedby="info-text">
+    <div>
+      <h2 id="info-title"></h2>
+      <p id="info-text"></p>
+      <div class="info-actions"><button type="button" class="info-close" autofocus></button></div>
+    </div>
+  </dialog>
 `;
 
 function element(tag, text, className) {
@@ -531,6 +666,16 @@ class OpenHemsOverview extends HTMLElement {
     this.menu = this.shadowRoot.querySelector("ha-menu-button");
     this.navigation = this.shadowRoot.querySelector(".header-actions button");
     this.navigation.addEventListener("click", () => this.switchPage());
+    this.infoDialog = this.shadowRoot.querySelector(".info-dialog");
+    this.infoClose = this.infoDialog.querySelector("button");
+    this.infoClose.addEventListener("click", () => this.infoDialog.close());
+    this.infoDialog.addEventListener("click", event => {
+      if (event.target === this.infoDialog) this.infoDialog.close();
+    });
+    this.infoDialog.addEventListener("close", () => {
+      this.restoreFocus(this.infoSource);
+      this.infoSource = undefined;
+    });
     this.strings = de;
     this.language = "de-CH";
     this.groupChoices = new Map();
@@ -563,6 +708,7 @@ class OpenHemsOverview extends HTMLElement {
   disconnectedCallback() {
     clearInterval(this.timer);
     this.timer = undefined;
+    this.infoDialog.close();
   }
 
   start() {
@@ -639,11 +785,40 @@ class OpenHemsOverview extends HTMLElement {
     return new Intl.NumberFormat(this.language, {style: "percent", maximumFractionDigits: 1}).format(value / 100);
   }
 
-  metric(label, value, detail) {
+  withInfo(card, entry, key, title = this.strings[key]) {
+    const t = this.strings;
+    const button = element("button", null, "info-button");
+    button.type = "button";
+    button.setAttribute("aria-label", t.infoLabel + " " + title);
+    button.setAttribute("aria-haspopup", "dialog");
+    button.dataset.focusKey = JSON.stringify([entry, "info", key]);
+    const symbol = element("span", "i", "info-symbol");
+    symbol.setAttribute("aria-hidden", "true");
+    button.append(symbol);
+    button.addEventListener("click", () => {
+      this.infoSource = button.dataset.focusKey;
+      this.infoDialog.querySelector("#info-title").textContent = title;
+      this.infoDialog.querySelector("#info-text").textContent = t.help[key] || t.help.group;
+      this.infoClose.textContent = t.infoClose;
+      this.infoDialog.showModal();
+    });
+    card.classList.add("with-info");
+    card.append(button);
+    return card;
+  }
+
+  metric(entry, key, value, detail) {
     const node = element("div", null, "metric");
-    node.append(element("small", label), element("strong", value));
+    node.append(element("small", this.strings[key]), element("strong", value));
     if (detail) node.append(element("small", detail, "metric-detail"));
-    return node;
+    return this.withInfo(node, entry, key);
+  }
+
+  restoreFocus(key) {
+    if (!key) return;
+    const target = [...this.content.querySelectorAll("[data-focus-key]")]
+      .find(item => item.dataset.focusKey === key);
+    target?.focus({preventScroll: true});
   }
 
   render() {
@@ -667,11 +842,7 @@ class OpenHemsOverview extends HTMLElement {
       return;
     }
     this.content.replaceChildren(...this.entries.map(entry => this.renderInstallation(entry)));
-    if (focusedKey) {
-      const target = [...this.content.querySelectorAll("[data-focus-key]")]
-        .find(item => item.dataset.focusKey === focusedKey);
-      target?.focus({preventScroll: true});
-    }
+    this.restoreFocus(focusedKey);
   }
 
   section(title, ...content) {
@@ -686,9 +857,9 @@ class OpenHemsOverview extends HTMLElement {
     return watts < 0 ? t.gridExport : watts > 0 ? t.gridImport : t.noGridFlow;
   }
 
-  renderActiveRules(rules) {
+  renderActiveRules(entry, rules) {
     const t = this.strings;
-    const card = element("section", null, "metric active-rules");
+    const card = this.withInfo(element("section", null, "metric active-rules"), entry, "activeRules");
     card.append(element("h2", t.activeRules));
     if (!rules.length) {
       card.append(element("p", t.noActiveRules, "quiet"));
@@ -712,7 +883,7 @@ class OpenHemsOverview extends HTMLElement {
     return card;
   }
 
-  renderPower(summary) {
+  renderPower(entry, summary) {
     const t = this.strings;
     const {pv_power, pv_source_count, house_load, grid_power, battery_power, battery_soc} = summary;
     const batteryDetail = battery_power < 0 ? `${t.chargingWith} ${this.power(-battery_power)}`
@@ -720,15 +891,15 @@ class OpenHemsOverview extends HTMLElement {
         : battery_power === 0 ? t.batteryIdle : null;
     const metrics = element("div", null, "metrics");
     metrics.append(
-      this.metric(t.pvGeneration, this.power(pv_power), pv_source_count > 1 ? `${pv_source_count} ${t.pvSources}` : null),
-      this.metric(t.houseLoad, this.power(house_load), house_load != null ? t.calculated : null),
-      this.metric(t.battery, this.percent(battery_soc), batteryDetail),
-      this.metric(t.grid, this.power(typeof grid_power === "number" ? Math.abs(grid_power) : null), this.gridDirection(grid_power)),
+      this.metric(entry, "pvGeneration", this.power(pv_power), pv_source_count > 1 ? `${pv_source_count} ${t.pvSources}` : null),
+      this.metric(entry, "houseLoad", this.power(house_load), house_load != null ? t.calculated : null),
+      this.metric(entry, "battery", this.percent(battery_soc), batteryDetail),
+      this.metric(entry, "grid", this.power(typeof grid_power === "number" ? Math.abs(grid_power) : null), this.gridDirection(grid_power)),
     );
     return this.section(t.livePower, metrics);
   }
 
-  renderForecast({today, tomorrow}) {
+  renderForecast(entry, {today, tomorrow}) {
     const t = this.strings;
     const formatter = new Intl.NumberFormat(this.language, {maximumFractionDigits: 2});
     const energy = value => typeof value === "number"
@@ -736,13 +907,13 @@ class OpenHemsOverview extends HTMLElement {
       : t.unavailable;
     const metrics = element("div", null, "metrics forecast-metrics");
     metrics.append(
-      this.metric(t.forecastToday, energy(today)),
-      this.metric(t.forecastTomorrow, energy(tomorrow)),
+      this.metric(entry, "forecastToday", energy(today)),
+      this.metric(entry, "forecastTomorrow", energy(tomorrow)),
     );
     return this.section(t.pvForecast, metrics);
   }
 
-  renderReserve(summary) {
+  renderReserve(entry, summary) {
     const t = this.strings;
     const card = element("div", null, "metric");
     const label = element("div", null, "reserve-label");
@@ -769,7 +940,7 @@ class OpenHemsOverview extends HTMLElement {
       phases.append(node);
     }
     card.append(label, phases);
-    return card;
+    return this.withInfo(card, entry, "phaseReserve");
   }
 
   formulaResult(row) {
@@ -828,10 +999,10 @@ class OpenHemsOverview extends HTMLElement {
     const energy = value => typeof value === "number" ? kwh.format(value) + " kWh" : "–";
     const metrics = element("div", null, "metrics");
     metrics.append(
-      this.metric(t.costNet, money(period.cost)),
-      this.metric(t.costPv, money(period.pv_saving)),
-      this.metric(t.costShift, money(period.shift_saving)),
-      this.metric(t.costTotal, money(period.total_saving)),
+      this.metric(entry, "costNet", money(period.cost)),
+      this.metric(entry, "costPv", money(period.pv_saving)),
+      this.metric(entry, "costShift", money(period.shift_saving)),
+      this.metric(entry, "costTotal", money(period.total_saving)),
     );
     card.append(metrics);
     if (period.imported != null) {
@@ -874,7 +1045,7 @@ class OpenHemsOverview extends HTMLElement {
       events.append(list);
     }
     card.append(events);
-    return card;
+    return this.withInfo(card, entry, "energyCosts");
   }
 
   renderInstallation({ entry, title, groups, group_names = {}, notices, active_rules, energy_costs, pv_forecast, summary }) {
@@ -897,7 +1068,7 @@ class OpenHemsOverview extends HTMLElement {
     const order = new Set(["mains", "pv", "battery_cycle", "wallbox", "tariff", ...Object.keys(group_names), ...Object.keys(rowsByGroup)]);
     const categories = [];
     const consumers = [];
-    const serviceEntrance = summary.mains ? [this.renderReserve(summary)] : [];
+    const serviceEntrance = summary.mains ? [this.renderReserve(entry, summary)] : [];
     const issues = [];
     for (const id of order) {
       const rows = rowsByGroup[id];
@@ -905,9 +1076,13 @@ class OpenHemsOverview extends HTMLElement {
       const key = JSON.stringify([entry, id]);
       const groupTitle = titles[id] || id;
       const category = this.renderGroup(key, groupTitle, rows, this.categoryStatus(id, rows, summary));
-      if (id === "mains") serviceEntrance.push(category);
-      else if (id === "wallbox" || id === "loads") consumers.push(category);
-      else categories.push(category);
+      const card = element("div", null, "group-card");
+      card.toggleAttribute("data-issue", category.hasAttribute("data-issue"));
+      card.append(category);
+      this.withInfo(card, entry, id, groupTitle);
+      if (id === "mains") serviceEntrance.push(card);
+      else if (id === "wallbox" || id === "loads") consumers.push(card);
+      else categories.push(card);
       rows.forEach((row, index) => {
         const reason = faultReason(row);
         if (!reason) return;
@@ -915,11 +1090,11 @@ class OpenHemsOverview extends HTMLElement {
         issues.push({reason, name, groupTitle, category, index});
       });
     }
-    installation.append(this.renderHealth(issues, notices));
-    if (active_rules) installation.append(this.renderActiveRules(active_rules));
+    installation.append(this.renderHealth(entry, issues, notices));
+    if (active_rules) installation.append(this.renderActiveRules(entry, active_rules));
     if (energy_costs) installation.append(this.renderEnergyCosts(entry, energy_costs));
-    installation.append(this.renderPower(summary));
-    if (pv_forecast) installation.append(this.renderForecast(pv_forecast));
+    installation.append(this.renderPower(entry, summary));
+    if (pv_forecast) installation.append(this.renderForecast(entry, pv_forecast));
     if (serviceEntrance.length) installation.append(this.section(t.serviceEntrance, ...serviceEntrance));
     if (consumers.length) installation.append(this.section(t.consumers, ...consumers));
     if (categories.length) {
@@ -931,12 +1106,12 @@ class OpenHemsOverview extends HTMLElement {
     return installation;
   }
 
-  renderHealth(issues, notices) {
+  renderHealth(entry, issues, notices) {
     const t = this.strings;
     const shownNotices = notices.filter(notice => !issues.some(issue =>
       issue.reason === notice || (notice === "overload" && issue.reason === "phase_overload")));
     const faults = issues.length + shownNotices.length;
-    const health = element("div", null, faults ? "health alert" : "health");
+    const health = this.withInfo(element("div", null, faults ? "health alert" : "health"), entry, "health");
     const label = faults === 0 ? t.allOK : faults === 1 ? t.oneIssue : `${faults} ${t.issues}`;
     const count = element("strong", label, faults ? "warning" : "positive");
     count.setAttribute("role", "status");

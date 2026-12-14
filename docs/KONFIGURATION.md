@@ -23,6 +23,8 @@ Unter **Messungen**, **Eingänge** und **Ausgänge** kannst du eine bereits verw
 
 Die **Systemübersicht** zeigt zuerst die Auffälligkeiten. Mit **Details anzeigen** gelangst du direkt zur betroffenen Zeile. Die Kachel **Aktive Regeln** zeigt die laufenden Geräteabläufe, die für Lasten wirksamen Regeln, sperrende Eingangsfreigaben und die Batterie-Regeln. Darunter stehen PV-Erzeugung, berechneter Hausverbrauch, Ladezustand und Batterieleistung sowie Netzbezug oder Einspeisung. Bei konfigurierten Phasenmessungen folgt die Stromreserve pro Aussenleiter.
 
+Über das **Info-Symbol** oben rechts auf einer Kachel öffnest du eine kurze Erklärung zu den angezeigten Werten.
+
 Unter **Geräte und Messungen** siehst du die Kategorien mit Kurzstatus. Auffällige Kategorien starten aufgeklappt. Tippe auf einen Titel, um die Kategorie ein- oder auszuklappen. Deine Auswahl bleibt beim Aktualisieren der Messwerte erhalten.
 
 Unter **Messungen → PV-Erzeugung** kannst du mehrere Leistungssensoren hinzufügen, zum Beispiel die DC-Leistung von MPPT 1 und MPPT 2. Wähle je Messpfad entweder den Gesamtwert oder seine einzelnen Eingänge, damit deren Leistung einmal gezählt wird. Open HEMS zeigt die Quellen und ihre Summe in der Übersicht und nutzt sie für die Energiebilanz und die PV-Freigabe der Batterie. Die Summe ist verfügbar, sobald alle ausgewählten Quellen gültige aktuelle Werte melden. Eine bestehende Einzelquelle steht bereits in der Liste.
