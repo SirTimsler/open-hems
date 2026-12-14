@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.16.10
+
+- Systemübersicht mit Stromreserve am Hausanschluss, aktueller Leistung, aktiven Regeln und Energiekosten in dieser Reihenfolge anzeigen.
+- PV-Kategorie einklappbar machen und den gemessenen Tagesertrag aus den PV-Zählern des Home-Assistant-Energie-Dashboards ergänzen.
+
 ## 0.16.9
 
 - Ersteinrichtung auf Energiemessungen beschränken. PV-Prognosen und Verbraucherregeln werden anschliessend in Open HEMS eingerichtet.

@@ -695,6 +695,7 @@ def overview_snapshot(
         ),
         "summary": {
             "pv_power": pv,
+            "pv_yield_today": data.get("pv_yield_today"),
             "pv_source_count": len(sources),
             "house_load": house_load
             if house_load is not None and house_load >= 0

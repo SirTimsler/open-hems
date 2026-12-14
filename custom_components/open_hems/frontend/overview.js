@@ -5,6 +5,8 @@ const de = {
     health: "Hier siehst du fehlende oder veraltete Messwerte, Probleme bei der Steuerung und weitere Auffälligkeiten. Über «Details anzeigen» gelangst du zum betroffenen Punkt.",
     activeRules: "Hier stehen Regeln, die gerade eine Last oder die Batterie steuern, sowie Eingänge, die eine Freigabe sperren.",
     pvGeneration: "Aktuelle Leistung deiner Solaranlage. Wenn mehrere PV-Quellen zugeordnet sind, addiert Open HEMS ihre Leistung.",
+    pvSystem: "Zeigt die aktuelle PV-Leistung, den gemessenen Tagesertrag und die Ertragsprognosen.",
+    pvYieldToday: "Gemessener Ertrag seit Mitternacht aus den PV-Zählern im Energie-Dashboard von Home Assistant. Der Wert basiert auf den Fünf-Minuten-Daten des Recorders.",
     houseLoad: "So viel elektrische Leistung verbraucht dein Haushalt gerade. Open HEMS berechnet den Wert aus PV-Leistung, Netzfluss und gegebenenfalls Batterieleistung.",
     battery: "Die Prozentzahl zeigt den Ladezustand. Die Leistung darunter zeigt, wie stark die Batterie gerade lädt oder entlädt.",
     grid: "Zeigt, wie viel Leistung du gerade aus dem Stromnetz beziehst oder ins Netz einspeist.",
@@ -65,6 +67,7 @@ const de = {
   cost_meters: "Energiezähler für Kosten", cost_import_energy: "Bezugszähler", cost_export_energy: "Einspeisezähler",
   cost_house_energy: "Hausverbrauchszähler", cost_load_energy: "Energiezähler der Last",
   pv: "PV-Messpunkte", pvSystem: "PV-Anlage", battery: "Batterie", livePower: "Leistung jetzt",
+  pvYieldToday: "PV-Ertrag gesamt heute",
   houseLoad: "Hausverbrauch", grid: "Netz", pvGeneration: "Gesamtleistung jetzt",
   gridImport: "Bezug", gridExport: "Einspeisung", noGridFlow: "Kein Netzfluss",
   chargingWith: "Lädt mit", dischargingWith: "Entlädt mit", batteryIdle: "Batterie ruht",
@@ -166,6 +169,8 @@ const en = {
     health: "Shows missing or stale measurements, control problems and other issues. Choose Show details to jump to the affected point.",
     activeRules: "Shows rules currently controlling a load or the battery, and inputs currently blocking permission.",
     pvGeneration: "Current power from your solar system. Open HEMS adds the power of all assigned PV sources.",
+    pvSystem: "Shows current solar power, measured energy for today and the production forecasts.",
+    pvYieldToday: "Measured energy since midnight from the solar meters in the Home Assistant Energy dashboard, based on five-minute Recorder data.",
     houseLoad: "Current household power consumption. Open HEMS calculates it from solar production, grid flow and battery power where available.",
     battery: "The percentage is the state of charge. The power below it shows how fast the battery is charging or discharging.",
     grid: "Shows how much power you are currently drawing from the grid or feeding into it.",
@@ -226,6 +231,7 @@ const en = {
   cost_meters: "Energy cost meters", cost_import_energy: "Import meter", cost_export_energy: "Export meter",
   cost_house_energy: "Household energy meter", cost_load_energy: "Load energy meter",
   pv: "PV measurements", pvSystem: "PV system", battery: "Battery", livePower: "Power now",
+  pvYieldToday: "Total PV energy today",
   houseLoad: "Home consumption", grid: "Grid", pvGeneration: "Total power now",
   gridImport: "Import", gridExport: "Export", noGridFlow: "No grid flow",
   chargingWith: "Charging at", dischargingWith: "Discharging at", batteryIdle: "Battery idle",
@@ -515,6 +521,7 @@ template.innerHTML = `
     .overview-section { margin-top: 18px; }
     .overview-section h2 { margin-bottom: 8px; }
     .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .pv-metrics { padding: 0 12px 12px; }
     .three-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .metric {
       background: var(--hems-surface);
@@ -899,19 +906,25 @@ class OpenHemsOverview extends HTMLElement {
     return this.section(t.livePower, metrics);
   }
 
-  renderPv(entry, power, forecast) {
+  renderPv(entry, power, todayYield, forecast) {
     const t = this.strings;
     const formatter = new Intl.NumberFormat(this.language, {maximumFractionDigits: 2});
     const energy = value => typeof value === "number"
       ? this.value(formatter.format(value), "kWh")
       : t.unavailable;
-    const metrics = element("div", null, "metrics three-metrics");
+    const metrics = element("div", null, "metrics pv-metrics");
     metrics.append(
       this.metric(entry, "pvGeneration", power == null ? t.unavailable : this.power(power)),
+      this.metric(entry, "pvYieldToday", energy(todayYield)),
       this.metric(entry, "forecastToday", energy(forecast?.today)),
       this.metric(entry, "forecastTomorrow", energy(forecast?.tomorrow)),
     );
-    return this.section(t.pvSystem, metrics);
+    const key = JSON.stringify([entry, "pvSystem"]);
+    const group = this.groupDisclosure(key, t.pvSystem, this.power(power));
+    group.append(metrics);
+    const card = element("div", null, "group-card");
+    card.append(group);
+    return this.withInfo(card, entry, "pvSystem");
   }
 
   renderReserve(entry, summary) {
@@ -1068,7 +1081,6 @@ class OpenHemsOverview extends HTMLElement {
     const order = new Set(["mains", "pv", "battery_cycle", "wallbox", "tariff", ...Object.keys(group_names), ...Object.keys(rowsByGroup)]);
     const categories = [];
     const consumers = [];
-    const serviceEntrance = summary.mains ? [this.renderReserve(entry, summary)] : [];
     const issues = [];
     for (const id of order) {
       const rows = rowsByGroup[id]?.filter(row =>
@@ -1081,8 +1093,7 @@ class OpenHemsOverview extends HTMLElement {
       card.toggleAttribute("data-issue", category.hasAttribute("data-issue"));
       card.append(category);
       this.withInfo(card, entry, id, groupTitle);
-      if (id === "mains") serviceEntrance.push(card);
-      else if (id === "wallbox" || id === "loads") consumers.push(card);
+      if (id === "wallbox" || id === "loads") consumers.push(card);
       else categories.push(card);
       rows.forEach((row, index) => {
         const reason = faultReason(row);
@@ -1092,17 +1103,16 @@ class OpenHemsOverview extends HTMLElement {
       });
     }
     installation.append(this.renderHealth(entry, issues, notices));
+    if (summary.mains) installation.append(this.section(t.serviceEntrance, this.renderReserve(entry, summary)));
+    installation.append(this.renderPower(entry, summary));
     if (active_rules) installation.append(this.renderActiveRules(entry, active_rules));
     if (energy_costs) installation.append(this.renderEnergyCosts(entry, energy_costs));
-    installation.append(this.renderPv(entry, summary.pv_power, pv_forecast), this.renderPower(entry, summary));
-    if (serviceEntrance.length) installation.append(this.section(t.serviceEntrance, ...serviceEntrance));
     if (consumers.length) installation.append(this.section(t.consumers, ...consumers));
-    if (categories.length) {
-      const list = element("div");
-      list.append(...categories.filter(category => category.hasAttribute("data-issue")),
-        ...categories.filter(category => !category.hasAttribute("data-issue")));
-      installation.append(this.section(t.categories, list));
-    }
+    const list = element("div");
+    list.append(this.renderPv(entry, summary.pv_power, summary.pv_yield_today, pv_forecast),
+      ...categories.filter(category => category.hasAttribute("data-issue")),
+      ...categories.filter(category => !category.hasAttribute("data-issue")));
+    installation.append(this.section(t.categories, list));
     return installation;
   }
 
@@ -1140,10 +1150,9 @@ class OpenHemsOverview extends HTMLElement {
     return health;
   }
 
-  renderGroup(key, title, rows, detail) {
+  groupDisclosure(key, title, detail, faults = 0) {
     const t = this.strings;
     const group = element("details", null, "group");
-    const faults = rows.filter(faultReason).length;
     group.dataset.groupKey = key;
     group.toggleAttribute("data-issue", faults > 0);
     group.open = this.groupChoices.get(key) ?? (faults > 0);
@@ -1155,6 +1164,13 @@ class OpenHemsOverview extends HTMLElement {
     } else if (detail) {
       summary.append(element("span", detail, "group-detail quiet"));
     }
+    group.append(summary);
+    return group;
+  }
+
+  renderGroup(key, title, rows, detail) {
+    const t = this.strings;
+    const group = this.groupDisclosure(key, title, detail, rows.filter(faultReason).length);
     const table = element("table");
     table.setAttribute("aria-label", title);
     const head = element("thead");
@@ -1243,7 +1259,7 @@ class OpenHemsOverview extends HTMLElement {
     }
     if (rows.some(row => row.role !== "formula")) table.append(head);
     table.append(body);
-    group.append(summary, table);
+    group.append(table);
     return group;
   }
 }
