@@ -65,12 +65,12 @@ SENSORS = (
         device_class=SensorDeviceClass.BATTERY,
         state_class=SensorStateClass.MEASUREMENT,
     ),
-    SensorEntityDescription(
-        key="washing_machine_window_progress",
-        name="Washing machine PV window progress",
-        native_unit_of_measurement=PERCENTAGE,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
+)
+_WASHER_PROGRESS = SensorEntityDescription(
+    key="washing_machine_window_progress",
+    name="Washing machine PV window progress",
+    native_unit_of_measurement=PERCENTAGE,
+    state_class=SensorStateClass.MEASUREMENT,
 )
 _GRID_SENSORS = tuple(
     SensorEntityDescription(
@@ -130,6 +130,8 @@ async def async_setup_entry(
 ) -> None:
     coordinator = hass.data[DOMAIN][entry.entry_id]
     descriptions = list(SENSORS)
+    if coordinator.has_legacy_washer_advisory:
+        descriptions.append(_WASHER_PROGRESS)
     load = coordinator.load
     if load.phases:
         descriptions.extend(_GRID_SENSORS)

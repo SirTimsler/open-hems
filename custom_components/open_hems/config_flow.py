@@ -26,8 +26,6 @@ from .const import (
     CONF_WASHER_MIN_WINDOW,
     CONF_WASHER_POWER,
     DEFAULT_EXPORT_LIMIT,
-    DEFAULT_WASHER_MIN_WINDOW,
-    DEFAULT_WASHER_POWER,
     DOMAIN,
 )
 from .load_management import (
@@ -72,33 +70,32 @@ def _number_selector(
     )
 
 
-_SCHEMA = vol.Schema(
+_SETUP_SCHEMA = vol.Schema(
     {
         vol.Optional(CONF_PV_POWER): _PV_SENSORS,
         vol.Optional(CONF_GRID_POWER): _SENSOR,
         vol.Optional(CONF_BATTERY_POWER): _SENSOR,
         vol.Optional(CONF_BATTERY_SOC): _SENSOR,
-        vol.Optional(CONF_FORECAST_POWER): _SENSOR,
-        vol.Optional(CONF_FORECAST_REMAINING): _SENSOR,
         vol.Required(CONF_GRID_SIGN, default=True): bool,
         vol.Required(CONF_BATTERY_SIGN, default=True): bool,
         vol.Required(CONF_EXPORT_LIMIT, default=DEFAULT_EXPORT_LIMIT): _number_selector(
             0, 30000, 100, "W"
         ),
-        vol.Required(CONF_WASHER_POWER, default=DEFAULT_WASHER_POWER): _number_selector(
-            100, 10000, 100, "W"
-        ),
-        vol.Required(
-            CONF_WASHER_MIN_WINDOW, default=DEFAULT_WASHER_MIN_WINDOW
-        ): _number_selector(5, 240, 5, "min"),
-        vol.Required(CONF_NOTIFY_ENABLED, default=True): bool,
     }
 )
 
-# Existing sidebar clients and saved entries can still submit one source.
-PANEL_CORE_SCHEMA = _SCHEMA.extend(
-    {vol.Optional(CONF_PV_POWER): vol.Any(_PV_SENSORS, _SENSOR)}
+# Validate legacy settings on sidebar saves and imports without creating defaults.
+PANEL_CORE_SCHEMA = _SETUP_SCHEMA.extend(
+    {
+        vol.Optional(CONF_PV_POWER): vol.Any(_PV_SENSORS, _SENSOR),
+        vol.Optional(CONF_FORECAST_POWER): _SENSOR,
+        vol.Optional(CONF_FORECAST_REMAINING): _SENSOR,
+        vol.Optional(CONF_WASHER_POWER): _number_selector(100, 10000, 100, "W"),
+        vol.Optional(CONF_WASHER_MIN_WINDOW): _number_selector(5, 240, 5, "min"),
+        vol.Optional(CONF_NOTIFY_ENABLED): bool,
+    }
 )
+_SETUP_FIELDS = frozenset(key.schema for key in _SETUP_SCHEMA.schema)
 
 
 def pv_sources_error(
@@ -193,7 +190,9 @@ class OpenHemsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return self.async_create_entry(title="Open HEMS", data=user_input)
         return self.async_show_form(
             step_id="user",
-            data_schema=self.add_suggested_values_to_schema(_SCHEMA, user_input or {}),
+            data_schema=self.add_suggested_values_to_schema(
+                _SETUP_SCHEMA, user_input or {}
+            ),
             errors=errors,
         )
 
@@ -211,10 +210,18 @@ class OpenHemsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors[CONF_PV_POWER] = error
                 suggested = user_input
             else:
-                return self.async_update_reload_and_abort(entry, data=user_input)
+                # Fields managed outside this form keep their stored values.
+                retained = {
+                    key: value
+                    for key, value in entry.data.items()
+                    if key not in _SETUP_FIELDS
+                }
+                return self.async_update_reload_and_abort(
+                    entry, data={**retained, **user_input}
+                )
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=self.add_suggested_values_to_schema(_SCHEMA, suggested),
+            data_schema=self.add_suggested_values_to_schema(_SETUP_SCHEMA, suggested),
             errors=errors,
         )
 

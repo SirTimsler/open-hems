@@ -4,38 +4,28 @@
     "step": {
       "user": {
         "title": "Open HEMS einrichten",
-        "description": "Wähle bestehende Home-Assistant-Entitäten für Energie und Prognosen. Weitere Prognosequellen kannst du unter Open HEMS → Konfiguration → PV-Prognosen hinzufügen.",
+        "description": "Ordne die vorhandenen Entitäten für PV-, Netz- und Batteriemessung zu. PV-Prognosen und Verbraucherregeln richtest du später in der Open-HEMS-Konfiguration ein.",
         "data": {
           "pv_power_entity": "PV-Leistung je Erzeuger (W oder kW)",
           "grid_power_entity": "Netzleistung",
           "battery_power_entity": "Batterieleistung (für die Überschussrechnung bei Anlagen mit Batterie erforderlich)",
           "battery_soc_entity": "Batterie-Ladezustand (optional)",
-          "forecast_power_entity": "PV-Leistungsprognose jetzt (optional)",
-          "forecast_remaining_entity": "Prognostizierter PV-Ertrag für den Rest des Tages (optional)",
           "grid_positive_is_import": "Positive Netzleistung bedeutet Netzbezug",
           "battery_positive_is_discharge": "Positive Batterieleistung bedeutet Entladen",
-          "export_limit_w": "Einspeiselimit (0 falls ungenutzt)",
-          "washer_power_w": "Benötigte Leistung der Waschmaschine",
-          "washer_min_window_min": "Mindestdauer des gemessenen PV-Überschusses für die Waschmaschine",
-          "notify_enabled": "Home-Assistant-Benachrichtigung für die Waschmaschine"
+          "export_limit_w": "Einspeiselimit (0 falls ungenutzt)"
         }
       },
       "reconfigure": {
         "title": "Open HEMS neu konfigurieren",
-        "description": "Wähle bestehende Home-Assistant-Entitäten für Energie und Prognosen. Weitere Prognosequellen kannst du unter Open HEMS → Konfiguration → PV-Prognosen hinzufügen.",
+        "description": "Ordne die vorhandenen Entitäten für PV-, Netz- und Batteriemessung zu. PV-Prognosen und Verbraucherregeln richtest du später in der Open-HEMS-Konfiguration ein.",
         "data": {
           "pv_power_entity": "PV-Leistung je Erzeuger (W oder kW)",
           "grid_power_entity": "Netzleistung",
           "battery_power_entity": "Batterieleistung (für die Überschussrechnung bei Anlagen mit Batterie erforderlich)",
           "battery_soc_entity": "Batterie-Ladezustand (optional)",
-          "forecast_power_entity": "PV-Leistungsprognose jetzt (optional)",
-          "forecast_remaining_entity": "Prognostizierter PV-Ertrag für den Rest des Tages (optional)",
           "grid_positive_is_import": "Positive Netzleistung bedeutet Netzbezug",
           "battery_positive_is_discharge": "Positive Batterieleistung bedeutet Entladen",
-          "export_limit_w": "Einspeiselimit (0 falls ungenutzt)",
-          "washer_power_w": "Benötigte Leistung der Waschmaschine",
-          "washer_min_window_min": "Mindestdauer des gemessenen PV-Überschusses für die Waschmaschine",
-          "notify_enabled": "Home-Assistant-Benachrichtigung für die Waschmaschine"
+          "export_limit_w": "Einspeiselimit (0 falls ungenutzt)"
         }
       }
     },

@@ -62,7 +62,13 @@ class OpenHemsCoordinator(
             for formula in self.formulas
         }
         self.formula_errors: dict[str, FormulaError] = {}
-        self._washer_window = SustainedCondition()
+        self.has_legacy_washer_advisory = any(
+            key in entry.data
+            for key in (CONF_WASHER_POWER, CONF_WASHER_MIN_WINDOW, CONF_NOTIFY_ENABLED)
+        )
+        self._washer_window = (
+            SustainedCondition() if self.has_legacy_washer_advisory else None
+        )
         self._washer_recommended = False
         self._notification_initialized = False
         self._notification_id = f"{DOMAIN}_washing_machine_{entry.entry_id}"
@@ -74,7 +80,8 @@ class OpenHemsCoordinator(
             await self.load.vse.async_setup()
 
     def dismiss_notification(self) -> None:
-        persistent_notification.async_dismiss(self.hass, self._notification_id)
+        if self.has_legacy_washer_advisory:
+            persistent_notification.async_dismiss(self.hass, self._notification_id)
 
     def _update_advisory(
         self,
@@ -119,7 +126,6 @@ class OpenHemsCoordinator(
         forecast = await self.forecast.update(dt_util.utcnow())
         load_data = await self.load.async_update(dt_util.utcnow())
         now = dt_util.utcnow()
-        sample_time = monotonic()
         pv, grid, battery, soc = energy_readings(self.hass, config, now)
 
         balance = energy_balance(
@@ -133,18 +139,19 @@ class OpenHemsCoordinator(
             export_limit=float(config.get(CONF_EXPORT_LIMIT, DEFAULT_EXPORT_LIMIT)),
         )
 
-        surplus = balance["measured_pv_surplus"]
-        max_gap = DEFAULT_UPDATE_INTERVAL * 3
-        washer_progress = self._washer_window.progress(
-            surplus is not None
-            and surplus >= config.get(CONF_WASHER_POWER, DEFAULT_WASHER_POWER),
-            sample_time,
-            config.get(CONF_WASHER_MIN_WINDOW, DEFAULT_WASHER_MIN_WINDOW) * 60,
-            max_gap,
-        )
-        recommended = washer_progress >= 1.0
-
-        self._update_advisory(recommended, surplus, forecast["power"])
+        washer_progress: float | None = None
+        recommended: bool | None = None
+        if self._washer_window is not None:
+            surplus = balance["measured_pv_surplus"]
+            washer_progress = self._washer_window.progress(
+                surplus is not None
+                and surplus >= config.get(CONF_WASHER_POWER, DEFAULT_WASHER_POWER),
+                monotonic(),
+                config.get(CONF_WASHER_MIN_WINDOW, DEFAULT_WASHER_MIN_WINDOW) * 60,
+                DEFAULT_UPDATE_INTERVAL * 3,
+            )
+            recommended = washer_progress >= 1.0
+            self._update_advisory(recommended, surplus, forecast["power"])
         formula_values = {}
         self.formula_errors.clear()
         for formula_id, instructions in self._formula_instructions.items():

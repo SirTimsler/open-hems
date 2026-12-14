@@ -924,6 +924,7 @@ export class OpenHemsSettings extends HTMLElement {
 
   points(kind) {
     const core = this.config.data;
+    const legacyWasherFields = ["washer_power_w", "washer_min_window_min", "notify_enabled"];
     const domainMap = {measurement: ["sensor"], input: ["sensor", "binary_sensor", "input_boolean", "switch", "number", "select"], output: ["switch", "number", "select", "button"]};
     const existing = kind === "measurement" ? [this.box("PV-Erzeugung",
       el("p", "Wähle je PV-Erzeuger oder MPPT einen Leistungssensor in W oder kW. Open HEMS summiert die Beiträge."),
@@ -931,10 +932,15 @@ export class OpenHemsSettings extends HTMLElement {
     ), this.box("Energiemessung", this.fields(
       ...energyKeys.map(key => this.field(labels[key], core, key, "entity")),
       ...["grid_positive_is_import", "battery_positive_is_discharge"].map(key => this.field(labels[key], core, key, "checkbox", {default: true})),
-    ), this.advanced("PV- und Waschmaschinen-Einstellungen", this.fields(
-      ...["export_limit_w", "washer_power_w", "washer_min_window_min"].map(key => this.field(labels[key], core, key, "number")),
-      this.field(labels.notify_enabled, core, "notify_enabled", "checkbox", {default: true}),
-    )))] : kind === "input" ? [el("p", "Ordne Eingänge zu und wähle bei binären Signalen die Kontaktart.")] : [el("p", "Ordne Schaltern, Sollwerten, Betriebsarten und Tasten Namen und Gerätegruppen zu. Unter Regeln kannst du diese Entitäten direkt ansteuern.")];
+      this.field(labels.export_limit_w, core, "export_limit_w", "number"),
+    ))] : kind === "input" ? [el("p", "Ordne Eingänge zu und wähle bei binären Signalen die Kontaktart.")] : [el("p", "Ordne Schaltern, Sollwerten, Betriebsarten und Tasten Namen und Gerätegruppen zu. Unter Regeln kannst du diese Entitäten direkt ansteuern.")];
+    if (kind === "measurement" && legacyWasherFields.some(key => Object.hasOwn(core, key))) {
+      existing.push(this.advanced("Bestehende Waschmaschinen-Empfehlung", this.fields(
+        this.field(labels.washer_power_w, core, "washer_power_w", "number", {default: 2000}),
+        this.field(labels.washer_min_window_min, core, "washer_min_window_min", "number", {default: 30}),
+        this.field(labels.notify_enabled, core, "notify_enabled", "checkbox", {default: true}),
+      )));
+    }
     const extras = [];
     for (const item of this.work.points.filter(item => item.kind === kind)) {
       const contact = kind === "input" &&
