@@ -42,6 +42,7 @@ from custom_components.open_hems.settings import (
     websocket_export,
     websocket_get,
     websocket_import,
+    websocket_preview,
     websocket_save,
     websocket_vse_status,
     websocket_vse_test,
@@ -236,6 +237,81 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         entry = result["result"]
         self.assertEqual(entry.state, ConfigEntryState.LOADED)
         return entry
+
+    async def test_live_rule_checks_evaluate_incomplete_drafts_without_saving(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        saved = _snapshot(entry)
+        draft = _snapshot(entry)
+        work = draft["options"].setdefault("workspace", {})
+        work.update(
+            tariff_mode="weekly",
+            weekly=[
+                {"day": day, "start": "00:00", "end": "24:00", "price": 0.2}
+                for day in range(7)
+            ],
+            points=[
+                {
+                    "id": "enable",
+                    "name": "Freigabe",
+                    "kind": "input",
+                    "entity": "binary_sensor.test_lock",
+                    "active_on": False,
+                }
+            ],
+        )
+        pv = {"source": "entity", "entity": "sensor.test_pv", "op": "ge", "value": 3}
+        higher = {**pv, "value": 5}
+        group = {"source": "group", "logic": "any", "conditions": [pv, higher]}
+        permission = {
+            "source": "permission",
+            "entity": "binary_sensor.test_lock",
+            "state": "off",
+        }
+        work["rules"] = [
+            {
+                "id": "draft",
+                "name": "",
+                "action": "on",
+                "enabled": False,
+                "conditions": [group],
+            }
+        ]
+        msg = {
+            "id": 1,
+            "entry": entry.entry_id,
+            "confirmations": [],
+            "configuration": {key: draft[key] for key in ("data", "options")},
+            "condition_checks": [
+                pv,
+                higher,
+                group,
+                {**pv, "value": ""},
+                {**pv, "entity": "sensor.missing"},
+                {"source": "price", "op": "eq", "value": 0.2},
+                permission,
+            ],
+        }
+        connection = MagicMock()
+        check = unwrap(websocket_preview)
+        check(self.hass, connection, msg)
+        result = connection.send_result.call_args.args[1]
+        self.assertEqual(
+            result["conditions"], [True, False, True, None, None, True, True]
+        )
+        self.assertTrue(result["error"])
+
+        self.hass.states.async_set("sensor.test_pv", 2, {"unit_of_measurement": "kW"})
+        self.hass.states.async_set("binary_sensor.test_lock", "unavailable")
+        work["rules"] = []
+        check(self.hass, connection, msg)
+        result = connection.send_result.call_args.args[1]
+        self.assertEqual(
+            result["conditions"], [False, False, False, None, None, True, None]
+        )
+        self.assertIsNone(result["error"])
+        self.assertEqual(_snapshot(entry), saved)
+        connection.send_error.assert_not_called()
 
     async def test_vse_uses_the_settings_entry_and_updates_the_tariff_entity(self):
         source_path = Path(__file__).parent / "fixtures" / "tbw_wilstrom_basis.json"

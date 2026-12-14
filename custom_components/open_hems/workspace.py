@@ -820,21 +820,24 @@ def with_input_polarities(workspace: dict) -> dict:
     return {**workspace, "input_polarities": polarities}
 
 
+def _permission_state(
+    hass: HomeAssistant, rule: dict, now: datetime, polarities: dict[str, bool]
+) -> str | None:
+    entity = rule["entity"]
+    if max_age := rule.get("max_age"):
+        state = reading(hass, entity, now, timedelta(seconds=max_age))
+    else:
+        state = hass.states.get(entity)
+    return input_state(state.state, polarities.get(entity, True)) if state else None
+
+
 def blocking_permissions(hass: HomeAssistant, config: dict, now: datetime):
     """Yield the configured input rules whose release is missing."""
     polarities = config.get("input_polarities", {})
     for rule in config.get("permissions", ()):
         if not rule["enabled"]:
             continue
-        entity = rule["entity"]
-        if max_age := rule.get("max_age"):
-            state = reading(hass, entity, now, timedelta(seconds=max_age))
-        else:
-            state = hass.states.get(entity)
-        if (
-            state is None
-            or input_state(state.state, polarities.get(entity, True)) != rule["state"]
-        ):
+        if _permission_state(hass, rule, now, polarities) != rule["state"]:
             yield rule
 
 
@@ -906,6 +909,41 @@ def evaluate_conditions(
         for row in rule["conditions"]
     ]
     return _combine_conditions(rule.get("logic", "all"), results)
+
+
+def evaluate_draft_condition(
+    hass: HomeAssistant,
+    config: dict,
+    draft: dict,
+    now: datetime,
+    local: datetime,
+    price: float | None,
+    window: bool | None,
+) -> bool | None:
+    """Check a condition independently of the rest of the draft rule."""
+    try:
+        if draft.get("source") == "permission":
+            rule = _PERMISSION(
+                {
+                    **{key: value for key, value in draft.items() if key != "source"},
+                    "id": "preview",
+                    "name": "Preview",
+                }
+            )
+            state = _permission_state(
+                hass, rule, now, config.get("input_polarities", {})
+            )
+            return state == rule["state"] if state in ("on", "off") else None
+        condition = vol.Any(_CONDITION_GROUP, _CONDITION)(draft)
+        for row in condition.get("conditions", [condition]):
+            if isinstance(row["value"], str) and not row["value"].strip():
+                return None
+            _validate_condition("Bedingung", row)
+    except vol.Invalid:
+        return None
+    return evaluate_conditions(
+        hass, config, {"conditions": [condition]}, now, local, price, window
+    )
 
 
 def _combine_conditions(logic: str, results: list[bool | None]) -> bool | None:

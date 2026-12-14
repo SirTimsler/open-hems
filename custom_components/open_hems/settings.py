@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from asyncio import Lock
 from copy import deepcopy
+from datetime import datetime
 from hashlib import sha256
 from json import dumps
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
 from aiohttp import ClientError
@@ -43,10 +44,15 @@ from .workspace import (
     PHASE_WARNING,
     VSE_SETTINGS,
     WORKSPACE,
+    evaluate_draft_condition,
     valid_tariff_url,
     validate_battery_sources,
     validate_workspace,
+    with_input_polarities,
 )
+
+if TYPE_CHECKING:
+    from .load_controller import LoadController
 
 _SAVE_LOCK = f"{DOMAIN}_settings_lock"
 _READ = "open_hems/settings"
@@ -484,7 +490,49 @@ def websocket_import(
     )
 
 
-@websocket_api.websocket_command({"type": _PREVIEW, **_CONFIG_MESSAGE})
+def _draft_condition_settings(
+    load: LoadController, raw_options: dict, now: datetime, local: datetime
+) -> tuple[dict, float | None, bool | None]:
+    """Extract inputs and tariffs even while a draft rule cannot be saved."""
+    raw = raw_options.get(WORKSPACE, {})
+    if not isinstance(raw, dict):
+        return {}, None, None
+    points = raw.get("points", [])
+    config = with_input_polarities(
+        {
+            "points": [
+                row
+                for row in points
+                if isinstance(row, dict)
+                and isinstance(row.get("entity"), str)
+                and row.get("kind") == "input"
+                and isinstance(row.get("active_on"), bool)
+            ]
+            if isinstance(points, list)
+            else [],
+        }
+    )
+    try:
+        tariff = _OPTIONS_SCHEMA({TARIFF: raw_options.get(TARIFF, {})})[TARIFF]
+        tariff_work = validate_workspace(
+            {key: raw[key] for key in ("tariff_mode", "weekly", "vse") if key in raw},
+            {},
+        )
+    except vol.Invalid:
+        return config, None, None
+    price, window, config["current_tariff_level"] = load.preview_tariff(
+        tariff_work, tariff, now, local
+    )
+    return config, price, window
+
+
+@websocket_api.websocket_command(
+    {
+        "type": _PREVIEW,
+        **_CONFIG_MESSAGE,
+        vol.Optional("condition_checks"): vol.All([dict], vol.Length(max=44000)),
+    }
+)
 @websocket_api.require_admin
 @callback
 def websocket_preview(
@@ -493,16 +541,43 @@ def websocket_preview(
     coordinator = _coordinator(hass, connection, msg)
     if coordinator is None:
         return
+    now = dt_util.utcnow()
+    checks = msg.get("condition_checks")
+    rows, error = [], None
     try:
         _, options = _validated(
             coordinator.entry, msg["configuration"], msg["confirmations"], hass
         )
     except (ValueError, TypeError, KeyError, vol.Invalid) as exc:
-        connection.send_error(msg["id"], "invalid_config", str(exc))
+        if checks is None:
+            connection.send_error(msg["id"], "invalid_config", str(exc))
+            return
+        error = str(exc)
+    else:
+        rows = coordinator.load.preview(options[WORKSPACE], options, now)
+    if checks is None:
+        connection.send_result(msg["id"], rows)
         return
+    local = dt_util.as_local(now)
+    if error is None:
+        config = with_input_polarities(options[WORKSPACE])
+        price, window, config["current_tariff_level"] = coordinator.load.preview_tariff(
+            config, options[TARIFF], now, local
+        )
+    else:
+        config, price, window = _draft_condition_settings(
+            coordinator.load, msg["configuration"]["options"], now, local
+        )
     connection.send_result(
         msg["id"],
-        coordinator.load.preview(options[WORKSPACE], options, dt_util.utcnow()),
+        {
+            "conditions": [
+                evaluate_draft_condition(hass, config, draft, now, local, price, window)
+                for draft in checks
+            ],
+            "rows": rows,
+            "error": error,
+        },
     )
 
 

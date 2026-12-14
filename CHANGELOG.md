@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.7
+
+- Regelbedingungen im Entwurf automatisch mit aktuellen Werten prüfen und farblich markieren.
+
 ## 0.16.6
 
 - Info-Symbole mit kurzen Erklärungen auf den Kacheln der Systemübersicht ergänzen.
