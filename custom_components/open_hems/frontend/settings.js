@@ -266,6 +266,9 @@ const style = `
   p, small { color: var(--hems-muted); }
   fieldset, .card { background: var(--hems-surface); border: 1px solid var(--hems-line); border-radius: var(--hems-radius); margin: 10px 0; padding: 13px; min-inline-size: 0; }
   legend { padding: 0 5px; }
+  .rule-condition[data-result="true"] { border-color: var(--success-color, #39994a); }
+  .rule-condition[data-result="false"] { border-color: var(--error-color, #db4437); }
+  .rule-condition-status { display: block; margin-bottom: 8px; }
   .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 10px; align-items: start; }
   label { display: grid; gap: 5px; min-width: 0; }
   label.check { display: flex; gap: 7px; align-items: flex-start; padding: 7px 0; font-weight: 500; }
@@ -458,6 +461,10 @@ export class OpenHemsSettings extends HTMLElement {
     this.dirty = true;
     if (this.saveButton) this.saveButton.disabled = this.busy;
     this.setMessage("");
+    if (this.rulePreview) {
+      this.rulePreview.revision++;
+      this.scheduleRulePreview();
+    }
   }
 
   payload() {
@@ -764,12 +771,19 @@ export class OpenHemsSettings extends HTMLElement {
     if (current) current.querySelector("input").checked = false;
   }
 
+  connectedCallback() {
+    this.scheduleRulePreview();
+  }
+
   disconnectedCallback() {
     clearInterval(this.vseTimer);
+    clearTimeout(this.rulePreviewTimer);
   }
 
   render() {
     clearInterval(this.vseTimer);
+    clearTimeout(this.rulePreviewTimer);
+    this.rulePreview = null;
     this.cancelRuleDrag?.();
     for (const details of this.content.querySelectorAll("details[data-rule-key]")) {
       if (details.open) this.openRules.add(details.dataset.ruleKey);
@@ -823,6 +837,7 @@ export class OpenHemsSettings extends HTMLElement {
     footer.append(this.saveButton, this.messageNode);
     this.content.append(footer);
     this.setMessage(this.message, this.messageError);
+    this.scheduleRulePreview();
   }
 
   settingsBackup() {
@@ -1080,33 +1095,8 @@ export class OpenHemsSettings extends HTMLElement {
       return [el("p", "Für den neuen Regeleditor muss die aktuelle Open-HEMS-Version laufen. Starte Home Assistant nach der Aktualisierung vollständig neu.")];
     }
     const result = el("div");
-    const preview = this.button("Mit aktuellen Werten prüfen", () => this.preview(result, "open_hems/settings/preview", this.payload(), rows => {
-      if (!rows.length) return [el("p", "Noch keine Regel eingerichtet.")];
-      const states = {on: "Ein", off: "Aus", sequence: "Ablauf starten", blocked: "Wartet", battery_cycle: "Automatischer Wechsel der Betriebsart", battery_mode: "Betriebsart", battery_profile: "Bei «Nur Entladen» wirksam"};
-      return [...rows].sort((a, b) => b.priority - a.priority).map(row => {
-        const preview = el("div");
-        preview.append(el("p", row.name + " · " + (states[row.action] || row.action) + " · " + (reasonLabels[row.reason] || row.reason)));
-        if (row.overridden_by) preview.append(el("small", row.overridden_by));
-        if (row.condition_issues?.length) {
-          const issues = el("ul");
-          issues.append(...row.condition_issues.map(issue => {
-            const entity = this.hass?.states?.[issue.entity]?.attributes?.friendly_name || issue.entity;
-            return el("li", [entity, reasonLabels[issue.reason]].filter(Boolean).join(" · "));
-          }));
-          preview.append(issues);
-        }
-        if (row.battery_target) {
-          const target = row.battery_watts != null ? `${row.battery_target} · ${row.battery_watts} W` : batteryModes.find(([key]) => key === row.battery_target)?.[1] || row.battery_target;
-          preview.append(el("small", target));
-        }
-        for (const [label, steps] of [["Start", row.steps], ["Ende", row.stop_steps]]) {
-          if (!steps?.length) continue;
-          const detail = steps.map(step => deviceActions[step.service][1] + " " + step.entity + (step.value === undefined ? "" : " → " + step.value));
-          preview.append(el("small", label + " · " + detail.join(" → ")));
-        }
-        return preview;
-      });
-    }));
+    result.append(el("p", this.rulePreviewText.checking));
+    this.rulePreview = {result, conditions: [], revision: 0, output: null};
     const rows = this.ruleRows();
     const list = el("div");
     list.append(...rows.map((row, index) => this.ruleCard(rows, row, index, list)));
@@ -1117,8 +1107,104 @@ export class OpenHemsSettings extends HTMLElement {
       this.box("Regel hinzufügen",
         this.field("Aktion der neuen Regel", choice, "kind", ruleTypes),
         this.button("Regel hinzufügen", () => this.addRule(choice.kind))),
-      this.box("Regelvorschau", el("p", "Zeigt die geplante Regelentscheidung und erkannte Sperren. Die Vorschau schaltet keine Last."), preview, result),
+      this.box("Regelvorschau", el("p", this.rulePreviewText.help), result),
     ];
+  }
+
+  get rulePreviewText() {
+    return (this.hass?.language || "de").startsWith("de") ? {
+      true: "Erfüllt", false: "Nicht erfüllt", unknown: "Nicht auswertbar",
+      checking: "Wird geprüft …", unavailable: "Die Regelvorschau ist zurzeit nicht verfügbar.",
+      help: "Prüft Bedingungen und geplante Entscheidungen automatisch mit aktuellen Werten. Die Vorschau schaltet keine Geräte.",
+    } : {
+      true: "Met", false: "Not met", unknown: "Cannot evaluate",
+      checking: "Checking …", unavailable: "The rule preview is currently unavailable.",
+      help: "Checks conditions and planned decisions automatically using current values. The preview does not switch any devices.",
+    };
+  }
+
+  markRuleCondition(box, draft) {
+    const status = el("small", this.rulePreviewText.checking, "rule-condition-status");
+    box.classList.add("rule-condition");
+    box.insertBefore(status, box.children[1] || null);
+    this.rulePreview.conditions.push({box, status, draft});
+    return box;
+  }
+
+  scheduleRulePreview(delay = 250) {
+    clearTimeout(this.rulePreviewTimer);
+    if (this.rulePreview && this.isConnected) {
+      this.rulePreviewTimer = setTimeout(() => this.refreshRulePreview(), delay);
+    }
+  }
+
+  async refreshRulePreview() {
+    const view = this.rulePreview;
+    if (!view || !this.isConnected || this.rulePreviewBusy) return;
+    this.rulePreviewBusy = true;
+    const revision = view.revision;
+    const checks = view.conditions.filter(({box}) => box.closest("details[data-rule-key]")?.open);
+    const current = () => this.isConnected && this.rulePreview === view && view.revision === revision;
+    const setConditions = values => {
+      const labels = this.rulePreviewText;
+      checks.forEach(({box, status}, index) => {
+        const value = values[index];
+        const result = typeof value === "boolean" ? String(value) : "unknown";
+        box.dataset.result = result;
+        status.textContent = labels[result];
+      });
+    };
+    try {
+      const preview = await this.hass.callWS({
+        type: "open_hems/settings/preview",
+        ...this.payload(),
+        condition_checks: checks.map(({draft}) => draft()),
+      });
+      if (!current()) return;
+      setConditions(preview.conditions);
+      const output = JSON.stringify([preview.rows, preview.error]);
+      if (output !== view.output) {
+        view.output = output;
+        const rows = preview.error ? [el("p", preview.error, "error")] : this.rulePreviewRows(preview.rows);
+        view.result.replaceChildren(...rows);
+      }
+    } catch {
+      if (!current()) return;
+      setConditions([]);
+      view.output = null;
+      view.result.replaceChildren(el("p", this.rulePreviewText.unavailable, "error"));
+    } finally {
+      this.rulePreviewBusy = false;
+      this.scheduleRulePreview(current() ? 5000 : 250);
+    }
+  }
+
+  rulePreviewRows(rows) {
+    if (!rows.length) return [el("p", "Noch keine Regel eingerichtet.")];
+    const states = {on: "Ein", off: "Aus", sequence: "Ablauf starten", blocked: "Wartet", battery_cycle: "Automatischer Wechsel der Betriebsart", battery_mode: "Betriebsart", battery_profile: "Bei «Nur Entladen» wirksam"};
+    return [...rows].sort((a, b) => b.priority - a.priority).map(row => {
+      const preview = el("div");
+      preview.append(el("p", row.name + " · " + (states[row.action] || row.action) + " · " + (reasonLabels[row.reason] || row.reason)));
+      if (row.overridden_by) preview.append(el("small", row.overridden_by));
+      if (row.condition_issues?.length) {
+        const issues = el("ul");
+        issues.append(...row.condition_issues.map(issue => {
+          const entity = this.hass?.states?.[issue.entity]?.attributes?.friendly_name || issue.entity;
+          return el("li", [entity, reasonLabels[issue.reason]].filter(Boolean).join(" · "));
+        }));
+        preview.append(issues);
+      }
+      if (row.battery_target) {
+        const target = row.battery_watts != null ? `${row.battery_target} · ${row.battery_watts} W` : batteryModes.find(([key]) => key === row.battery_target)?.[1] || row.battery_target;
+        preview.append(el("small", target));
+      }
+      for (const [label, steps] of [["Start", row.steps], ["Ende", row.stop_steps]]) {
+        if (!steps?.length) continue;
+        const detail = steps.map(step => deviceActions[step.service][1] + " " + step.entity + (step.value === undefined ? "" : " → " + step.value));
+        preview.append(el("small", label + " · " + detail.join(" → ")));
+      }
+      return preview;
+    });
   }
 
   ruleRows() {
@@ -1183,7 +1269,12 @@ export class OpenHemsSettings extends HTMLElement {
     };
     details.append(summary, body);
     build();
-    details.addEventListener("toggle", () => { if (details.isConnected) build(); });
+    details.addEventListener("toggle", () => {
+      if (!details.isConnected || !details.open) return;
+      build();
+      this.rulePreview.revision++;
+      this.scheduleRulePreview();
+    });
     const grip = this.button("⠿", () => {});
     grip.className = "rule-grip";
     grip.setAttribute("aria-label", name + " · Ziehen zum Verschieben");
@@ -1286,11 +1377,13 @@ export class OpenHemsSettings extends HTMLElement {
     if (bucket === "permissions") {
       return [
         el("p", "Fehlt die Freigabe, pausieren die darunterstehenden Regeln. Das optionale Meldealter ist für Eingänge mit regelmässigen Aktualisierungen."),
-        this.fields(
+        this.markRuleCondition(this.box("Bedingung", this.fields(
           this.field("Eingang", rule, "entity", "entity", {domains: binaryDomains, after: () => this.updateConditionValues()}),
           this.field("Erforderlicher Zustand", rule, "state", [["on", "Aktiv"], ["off", "Inaktiv"]], {default: "on"}),
           this.field("Maximales Meldealter (s)", rule, "max_age", "number", {min: 1, max: 86400}),
-        ), this.conditionReadout(rule),
+        ), this.conditionReadout(rule)), () => ({
+          source: "permission", entity: rule.entity, state: rule.state, max_age: rule.max_age,
+        })),
       ];
     }
     const conditions = this.conditionsEditor(rule);
@@ -1338,13 +1431,14 @@ export class OpenHemsSettings extends HTMLElement {
       actions.append(groups);
     }
     if (group) actions.append(this.removeButton(group, owner, "Gruppe entfernen"));
-    return this.box(group ? "Bedingungsgruppe" : "Bedingungen",
+    const box = this.box(group ? "Bedingungsgruppe" : "Bedingungen",
       ...(owner.conditions.length ? [this.field("Logik", owner, "logic", conditionLogic, {default: "all"})]
         : [el("small", "Ohne Bedingung gilt die Regel jederzeit.")]),
       ...owner.conditions.map(condition => condition.source === "group"
         ? this.conditionsEditor(condition, owner.conditions)
         : this.conditionEditor(owner.conditions, condition, !group || owner.conditions.length > 1)),
       actions);
+    return group ? this.markRuleCondition(box, () => owner) : box;
   }
 
   conditionEditor(list, condition, removable) {
@@ -1379,7 +1473,10 @@ export class OpenHemsSettings extends HTMLElement {
         this.field("Vergleichswert", condition, "value", types[source] || "text", {keepEmpty: true}),
       ));
     }
-    return this.box("Bedingung", ...fields, ...(removable ? [this.removeButton(list, condition, "Bedingung entfernen")] : []));
+    return this.markRuleCondition(
+      this.box("Bedingung", ...fields, ...(removable ? [this.removeButton(list, condition, "Bedingung entfernen")] : [])),
+      () => condition,
+    );
   }
 
   conditionEntity(operand) {

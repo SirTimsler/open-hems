@@ -212,16 +212,18 @@ class LoadController:
                 )
         return slots
 
-    def _tariff_values(self, now: datetime) -> tuple[float | None, bool | None]:
+    def _tariff_values(
+        self, now: datetime, *, cache: bool = True
+    ) -> tuple[float | None, bool | None]:
         local = now.astimezone(ZONE) if self.vse else dt_util.as_local(now)
         slots = self._current_price_slots(now)
         current = next(
             (slot.price for slot in slots if slot.start <= now < slot.end), None
         )
         key = (local.date(), slots)
+        window = self._window
         if key != self._plan_key:
-            self._plan_key = key
-            self._window = cheapest_window(
+            window = cheapest_window(
                 slots,
                 local.date(),
                 local.tzinfo,
@@ -230,11 +232,13 @@ class LoadController:
                 ),
                 self.tariff.get("maximum_price"),
             )
-        active = self._window is not None and self._window[0] <= now < self._window[1]
+            if cache:
+                self._plan_key, self._window = key, window
+        active = window is not None and window[0] <= now < window[1]
         if self.vse:
             if current is None:
                 return self.vse.fallback(), None
-            if self._window is None:
+            if window is None:
                 return current, None
         return current, active
 
@@ -583,6 +587,51 @@ class LoadController:
             return two_rate_level(price, {row["price"] for row in config["weekly"]})
         return None
 
+    def preview_tariff(
+        self, config: dict, tariff: dict, now: datetime, local: datetime
+    ) -> tuple[float | None, bool | None, str | None]:
+        """Evaluate tariff conditions against the draft tariff configuration."""
+        price, window = self.current_price, self.current_window
+        level = None
+        mode = config["tariff_mode"]
+        if mode == "vse":
+            if self.vse and self.vse.config == config.get("vse"):
+                price, window = self._tariff_values(now, cache=False)
+                level = self.vse.status(now)["tariff_level"]
+            else:
+                price, window = config.get("vse", {}).get("fallback"), None
+        elif mode == "weekly":
+            slots = weekly_slots(config["weekly"], local.date(), local.tzinfo)
+            price = next(
+                (slot.price for slot in slots if slot.start <= now < slot.end), None
+            )
+            planned = cheapest_window(
+                slots,
+                local.date(),
+                local.tzinfo,
+                timedelta(
+                    minutes=tariff.get("duration_minutes", DEFAULT_TARIFF_MINUTES)
+                ),
+                tariff.get("maximum_price"),
+            )
+            window = planned is not None and planned[0] <= now < planned[1]
+            level = self._weekly_tariff_level(config, price)
+        elif mode == "off":
+            price, window = None, False
+        elif (
+            mode != self.tariff_mode
+            or any(
+                tariff.get(key) != self.tariff.get(key)
+                for key in ("price_source", "price_url", "maximum_price")
+            )
+            or (
+                tariff.get("duration_minutes", DEFAULT_TARIFF_MINUTES)
+                != self.tariff.get("duration_minutes", DEFAULT_TARIFF_MINUTES)
+            )
+        ):
+            price, window = None, None
+        return price, window, level
+
     def preview(self, config: dict, options: dict, now: datetime) -> list[dict]:
         """Calculate rule intent using current inputs without issuing commands."""
         local = dt_util.as_local(now)
@@ -597,31 +646,9 @@ class LoadController:
             for phase in PHASES
             if grid.get(phase)
         }
-        price, window = self.current_price, self.current_window
-        config["current_tariff_level"] = None
-        if config["tariff_mode"] == "vse":
-            if self.vse and self.vse.config == config.get("vse"):
-                price, window = self._tariff_values(now)
-                config["current_tariff_level"] = self.vse.status(now)["tariff_level"]
-            else:
-                price, window = config.get("vse", {}).get("fallback"), None
-        if config["tariff_mode"] == "weekly":
-            slots = weekly_slots(config["weekly"], local.date(), local.tzinfo)
-            price = next(
-                (slot.price for slot in slots if slot.start <= now < slot.end), None
-            )
-            tariff = options[TARIFF]
-            planned = cheapest_window(
-                slots,
-                local.date(),
-                local.tzinfo,
-                timedelta(
-                    minutes=tariff.get("duration_minutes", DEFAULT_TARIFF_MINUTES)
-                ),
-                tariff.get("maximum_price"),
-            )
-            window = planned is not None and planned[0] <= now < planned[1]
-            config["current_tariff_level"] = self._weekly_tariff_level(config, price)
+        price, window, config["current_tariff_level"] = self.preview_tariff(
+            config, options[TARIFF], now, local
+        )
         plan = []
         loads = list(config["loads"])
         if options[WALLBOX].get("enable_switch"):
