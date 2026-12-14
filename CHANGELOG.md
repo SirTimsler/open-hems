@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.8
+
+- Aktuelle PV-Gesamtleistung und die summierten Ertragsprognosen für heute und morgen im selben Bereich der Systemübersicht anzeigen.
+
 ## 0.16.7
 
 - Regelbedingungen im Entwurf automatisch mit aktuellen Werten prüfen und farblich markieren.

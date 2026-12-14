@@ -17,7 +17,7 @@ const de = {
     costShift: "Geschätzte Ersparnis durch verschobene Laststarts. Open HEMS vergleicht die Kosten zur tatsächlichen Startzeit mit der üblichen Startzeit.",
     costTotal: "Summe der geschätzten Beiträge von PV, Batterie und Lastverschiebung. Der Wert erscheint, wenn für die bepreisten Messintervalle genügend Vergleichsdaten vorliegen.",
     mains: "Zeigt die zugeordneten Strom-, Spannungs- und Frequenzmesswerte sowie die Ausgänge, die bei einem Lastabwurf geschaltet werden können.",
-    pv: "Zeigt die einzelnen Messpunkte der PV-Anlage und ihre zuletzt gemeldete Leistung.",
+    pv: "Zeigt PV-Messpunkte mit auffälligen, fehlenden oder veralteten Werten.",
     battery_cycle: "Zeigt die Batteriemesswerte, den Zustand des Ladezyklus und die Rückmeldung zu gesendeten Befehlen.",
     energy: "Zeigt die zugeordneten Messpunkte zum Netzbezug und zur Einspeisung.",
     wallbox: "Zeigt Ladeanforderung, Ladefreigabe, gemeldete Ströme und den von Open HEMS berechneten Ladestrom.",
@@ -64,8 +64,8 @@ const de = {
   costMissing: "Vergleiche mit fehlenden Daten", costActualStart: "Tatsächlicher Start", costUsualStart: "Üblicher Start",
   cost_meters: "Energiezähler für Kosten", cost_import_energy: "Bezugszähler", cost_export_energy: "Einspeisezähler",
   cost_house_energy: "Hausverbrauchszähler", cost_load_energy: "Energiezähler der Last",
-  pv: "PV-Anlage", battery: "Batterie", livePower: "Leistung jetzt",
-  houseLoad: "Hausverbrauch", grid: "Netz", pvGeneration: "PV-Erzeugung", pvSources: "PV-Quellen",
+  pv: "PV-Messpunkte", pvSystem: "PV-Anlage", battery: "Batterie", livePower: "Leistung jetzt",
+  houseLoad: "Hausverbrauch", grid: "Netz", pvGeneration: "Gesamtleistung jetzt",
   gridImport: "Bezug", gridExport: "Einspeisung", noGridFlow: "Kein Netzfluss",
   chargingWith: "Lädt mit", dischargingWith: "Entlädt mit", batteryIdle: "Batterie ruht",
   serviceEntrance: "Hausanschluss", phaseReserve: "Stromreserve je Phase", tariffTitle: "Stromtarif",
@@ -81,7 +81,7 @@ const de = {
   grid_power: "Netzleistung",
   battery_power: "Batterieleistung",
   battery_soc: "Batterie-Ladezustand",
-  pvForecast: "Geschätzter PV-Gesamtertrag", forecastToday: "Heute", forecastTomorrow: "Morgen",
+  forecastToday: "Prognose heute", forecastTomorrow: "Prognose morgen",
   shedding: "Lastabwurf",
   enable: "Ladefreigabe",
   request: "Ladeanforderung",
@@ -178,7 +178,7 @@ const en = {
     costShift: "Estimated savings from shifting load starts. Open HEMS compares costs at the actual and usual start times.",
     costTotal: "Combined estimated savings from solar, the battery and shifting loads. A total is shown when there is enough reference data for the priced intervals.",
     mains: "Shows assigned current, voltage and frequency measurements and the outputs that can be switched for load shedding.",
-    pv: "Shows the individual PV measurement points and their last reported power.",
+    pv: "Shows PV measurement points with invalid, missing or stale readings.",
     battery_cycle: "Shows the battery measurements, charge cycle status and feedback on sent commands.",
     energy: "Shows the assigned measurement points for grid imports and exports.",
     wallbox: "Shows the charging request, permission, measured currents and charging current calculated by Open HEMS.",
@@ -225,8 +225,8 @@ const en = {
   costMissing: "Comparisons with missing data", costActualStart: "Actual start", costUsualStart: "Usual start",
   cost_meters: "Energy cost meters", cost_import_energy: "Import meter", cost_export_energy: "Export meter",
   cost_house_energy: "Household energy meter", cost_load_energy: "Load energy meter",
-  pv: "PV system", battery: "Battery", livePower: "Power now",
-  houseLoad: "Home consumption", grid: "Grid", pvGeneration: "PV generation", pvSources: "PV sources",
+  pv: "PV measurements", pvSystem: "PV system", battery: "Battery", livePower: "Power now",
+  houseLoad: "Home consumption", grid: "Grid", pvGeneration: "Total power now",
   gridImport: "Import", gridExport: "Export", noGridFlow: "No grid flow",
   chargingWith: "Charging at", dischargingWith: "Discharging at", batteryIdle: "Battery idle",
   serviceEntrance: "Service entrance", phaseReserve: "Current headroom by phase", tariffTitle: "Electricity tariff",
@@ -242,7 +242,7 @@ const en = {
   grid_power: "Grid power",
   battery_power: "Battery power",
   battery_soc: "Battery state of charge",
-  pvForecast: "Estimated total PV production", forecastToday: "Today", forecastTomorrow: "Tomorrow",
+  forecastToday: "Forecast today", forecastTomorrow: "Forecast tomorrow",
   shedding: "Load shedding",
   enable: "Charger enable",
   request: "Charge request",
@@ -515,7 +515,7 @@ template.innerHTML = `
     .overview-section { margin-top: 18px; }
     .overview-section h2 { margin-bottom: 8px; }
     .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-    .forecast-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .three-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .metric {
       background: var(--hems-surface);
       border: 1px solid var(--hems-line);
@@ -622,6 +622,7 @@ template.innerHTML = `
       main { padding: 18px 12px 32px; }
       h1 { font-size: var(--ha-font-size-2xl, 24px); margin-bottom: 12px; }
       .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .three-metrics > :first-child { grid-column: 1 / -1; }
       table, tbody { display: block; }
       thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
       tr {
@@ -885,13 +886,12 @@ class OpenHemsOverview extends HTMLElement {
 
   renderPower(entry, summary) {
     const t = this.strings;
-    const {pv_power, pv_source_count, house_load, grid_power, battery_power, battery_soc} = summary;
+    const {house_load, grid_power, battery_power, battery_soc} = summary;
     const batteryDetail = battery_power < 0 ? `${t.chargingWith} ${this.power(-battery_power)}`
       : battery_power > 0 ? `${t.dischargingWith} ${this.power(battery_power)}`
         : battery_power === 0 ? t.batteryIdle : null;
-    const metrics = element("div", null, "metrics");
+    const metrics = element("div", null, "metrics three-metrics");
     metrics.append(
-      this.metric(entry, "pvGeneration", this.power(pv_power), pv_source_count > 1 ? `${pv_source_count} ${t.pvSources}` : null),
       this.metric(entry, "houseLoad", this.power(house_load), house_load != null ? t.calculated : null),
       this.metric(entry, "battery", this.percent(battery_soc), batteryDetail),
       this.metric(entry, "grid", this.power(typeof grid_power === "number" ? Math.abs(grid_power) : null), this.gridDirection(grid_power)),
@@ -899,18 +899,19 @@ class OpenHemsOverview extends HTMLElement {
     return this.section(t.livePower, metrics);
   }
 
-  renderForecast(entry, {today, tomorrow}) {
+  renderPv(entry, power, forecast) {
     const t = this.strings;
     const formatter = new Intl.NumberFormat(this.language, {maximumFractionDigits: 2});
     const energy = value => typeof value === "number"
       ? this.value(formatter.format(value), "kWh")
       : t.unavailable;
-    const metrics = element("div", null, "metrics forecast-metrics");
+    const metrics = element("div", null, "metrics three-metrics");
     metrics.append(
-      this.metric(entry, "forecastToday", energy(today)),
-      this.metric(entry, "forecastTomorrow", energy(tomorrow)),
+      this.metric(entry, "pvGeneration", power == null ? t.unavailable : this.power(power)),
+      this.metric(entry, "forecastToday", energy(forecast?.today)),
+      this.metric(entry, "forecastTomorrow", energy(forecast?.tomorrow)),
     );
-    return this.section(t.pvForecast, metrics);
+    return this.section(t.pvSystem, metrics);
   }
 
   renderReserve(entry, summary) {
@@ -955,7 +956,6 @@ class OpenHemsOverview extends HTMLElement {
   categoryStatus(id, rows, summary) {
     const t = this.strings;
     switch (id) {
-      case "pv": return this.power(summary.pv_power);
       case "battery_cycle": {
         const cycle = rows.find(row => row.role === "battery_cycle");
         const profile = rows.find(row => row.role === "battery_discharge_profile");
@@ -1071,7 +1071,8 @@ class OpenHemsOverview extends HTMLElement {
     const serviceEntrance = summary.mains ? [this.renderReserve(entry, summary)] : [];
     const issues = [];
     for (const id of order) {
-      const rows = rowsByGroup[id];
+      const rows = rowsByGroup[id]?.filter(row =>
+        row.role !== "pv_power_total" && (row.role !== "pv_power" || faultReason(row)));
       if (!rows?.length) continue;
       const key = JSON.stringify([entry, id]);
       const groupTitle = titles[id] || id;
@@ -1093,8 +1094,7 @@ class OpenHemsOverview extends HTMLElement {
     installation.append(this.renderHealth(entry, issues, notices));
     if (active_rules) installation.append(this.renderActiveRules(entry, active_rules));
     if (energy_costs) installation.append(this.renderEnergyCosts(entry, energy_costs));
-    installation.append(this.renderPower(entry, summary));
-    if (pv_forecast) installation.append(this.renderForecast(entry, pv_forecast));
+    installation.append(this.renderPv(entry, summary.pv_power, pv_forecast), this.renderPower(entry, summary));
     if (serviceEntrance.length) installation.append(this.section(t.serviceEntrance, ...serviceEntrance));
     if (consumers.length) installation.append(this.section(t.consumers, ...consumers));
     if (categories.length) {
