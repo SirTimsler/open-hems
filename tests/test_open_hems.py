@@ -54,11 +54,14 @@ _BASE_DATA = {
     "pv_power_entity": ["sensor.test_pv"],
     "grid_power_entity": "sensor.test_grid",
     "battery_power_entity": "sensor.test_battery",
-    "forecast_power_entity": "sensor.test_forecast",
-    "forecast_remaining_entity": "sensor.test_remaining",
     "grid_positive_is_import": False,
     "battery_positive_is_discharge": False,
     "export_limit_w": 2000,
+}
+_LEGACY_DATA = {
+    **_BASE_DATA,
+    "forecast_power_entity": "sensor.test_forecast",
+    "forecast_remaining_entity": "sensor.test_remaining",
     "washer_power_w": 2100,
     "washer_min_window_min": 5,
 }
@@ -226,17 +229,47 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         )
         self.hass.states.async_set("binary_sensor.test_lock", "on")
 
-    async def add_open_hems(self):
+    async def add_open_hems(self, *, legacy=False):
         flow = self.hass.config_entries.flow
         form = await flow.async_init(DOMAIN, context={"source": "user"})
         self.assertFalse(
             any(key.schema.startswith("ew_") for key in form["data_schema"].schema)
         )
+        legacy_fields = _LEGACY_DATA.keys() - _BASE_DATA.keys()
+        self.assertTrue(legacy_fields.isdisjoint(form["data_schema"].schema))
         result = await flow.async_configure(form["flow_id"], _BASE_DATA)
         self.assertEqual(result["type"], "create_entry")
         entry = result["result"]
         self.assertEqual(entry.state, ConfigEntryState.LOADED)
+        if legacy:
+            self.hass.config_entries.async_update_entry(entry, data=_LEGACY_DATA)
+            self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
         return entry
+
+    async def test_fresh_setup_does_not_enable_legacy_washer_advisory(self):
+        self.set_measurements()
+        with patch.object(coordinator_module, "SustainedCondition") as washer:
+            entry = await self.add_open_hems()
+            core, options = _validated(entry, _snapshot(entry), [], self.hass)
+            self.hass.config_entries.async_update_entry(
+                entry, data=core, options=options
+            )
+            self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        washer.assert_not_called()
+        self.assertTrue(
+            (_LEGACY_DATA.keys() - _BASE_DATA.keys()).isdisjoint(entry.data)
+        )
+        registry = entity_registry.async_get(self.hass)
+        self.assertIsNone(
+            registry.async_get_entity_id(
+                "binary_sensor", DOMAIN, f"{entry.entry_id}_washing_machine_recommended"
+            )
+        )
+        self.assertIsNone(
+            registry.async_get_entity_id(
+                "sensor", DOMAIN, f"{entry.entry_id}_washing_machine_window_progress"
+            )
+        )
 
     async def test_live_rule_checks_evaluate_incomplete_drafts_without_saving(self):
         self.set_measurements()
@@ -795,7 +828,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             events.append(event.data)
 
         self.hass.bus.async_listen(EVENT_ADVISORY, collect)
-        entry = await self.add_open_hems()
+        entry = await self.add_open_hems(legacy=True)
         self.assertEqual(self.get_state(entry, "sensor", "available_power"), "4800.0")
         self.assertEqual(
             self.get_state(entry, "sensor", "forecast_remaining_today"), "12.5"
@@ -848,7 +881,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_reconfigure_removes_optional_mapping_and_keeps_entity_ids(self):
         self.set_measurements()
-        entry = await self.add_open_hems()
+        entry = await self.add_open_hems(legacy=True)
         flow = self.hass.config_entries.flow
         form = await flow.async_init(
             DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
@@ -856,15 +889,17 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         updated_data = {
             key: value
             for key, value in _BASE_DATA.items()
-            if key != "forecast_remaining_entity"
+            if key != "battery_power_entity"
         }
         result = await flow.async_configure(form["flow_id"], updated_data)
         await self.hass.async_block_till_done()
         self.assertEqual(result["reason"], "reconfigure_successful")
-        self.assertNotIn("forecast_remaining_entity", entry.data)
+        self.assertNotIn("battery_power_entity", entry.data)
+        for key in set(_LEGACY_DATA) - set(_BASE_DATA):
+            self.assertEqual(entry.data[key], _LEGACY_DATA[key])
         self.assertEqual(entry.state, ConfigEntryState.LOADED)
         self.assertEqual(
-            self.get_state(entry, "sensor", "forecast_remaining_today"), "unavailable"
+            self.get_state(entry, "sensor", "forecast_remaining_today"), "12.5"
         )
 
     async def test_upgrade_removes_legacy_switch_and_retires_old_notification(self):
@@ -872,7 +907,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         actuator = "input_boolean.test_legacy_override"
         self.hass.states.async_set(actuator, "on")
         legacy_data = {
-            **_BASE_DATA,
+            **_LEGACY_DATA,
             "ew_lock_entity": "binary_sensor.test_lock",
             "ew_active_on": False,
             "ew_load_power_w": 2000,
@@ -903,7 +938,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         dismiss.assert_any_call(self.hass, "open_hems_washing_machine")
         self.assertEqual(entry.state, ConfigEntryState.LOADED)
         self.assertEqual(entry.version, 5)
-        self.assertEqual(entry.data, _BASE_DATA)
+        self.assertEqual(entry.data, _LEGACY_DATA)
         self.assertEqual(self.hass.states.get(actuator).state, "on")
         self.assertIsNone(registry.async_get(diagnostic))
         workspace = self.hass.data[DOMAIN][entry.entry_id].load.workspace
@@ -1482,7 +1517,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             "configuration": {key: saved[key] for key in ("data", "options")},
         }
         reset = await save_draft(initial, saved["revision"])
-        self.assertTrue(reset["data"]["notify_enabled"])
+        self.assertNotIn("notify_enabled", reset["data"])
         self.assertEqual(reset["options"]["workspace"]["formulas"], [])
 
         msg = {

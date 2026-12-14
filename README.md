@@ -7,7 +7,7 @@
 ![Schweiz](https://img.shields.io/badge/Fokus-Schweiz-c92832)
 ![KI-entwickelt](https://img.shields.io/badge/Code-KI--entwickelt-414b59)
 
-Open HEMS ist ein offenes und herstellerunabhängig konzipiertes Heimenergiemanagementsystem (Home Energy Management System) für Home Assistant. Es verbindet Energieproduktion, Energiespeicherung und Energieverbrauch miteinander und ermöglicht einen intelligenten, wirtschaftlichen und netzdienlichen Betrieb elektrischer Anlagen. Die Integration überwacht die Photovoltaikproduktion, Batterieleistung und den Energiefluss am Netzanschluss. Sie empfiehlt beispielsweise den Start der Waschmaschine anhand des gemessenen PV-Überschusses und steuert geeignete flexible Verbraucher sowie Ladestationen unter Berücksichtigung der verfügbaren Stromstärke und der Stromtarife.
+Open HEMS ist ein offenes und herstellerunabhängig konzipiertes Heimenergiemanagementsystem (Home Energy Management System) für Home Assistant. Es verbindet Energieproduktion, Energiespeicherung und Energieverbrauch miteinander und ermöglicht einen intelligenten, wirtschaftlichen und netzdienlichen Betrieb elektrischer Anlagen. Die Integration überwacht die Photovoltaikproduktion, Batterieleistung und den Energiefluss am Netzanschluss. Sie steuert geeignete flexible Verbraucher sowie Ladestationen anhand der konfigurierten Regeln, der verfügbaren Stromstärke und der Stromtarife.
 
 **Für die Schweiz entwickelt:** Open HEMS wurde in erster Linie für den Einsatz in der Schweiz ausgelegt. Besondere Berücksichtigung finden Schweizer Stromtarife, der maschinenlesbare Tarifstandard des Verbands Schweizerischer Elektrizitätsunternehmen (VSE), Energiekosten in CHF sowie die Überwachung der einzelnen Phasen am Netzanschluss. Ein Einsatz in anderen Ländern ist grundsätzlich möglich, sofern die jeweiligen technischen und tariflichen Voraussetzungen erfüllt sind.
 
@@ -97,7 +97,7 @@ Vorausgesetzt werden **Home Assistant Core 2025.12.5 oder neuer** und eine einge
 
 1. Öffne in der [HACS-Übersicht](https://www.hacs.xyz/docs/faq/custom_repositories/) das Menü **⋮ → Benutzerdefinierte Repositorys** und füge `https://github.com/SirTimsler/open-hems` als **Integration** hinzu. Falls Open HEMS im HACS-Katalog angezeigt wird, kannst du die Integration direkt auswählen.
 2. Lade **Open HEMS** herunter und starte Home Assistant neu.
-3. Öffne **Einstellungen → Geräte & Dienste → Integration hinzufügen**, wähle **Open HEMS** und ordne deine Quellentitäten zu.
+3. Öffne **Einstellungen → Geräte & Dienste → Integration hinzufügen**, wähle **Open HEMS** und ordne deine Messentitäten zu. PV-Prognosen und Regeln richtest du danach in der Seitenleiste unter **Open HEMS → Konfiguration** ein.
 
 Für eine manuelle Installation kopierst du den Ordner `custom_components/open_hems` in das Konfigurationsverzeichnis von Home Assistant unter `custom_components/open_hems`. Starte Home Assistant neu und füge die Integration wie oben beschrieben hinzu.
 
@@ -128,7 +128,7 @@ Die Entitäten werden von den jeweiligen Quellintegrationen bereitgestellt. Open
 
 Der **gemessene PV-Überschuss** entspricht der gemessenen Netzeinspeisung abzüglich einer allfälligen positiven Batterieentladeleistung. Der Wert wird auf den Bereich zwischen null und der gemessenen PV-Erzeugung begrenzt. Die **verfügbare flexible Leistung** kann zusätzlich eine Schätzung auf Basis der PV-Prognose im Bereich einer konfigurierten Einspeisegrenze berücksichtigen. Wird diese Grenze nicht benötigt, stelle sie auf `0`.
 
-Die Waschmaschinenempfehlung wird aktiviert, sobald der **gemessene** PV-Überschuss während der konfigurierten Dauer ausreichend hoch war. Open HEMS erstellt optional eine Benachrichtigung in Home Assistant und entfernt sie, wenn das Zeitfenster endet. Beide Zustandswechsel lösen für Automationen das Ereignis `open_hems_advisory` aus. Es enthält die Eintrags-ID, die Last `washing_machine` und den booleschen Wert `recommended`.
+Für einen Verbraucher wie die Waschmaschine kannst du unter **Lasten** das Schaltziel hinterlegen und unter **Regeln** den Sensor **Measured PV surplus** als Bedingung auswählen. Die bisherige Waschmaschinenempfehlung läuft bei bestehenden Einstellungen weiter. Ihr Ereignis `open_hems_advisory` enthält die Eintrags-ID, die Last `washing_machine` und den booleschen Wert `recommended`.
 
 ## PV-Prognosen
 

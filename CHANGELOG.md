@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.9
+
+- Ersteinrichtung auf Energiemessungen beschränken. PV-Prognosen und Verbraucherregeln werden anschliessend in Open HEMS eingerichtet.
+
 ## 0.16.8
 
 - Aktuelle PV-Gesamtleistung und die summierten Ertragsprognosen für heute und morgen im selben Bereich der Systemübersicht anzeigen.

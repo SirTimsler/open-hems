@@ -1,6 +1,6 @@
 # Open HEMS in Home Assistant
 
-Open HEMS liest die bestehende PV-, Netz- und Batterietelemetrie. Die Integration zeigt den gemessenen PV-Überschuss, empfiehlt ein Zeitfenster für die Waschmaschine.
+Open HEMS liest PV-, Netz- und Batteriemessungen. Du kannst den gemessenen PV-Überschuss für eigene Verbraucherregeln verwenden.
 
 ## Installation und Update
 
@@ -8,7 +8,7 @@ Voraussetzung ist mindestens Home Assistant Core 2025.12.5.
 
 1. Im [HACS-Dashboard](https://www.hacs.xyz/docs/faq/custom_repositories/) **⋮ → Benutzerdefinierte Repositories** öffnen und `https://github.com/SirTimsler/open-hems` als **Integration** hinzufügen. Wenn Open HEMS bereits im HACS-Katalog angezeigt wird, kannst du es direkt auswählen.
 2. **Open HEMS** herunterladen und Home Assistant neu starten.
-3. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen** nach **Open HEMS** suchen und deine Entitäten zuordnen.
+3. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen** nach **Open HEMS** suchen und deine Messentitäten zuordnen. PV-Prognosen und Verbraucherregeln richtest du danach über **Open HEMS → Konfiguration** ein.
 
 Für eine manuelle Installation kopiere `custom_components/open_hems` aus dem Release in das Home-Assistant-Konfigurationsverzeichnis unter `custom_components/open_hems`. Starte Home Assistant neu und füge die Integration wie oben hinzu.
 
@@ -41,13 +41,12 @@ Die Rückmeldung beruht auf dem Zustand der zugeordneten Home-Assistant-Entität
 | Netzleistung | Saldierte Leistung am Netzanschlusspunkt in W oder kW. Vorzeichen so einstellen, dass Netzbezug in Open HEMS positiv erscheint. |
 | Batterieleistung | Bei Anlagen mit Speicher die momentane Batterieleistung in W oder kW zuordnen. Vorzeichen so einstellen, dass Entladung positiv erscheint. |
 | Batterie-Ladezustand | Optional in Prozent. Wird bei der Batteriesteuerung verwendet. |
-| PV-Prognose | Optional. Momentane prognostizierte Leistung in W oder kW und erwarteter Ertrag für den Rest des Tages in Wh oder kWh. |
 
 Ohne zugeordnete Batterie-Entitäten geht Open HEMS von einer Anlage ohne Speicher aus. Für Quellen ohne Einheit nimmt die Integration je nach Feld W, Prozent oder kWh an. Die Live-Quellen müssen spätestens alle 120 Sekunden erneut an Home Assistant melden, auch wenn der Wert gleich bleibt. Prognosewerte gelten bis zu zwei Stunden. Fehlen aktuelle oder plausible Werte, zeigt Home Assistant bei den abhängigen Messentitäten `unavailable` an.
 
 - **Measured PV surplus** ist die gemessene Einspeisung abzüglich Batterieentladung, begrenzt auf den Bereich zwischen null und der gemessenen PV-Erzeugung.
 - **Available flexible power** kann zusätzlich eine Prognoseschätzung nahe am eingestellten Einspeiselimit enthalten. Wenn kein Limit verwendet wird, setze es in Open HEMS auf `0`. Das Feld dient der Auswertung der Messwerte.
-- **Washing machine recommended** wird aktiv, sobald der gemessene PV-Überschuss die eingestellte Leistung während der ganzen Mindestdauer deckt. Zu wenig Überschuss, fehlende Messdaten oder eine Abfragelücke von mehr als 15 Sekunden setzen das Fenster zurück.
+- Bei bestehenden Waschmaschinenempfehlungen wird **Washing machine recommended** aktiv, sobald der gemessene PV-Überschuss die eingestellte Leistung während der ganzen Mindestdauer deckt. Zu wenig Überschuss, fehlende Messdaten oder eine Abfragelücke von mehr als 15 Sekunden setzen das Fenster zurück.
 
 ## Hausanschluss, Ladestation und Tarifsteuerung
 
@@ -61,7 +60,7 @@ Unter **Open HEMS → Konfiguration → Energiekosten** ordnest du Netzbezugs- u
 
 Unter **Open HEMS → Konfiguration → Wirkungsgrad** kannst du Formeln mit Entitäten, Zahlen, Rechenzeichen und Klammern erstellen. Werte und Ergebnis siehst du direkt im Editor. Gespeicherte Formeln stehen als Home-Assistant-Sensoren zur Verfügung. Die [Anleitung für freie Formeln](WIRKUNGSGRAD.md) beschreibt Beispiele und den Wechsel von den bisherigen Wirkungsgradprofilen.
 
-## Benachrichtigungen
+## Bestehende Waschmaschinen-Benachrichtigungen
 
 Die eingebaute Benachrichtigung erscheint in Home Assistant und verschwindet, sobald das PV-Fenster endet. Für eine Handy-Mitteilung kannst du aus dem Ereignis `open_hems_advisory` eine Automation erstellen. Ersetze `notify.mobile_app_mein_handy` durch deine Companion-App-Aktion.
 

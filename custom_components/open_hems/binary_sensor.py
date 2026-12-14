@@ -14,7 +14,6 @@ from .coordinator import OpenHemsCoordinator
 
 _SENSORS = {
     "at_export_limit": "At export limit",
-    "washing_machine_recommended": "Washing machine recommended",
 }
 
 
@@ -23,6 +22,8 @@ async def async_setup_entry(
 ) -> None:
     coordinator = hass.data[DOMAIN][entry.entry_id]
     sensors: dict[str, str | None] = dict(_SENSORS)
+    if coordinator.has_legacy_washer_advisory:
+        sensors["washing_machine_recommended"] = "Washing machine recommended"
     if coordinator.load.phases:
         sensors["service_overload"] = None
     if (

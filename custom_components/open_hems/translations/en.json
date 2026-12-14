@@ -4,38 +4,28 @@
     "step": {
       "user": {
         "title": "Set up Open HEMS",
-        "description": "Select existing Home Assistant entities for energy and forecasts. Add more forecast sources under Open HEMS → Configuration → PV forecasts.",
+        "description": "Assign your existing solar, grid and battery measurement entities. Set up solar forecasts and load rules later in the Open HEMS configuration.",
         "data": {
           "pv_power_entity": "PV power per source (W or kW)",
           "grid_power_entity": "Grid power",
           "battery_power_entity": "Battery power (required for surplus calculations on systems with a battery)",
           "battery_soc_entity": "Battery state of charge (optional)",
-          "forecast_power_entity": "PV power forecast now (optional)",
-          "forecast_remaining_entity": "Remaining PV energy forecast today (optional)",
           "grid_positive_is_import": "Positive grid power means import",
           "battery_positive_is_discharge": "Positive battery power means discharge",
-          "export_limit_w": "Export limit (0 if unused)",
-          "washer_power_w": "Washing machine power",
-          "washer_min_window_min": "Minimum measured PV surplus duration for washing machine",
-          "notify_enabled": "Home Assistant notification for washing machine"
+          "export_limit_w": "Export limit (0 if unused)"
         }
       },
       "reconfigure": {
         "title": "Configure Open HEMS",
-        "description": "Select existing Home Assistant entities for energy and forecasts. Add more forecast sources under Open HEMS → Configuration → PV forecasts.",
+        "description": "Assign your existing solar, grid and battery measurement entities. Set up solar forecasts and load rules later in the Open HEMS configuration.",
         "data": {
           "pv_power_entity": "PV power per source (W or kW)",
           "grid_power_entity": "Grid power",
           "battery_power_entity": "Battery power (required for surplus calculations on systems with a battery)",
           "battery_soc_entity": "Battery state of charge (optional)",
-          "forecast_power_entity": "PV power forecast now (optional)",
-          "forecast_remaining_entity": "Remaining PV energy forecast today (optional)",
           "grid_positive_is_import": "Positive grid power means import",
           "battery_positive_is_discharge": "Positive battery power means discharge",
-          "export_limit_w": "Export limit (0 if unused)",
-          "washer_power_w": "Washing machine power",
-          "washer_min_window_min": "Minimum measured PV surplus duration for washing machine",
-          "notify_enabled": "Home Assistant notification for washing machine"
+          "export_limit_w": "Export limit (0 if unused)"
         }
       }
     },
