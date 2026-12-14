@@ -4,6 +4,7 @@
   "categories": [
     "energy"
   ],
+  "after_dependencies": ["energy", "recorder"],
   "codeowners": [
     "@SirTimsler"
   ],
@@ -14,5 +15,5 @@
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/SirTimsler/open-hems/issues",
   "requirements": [],
-  "version": "0.16.9"
+  "version": "0.16.10"
 }

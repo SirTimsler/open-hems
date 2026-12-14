@@ -32,6 +32,7 @@ from .formula import FormulaError, compile_formula, evaluate_formula
 from .load_controller import LoadController
 from .readings import energy_readings
 from .solar_forecast import SolarForecast
+from .solar_yield import SolarYield
 from .vse_tariffs import ZONE
 
 _LOGGER = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ class OpenHemsCoordinator(
         self.forecast = SolarForecast(
             hass, entry.data, self.load.workspace.get("forecasts", [])
         )
+        self.solar_yield = SolarYield(hass)
         self.formulas = self.load.workspace.get("formulas", [])
         self._formula_instructions = {
             formula["id"]: compile_formula(formula["tokens"])
@@ -183,6 +185,7 @@ class OpenHemsCoordinator(
             "forecast_remaining_today": forecast["remaining"],
             "forecast_today": forecast["today"],
             "forecast_tomorrow": forecast["tomorrow"],
+            "pv_yield_today": await self.solar_yield.update(now),
             "washing_machine_recommended": recommended,
             "washing_machine_window_progress": washer_progress,
         }
