@@ -32,6 +32,7 @@ from .config_flow import (
     pv_sources_error,
 )
 from .const import CONF_PV_POWER, DOMAIN, MAX_FORECAST_AGE, MAX_SAMPLE_AGE
+from .energy_costs import COST_HISTORY_SCHEMA
 from .formula import DEFAULT_FORMULA_DECIMALS, MAX_FORMULA_DECIMALS
 from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX, WALLBOX_RULE_TARGET
 from .readings import pv_sources
@@ -331,7 +332,12 @@ def websocket_get(
 
 
 @websocket_api.websocket_command(
-    {"type": _SAVE, **_CONFIG_MESSAGE, vol.Required("revision"): str}
+    {
+        "type": _SAVE,
+        **_CONFIG_MESSAGE,
+        vol.Required("revision"): str,
+        vol.Optional("cost_history"): dict,
+    }
 )
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -351,6 +357,11 @@ async def websocket_save(
             )
             return
         try:
+            history = (
+                COST_HISTORY_SCHEMA(msg["cost_history"])
+                if "cost_history" in msg
+                else None
+            )
             core, options = _validated(
                 entry, msg["configuration"], msg["confirmations"], hass
             )
@@ -363,6 +374,7 @@ async def websocket_save(
         )
         if (
             changed
+            and history is None
             and core == previous_data
             and _only_battery_control_changed(previous_options, options)
             and await coordinator.load.async_apply_battery_cycle_config(
@@ -382,6 +394,23 @@ async def websocket_save(
                 "Open HEMS konnte die Konfiguration nicht laden. Die vorherige Konfiguration wurde gespeichert.",
             )
             return
+        if history is not None:
+            active = hass.data[DOMAIN][entry.entry_id]
+            if not await active.energy_costs.async_restore_history(history):
+                if changed:
+                    hass.config_entries.async_update_entry(
+                        entry, data=previous_data, options=previous_options
+                    )
+                    await hass.config_entries.async_reload(entry.entry_id)
+                connection.send_error(
+                    msg["id"],
+                    "cost_history_save_failed",
+                    "Die Kostenhistorie konnte nicht gespeichert werden.",
+                )
+                return
+            active.async_set_updated_data(
+                {**active.data, **active.energy_costs.lifetime_values()}
+            )
         if changed:
             previous = {
                 formula["id"]
@@ -402,6 +431,7 @@ async def websocket_save(
         "type": _EXPORT,
         vol.Required("entry"): str,
         vol.Optional("include_entities", default=True): bool,
+        vol.Optional("include_cost_history", default=False): bool,
     }
 )
 @websocket_api.require_admin
@@ -423,6 +453,11 @@ def websocket_export(
             "configuration": configuration
             if include_entities
             else portable_configuration(configuration),
+            **(
+                {"cost_history": coordinator.energy_costs.export_history()}
+                if msg.get("include_cost_history")
+                else {}
+            ),
         },
     )
 
@@ -436,6 +471,7 @@ def websocket_export(
             vol.Required("format"): DOMAIN,
             vol.Required("version"): vol.In((FULL_BACKUP, PORTABLE_BACKUP)),
             vol.Required("configuration"): _CONFIGURATION,
+            vol.Optional("cost_history"): dict,
         },
         vol.Optional("remap", default=False): bool,
         vol.Optional("assignments"): {str: str},
@@ -454,20 +490,33 @@ def websocket_import(
     entry = coordinator.entry
     if msg["revision"] != _revision(entry):
         connection.send_error(
-            msg["id"], "conflict", "Die Konfiguration hat sich geändert. Bitte neu laden."
+            msg["id"],
+            "conflict",
+            "Die Konfiguration hat sich geändert. Bitte neu laden.",
         )
         return
     backup = msg["backup"]
     configuration = backup["configuration"]
     omitted = []
     try:
+        restored_history = (
+            {"cost_history": COST_HISTORY_SCHEMA(backup["cost_history"])}
+            if "cost_history" in backup
+            else {}
+        )
         portable = backup["version"] == PORTABLE_BACKUP
         if not portable and msg.get("remap"):
             configuration = portable_configuration(configuration)
-            backup = {**backup, "version": PORTABLE_BACKUP, "configuration": configuration}
+            backup = {
+                **backup,
+                "version": PORTABLE_BACKUP,
+                "configuration": configuration,
+            }
             portable = True
         if portable:
-            if "assignments" not in msg and (settings := portable_settings(configuration)):
+            if "assignments" not in msg and (
+                settings := portable_settings(configuration)
+            ):
                 connection.send_result(
                     msg["id"], {"backup": backup, "settings": settings}
                 )
@@ -486,7 +535,13 @@ def websocket_import(
         return
     connection.send_result(
         msg["id"],
-        {**_snapshot(entry, hass), "data": core, "options": options, "omitted": omitted},
+        {
+            **_snapshot(entry, hass),
+            "data": core,
+            "options": options,
+            "omitted": omitted,
+            **restored_history,
+        },
     )
 
 

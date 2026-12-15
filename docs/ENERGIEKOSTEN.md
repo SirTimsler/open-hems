@@ -26,3 +26,9 @@ Wähle in der Systemübersicht **Heute**, **Monat** oder **Jahr**. Die Abdeckung
 Klappe **Verglichene Laststarts** auf, um Startzeit, Vergleichszeit, Energie und Differenz in CHF zu sehen. Ein negativer Betrag bedeutet Mehrkosten. So kann ein Start mit günstigem Netzpreis trotzdem mehr kosten, wenn beim üblichen Start genügend PV-Überschuss vorhanden gewesen wäre. Für einen Vergleich müssen für beide Zeitfenster Messdaten und Preise vorliegen.
 
 Die Kachel rechnet mit dem historischen Tarif zum Messzeitpunkt. Wenn du später Preise änderst, gelten die neuen Preise für die folgende Erfassung. Die Beträge werden innerhalb des gewählten Zeitraums nach dem Zeitpunkt der jeweiligen Netzenergie verbucht. Die Liste ordnet Vergleiche nach dem tatsächlichen Start. Ein Vorgang über Mitternacht kann deshalb Beträge an zwei Tagen verändern.
+
+## Externe Auswertungen
+
+Bei aktivierter Kostenerfassung gibt es in Home Assistant vier kumulierte CHF-Sensoren für Stromkosten, Ersparnis aus PV und Batterie, Ersparnis aus Lastverschiebung sowie Gesamtersparnis. Für eine Amortisationsrechnung ausserhalb von Open HEMS kannst du den aktuellen Zustand des gewünschten Sensors übernehmen. Er enthält die erfassten oder wiederhergestellten Beträge und summiert auch ältere Tage, deren Tagesdetails bereits bereinigt wurden. Wenn für die Gesamtersparnis die Vergleichsbasis fehlt, bleibt dieser Sensor nicht verfügbar.
+
+Unter **Konfiguration → Start → Sichern und wiederherstellen** kannst du die [Kostenhistorie mitsichern](KONFIGURATION.md#einstellungen-sichern-und-wiederherstellen).

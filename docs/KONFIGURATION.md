@@ -40,7 +40,9 @@ Unter **Konfiguration → Start → Sichern und wiederherstellen** kannst du die
 
 Bei einer Vorlage führt dich der Import durch die Einstellungen mit offenen Zuordnungen. Wähle passende Entitäten oder Forecast.Solar-Einträge und gehe mit **Weiter** zum nächsten Schritt. Dieselbe Entität musst du nur einmal zuordnen. **Einstellung verwerfen** überspringt beispielsweise eine einzelne Formel, Last oder Regel. Open HEMS meldet im Entwurf auch abhängige Einstellungen, die dadurch entfallen oder deaktiviert werden. Beim Verwerfen einer Last entfallen ihre Schaltregeln.
 
-Mit **Entwurf prüfen** übernimmst du die Vorlage in die Konfiguration. Prüfe Zuordnungen und Gerätefunktionen. Bei geänderten asymmetrischen Stromvorgaben bestätigst du unter **Lasten** die Zuordnung der Aussenleiter. Erst **Änderungen speichern** ersetzt die bisherige Konfiguration. Messhistorie und Laufzeitdaten fallen unter die Datensicherung von Home Assistant.
+Mit **Entwurf prüfen** übernimmst du die Vorlage in die Konfiguration. Prüfe Zuordnungen und Gerätefunktionen. Bei geänderten asymmetrischen Stromvorgaben bestätigst du unter **Lasten** die Zuordnung der Aussenleiter. Erst **Änderungen speichern** ersetzt die bisherige Konfiguration.
+
+Aktiviere **Kostenhistorie mitsichern**, um die Tageswerte, Datenabdeckung, abgeschlossenen Lastvergleiche und kumulierten Beträge zusätzlich zu exportieren. Aktiviere beim Einlesen **Bisherige Kostenhistorie durch die Sicherung ersetzen**, wenn du die Beträge aus der Datei übernehmen willst. Die Historie wird beim Speichern ersetzt. Die Recorder-Messhistorie wird separat über Home Assistant gesichert.
 
 ## Kontaktart der Eingänge
 

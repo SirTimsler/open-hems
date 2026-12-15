@@ -55,6 +55,20 @@ class EnergyCostsTest(unittest.TestCase):
             value,
         )
 
+    def test_aging_out_daily_details_preserves_cumulative_values(self):
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        costs.data["days"]["2025-01-01"] = {
+            "priced": 60, "reference_seconds": 60, "import_cost": 1,
+            "reference_net": 1, "reference": 3, "shift": -1, "comparisons": 1,
+        }
+        before = costs.lifetime_values()
+        costs._today = self.start.date()
+        costs._prune(self.start.timestamp())
+        self.assertFalse(costs.data["days"])
+        self.assertEqual(costs.lifetime_values(), before)
+        self.assertEqual(before["lifetime_total_saving"], 1)
+        self.assertEqual(before["lifetime_shift_saving"], -1)
+
     def test_tariff_boundary_and_missing_tariff_are_treated_separately(self):
         costs = EnergyCosts(self.hass, self.entry, self.load)
         self.load.accounting_prices.return_value = (
