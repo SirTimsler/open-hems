@@ -1,4 +1,5 @@
 {
   "name": "Open HEMS",
-  "homeassistant": "2025.12.5"
+  "homeassistant": "2025.12.5",
+  "render_readme": true
 }
