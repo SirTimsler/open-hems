@@ -94,6 +94,10 @@
   "entity": {
     "sensor": {
       "forecast_tomorrow": { "name": "Forecast PV energy tomorrow" },
+      "lifetime_cost": { "name": "Cumulative electricity costs" },
+      "lifetime_pv_saving": { "name": "Cumulative PV and battery savings" },
+      "lifetime_shift_saving": { "name": "Cumulative load shifting savings" },
+      "lifetime_total_saving": { "name": "Cumulative total savings" },
       "service_max_current": {
         "name": "Highest grid phase current"
       },

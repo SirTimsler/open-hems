@@ -24,6 +24,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import OpenHemsCoordinator
+from .energy_costs import LIFETIME_COST_KEYS
 from .formula import DEFAULT_FORMULA_DECIMALS
 
 
@@ -123,6 +124,17 @@ _VSE_SENSORS = (
 _PROGRESS_KEYS = {
     "washing_machine_window_progress",
 }
+_LIFETIME_COST_SENSORS = tuple(
+    SensorEntityDescription(
+        key=f"lifetime_{key}",
+        translation_key=f"lifetime_{key}",
+        native_unit_of_measurement="CHF",
+        device_class=SensorDeviceClass.MONETARY,
+        state_class=SensorStateClass.TOTAL,
+        suggested_display_precision=2,
+    )
+    for key in LIFETIME_COST_KEYS
+)
 
 
 async def async_setup_entry(
@@ -130,6 +142,8 @@ async def async_setup_entry(
 ) -> None:
     coordinator = hass.data[DOMAIN][entry.entry_id]
     descriptions = list(SENSORS)
+    if coordinator.energy_costs.enabled:
+        descriptions.extend(_LIFETIME_COST_SENSORS)
     if coordinator.has_legacy_washer_advisory:
         descriptions.append(_WASHER_PROGRESS)
     load = coordinator.load

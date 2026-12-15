@@ -94,6 +94,10 @@
   "entity": {
     "sensor": {
       "forecast_tomorrow": { "name": "PV-Ertrag morgen" },
+      "lifetime_cost": { "name": "Stromkosten kumuliert" },
+      "lifetime_pv_saving": { "name": "Ersparnis PV und Batterie kumuliert" },
+      "lifetime_shift_saving": { "name": "Ersparnis durch Lastverschiebung kumuliert" },
+      "lifetime_total_saving": { "name": "Gesamtersparnis kumuliert" },
       "service_max_current": {
         "name": "Höchster Phasenstrom am Hausanschluss"
       },

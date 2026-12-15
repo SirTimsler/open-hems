@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import UTC, datetime, time, timedelta
+from copy import deepcopy
+from datetime import UTC, date, datetime, time, timedelta
 from itertools import pairwise
 from math import isfinite
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
+import voluptuous as vol
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
@@ -19,7 +21,75 @@ _WATT_SECONDS_PER_KWH = 3_600_000
 _MAX_SESSION = 24 * 3600
 _FLOW_RETENTION = 4 * _MAX_SESSION
 _DAY_RETENTION = 400
+_EVENT_RETENTION = 2500
 COST_ENERGY_UNITS = {unit: factor for unit, factor in ENERGY_TO_KWH.items() if unit}
+LIFETIME_COST_KEYS = ("cost", "pv_saving", "shift_saving", "total_saving")
+
+
+def _number(value: Any) -> int | float:
+    if type(value) not in (int, float) or not -1e100 <= value <= 1e100:
+        raise vol.Invalid("Ungültiger Zahlenwert in der Kostenhistorie")
+    return value
+
+
+def _day_key(value: str) -> str:
+    try:
+        if date.fromisoformat(value).isoformat() == value:
+            return value
+    except ValueError:
+        pass
+    raise vol.Invalid("Ungültiges Datum in der Kostenhistorie")
+
+
+_DAY_ROW = vol.Schema(
+    {
+        **{
+            vol.Optional(key): _number
+            for key in (
+                "import_cost",
+                "feed_credit",
+                "reference",
+                "reference_net",
+                "shift",
+                "pv_shift",
+            )
+        },
+        **{
+            vol.Optional(key): vol.All(_number, vol.Range(min=0))
+            for key in (
+                "sampled",
+                "imported",
+                "exported",
+                "import_priced",
+                "feed_priced",
+                "priced",
+                "reference_seconds",
+                "estimated_seconds",
+                "estimated_grid_seconds",
+                "estimated_tariff_seconds",
+                "missing_comparisons",
+                "comparisons",
+            )
+        },
+    }
+)
+_EVENT = {
+    vol.Required("name"): vol.All(str, vol.Length(max=100)),
+    vol.Required("actual"): vol.All(_number, vol.Range(min=0, max=253402214399)),
+    vol.Required("reference"): vol.All(_number, vol.Range(min=0, max=253402214399)),
+    vol.Required("energy"): vol.All(_number, vol.Range(min=0)),
+    vol.Required("saved"): _number,
+}
+COST_HISTORY_SCHEMA = vol.Schema(
+    {
+        vol.Required("version"): 1,
+        vol.Required("days"): vol.All(
+            {vol.All(str, _day_key): _DAY_ROW}, vol.Length(max=_DAY_RETENTION + 1)
+        ),
+        vol.Required("archived"): _DAY_ROW,
+        vol.Required("events"): vol.All([_EVENT], vol.Length(max=_EVENT_RETENTION)),
+    }
+)
 
 
 def costs_grid_source(config):
@@ -59,6 +129,32 @@ def _diff(before, after):
     return energy if isfinite(energy) else None
 
 
+def _amounts(totals: defaultdict[str, float]) -> dict[str, float | None]:
+    priced = totals["priced"]
+    cost = (
+        totals["import_cost"] - totals["feed_credit"]
+        if totals["import_priced"] or totals["feed_priced"] or priced
+        else None
+    )
+    shift = totals["shift"] if totals["comparisons"] else None
+    reference_seconds = totals["reference_seconds"]
+    pv = (
+        totals["reference"] - totals["reference_net"] + totals["pv_shift"]
+        if reference_seconds > 0
+        else None
+    )
+    return {
+        "cost": cost,
+        "pv_saving": pv,
+        "shift_saving": shift,
+        "total_saving": (
+            pv + (shift or 0)
+            if pv is not None and abs(reference_seconds - priced) < 0.01
+            else None
+        ),
+    }
+
+
 def _power_energy(before, after, start_fraction, end_fraction, duration):
     """Integrate signed power in a subinterval and split at a zero crossing."""
     if before is None or after is None:
@@ -90,10 +186,17 @@ class EnergyCosts:
             if device.get("cost_reference_time")
         ]
         self.store = costs_store(hass, entry.entry_id)
-        self.data = {"days": {}, "flows": {}, "pending": [], "events": []}
+        self.data = {
+            "days": {},
+            "archived": {},
+            "flows": {},
+            "pending": [],
+            "events": [],
+        }
         self.previous = None
         self.runs = {}
         self.dirty = False
+        self._restoring = False
         self._zone = None
         self._today = None
         self._next_save = 0
@@ -103,12 +206,54 @@ class EnergyCosts:
         return self.config.get("enabled", False)
 
     async def async_setup(self):
-        if self.enabled and (saved := await self.store.async_load()):
+        if saved := await self.store.async_load():
             self.data.update(saved)
 
     async def async_close(self):
         if self.dirty:
             await self.store.async_save(self.data)
+
+    def export_history(self) -> dict:
+        """Export finished accounting, without in-progress comparisons."""
+        return deepcopy(
+            {
+                "version": 1,
+                "days": self.data["days"],
+                "archived": self.data["archived"],
+                "events": self.data["events"][-_EVENT_RETENTION:],
+            }
+        )
+
+    async def async_restore_history(self, history: dict) -> bool:
+        """Replace the accounting after the restored store has been verified."""
+        replacement = {
+            **{key: history[key] for key in ("days", "archived", "events")},
+            "flows": {},
+            "pending": [],
+        }
+        self._restoring = True
+        try:
+            await self.store.async_save(replacement)
+            if await self.store.async_load() != replacement:
+                self._next_save = 0
+                return False
+            self.data = replacement
+            self.previous = None
+            self.runs.clear()
+            self.dirty = False
+            return True
+        finally:
+            self._restoring = False
+
+    def lifetime_values(self) -> dict[str, float | None]:
+        """Expose cumulative amounts beyond the daily breakdown's retention."""
+        if not self.enabled:
+            return {}
+        totals: defaultdict[str, float] = defaultdict(float, self.data["archived"])
+        for row in self.data["days"].values():
+            for key, value in row.items():
+                totals[key] += value
+        return {f"lifetime_{key}": value for key, value in _amounts(totals).items()}
 
     def _counter(self, entity):
         return (
@@ -126,7 +271,7 @@ class EnergyCosts:
         row[key] = row.get(key, 0) + value
 
     def update(self, now, house_power, zone, *, grid_power=None):
-        if not self.enabled:
+        if not self.enabled or self._restoring:
             return
         stamp = now.timestamp()
         local_day = now.astimezone(zone).date()
@@ -432,9 +577,10 @@ class EnergyCosts:
             return
         self._last_prune = self._today
         minimum = (self._today - timedelta(days=_DAY_RETENTION)).isoformat()
-        self.data["days"] = {
-            day: row for day, row in self.data["days"].items() if day >= minimum
-        }
+        for day in tuple(self.data["days"]):
+            if day < minimum:
+                for key, value in self.data["days"].pop(day).items():
+                    self._increase(self.data["archived"], key, value)
         self.data["flows"] = {
             key: row
             for key, row in self.data["flows"].items()
@@ -444,7 +590,7 @@ class EnergyCosts:
             event
             for event in self.data["events"]
             if event["actual"] >= stamp - _DAY_RETENTION * _MAX_SESSION
-        ][-2500:]
+        ][-_EVENT_RETENTION:]
 
     def snapshot(self, now, zone):
         if not self.enabled:
@@ -471,32 +617,13 @@ class EnergyCosts:
             )
             known_import = bool(totals["import_priced"] or has_data)
             known_feed = bool(totals["feed_priced"] or has_data)
-            cost = (
-                totals["import_cost"] - totals["feed_credit"]
-                if known_import or known_feed
-                else None
-            )
-            shift = totals["shift"] if totals["comparisons"] else None
             reference_seconds = totals["reference_seconds"]
-            pv = (
-                totals["reference"] - totals["reference_net"] + totals["pv_shift"]
-                if reference_seconds > 0
-                else None
-            )
-            combined = (
-                pv + (shift or 0)
-                if pv is not None and abs(reference_seconds - priced) < 0.01
-                else None
-            )
             periods[label] = {
-                "cost": cost,
+                **_amounts(totals),
                 "import_cost": totals["import_cost"] if known_import else None,
                 "feed_credit": totals["feed_credit"] if known_feed else None,
                 "imported": totals["imported"] if totals["sampled"] else None,
                 "exported": totals["exported"] if totals["sampled"] else None,
-                "pv_saving": pv,
-                "shift_saving": shift,
-                "total_saving": combined,
                 "reference_coverage": 100 * reference_seconds / priced if priced else 0,
                 "missing_comparisons": int(totals["missing_comparisons"]),
                 "estimated_house": totals["estimated_seconds"] > 0,

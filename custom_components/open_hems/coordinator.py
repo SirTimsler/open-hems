@@ -177,6 +177,7 @@ class OpenHemsCoordinator(
             **balance,
             **load_data,
             **formula_values,
+            **self.energy_costs.lifetime_values(),
             "pv_power": pv,
             "grid_power": grid,
             "battery_power": battery,

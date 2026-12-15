@@ -447,6 +447,91 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(day["cost"], 0.20 / 24)
         self.assertTrue(day["estimated_grid"])
 
+    async def test_cost_history_backup_restores_totals_to_a_new_installation(self):
+        entry = await self.add_open_hems()
+        draft = _snapshot(entry)
+        draft["options"]["workspace"] = {
+            "energy_costs": {
+                "enabled": True,
+                "fixed_buy_price": 0.3,
+                "feed_price": 0.05,
+            }
+        }
+        core, options = _validated(entry, draft, [], self.hass)
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        costs = self.hass.data[DOMAIN][entry.entry_id].energy_costs
+        today = dt_util.now().date().isoformat()
+        costs.data["days"][today] = {
+            "priced": 60,
+            "import_cost": 4,
+            "feed_credit": 1,
+            "reference_seconds": 60,
+            "reference": 9,
+            "reference_net": 3,
+            "shift": 2,
+            "comparisons": 1,
+        }
+        costs.data["archived"] = {"priced": 60, "import_cost": 8}
+        stamp = dt_util.utcnow().timestamp()
+        costs.data["events"] = [
+            {
+                "name": "Boiler",
+                "actual": stamp,
+                "reference": stamp,
+                "energy": 1,
+                "saved": 2,
+            }
+        ]
+        connection = MagicMock()
+        export = unwrap(websocket_export)
+        msg = {"id": 1, "entry": entry.entry_id, "include_entities": True}
+        export(self.hass, connection, msg)
+        self.assertNotIn("cost_history", connection.send_result.call_args.args[1])
+        export(self.hass, connection, {**msg, "include_cost_history": True})
+        backup = connection.send_result.call_args.args[1]
+
+        await self.hass.config_entries.async_remove(entry.entry_id)
+        restored = await self.add_open_hems()
+        revision = _snapshot(restored)["revision"]
+        import_msg = {
+            "id": 2,
+            "entry": restored.entry_id,
+            "revision": revision,
+            "backup": backup,
+        }
+        unwrap(websocket_import)(self.hass, connection, import_msg)
+        imported = connection.send_result.call_args.args[1]
+        self.assertFalse(
+            self.hass.data[DOMAIN][restored.entry_id].energy_costs.data["days"]
+        )
+        await unwrap(websocket_save)(
+            self.hass,
+            connection,
+            {
+                "id": 3,
+                "entry": restored.entry_id,
+                "revision": revision,
+                "confirmations": [],
+                "configuration": {key: imported[key] for key in ("data", "options")},
+                "cost_history": imported["cost_history"],
+            },
+        )
+        connection.send_error.assert_not_called()
+        self.assertEqual(self.get_state(restored, "sensor", "lifetime_cost"), "11.0")
+        self.assertEqual(
+            self.get_state(restored, "sensor", "lifetime_pv_saving"), "6.0"
+        )
+        self.assertEqual(
+            self.get_state(restored, "sensor", "lifetime_shift_saving"), "2.0"
+        )
+        self.assertEqual(
+            self.get_state(restored, "sensor", "lifetime_total_saving"), "unavailable"
+        )
+        self.assertTrue(await self.hass.config_entries.async_reload(restored.entry_id))
+        restored_costs = self.hass.data[DOMAIN][restored.entry_id].energy_costs
+        self.assertEqual(restored_costs.export_history(), backup["cost_history"])
+
     async def test_energy_costs_are_configurable_persisted_and_visible(self):
         entry = await self.add_open_hems()
         draft = _snapshot(entry, self.hass)

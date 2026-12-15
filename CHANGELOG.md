@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.16.11
+
+- Kostenhistorie optional mit den Einstellungen sichern und wiederherstellen.
+- Kumulierte Stromkosten und Ersparnisse als CHF-Sensoren in Home Assistant bereitstellen.
+
 ## 0.16.10
 
 - Systemübersicht mit Stromreserve am Hausanschluss, aktueller Leistung, aktiven Regeln und Energiekosten in dieser Reihenfolge anzeigen.

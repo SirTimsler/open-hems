@@ -45,6 +45,9 @@ const backupMessages = {
     checkPhases: "Import als Entwurf geladen. Bestätige unter Lasten die Aussenleiter und speichere danach.",
     withEntities: "Mit Entitätszuordnungen",
     withoutEntities: "Ohne Entitätszuordnungen",
+    exportCosts: "Kostenhistorie mitsichern",
+    restoreCosts: "Bisherige Kostenhistorie durch die Sicherung ersetzen",
+    costsStaged: "Beim Speichern ersetzt die Sicherung auch die bisherige Kostenhistorie.",
     remap: "Vorhandene Entitätszuordnungen beim Import ersetzen",
     map: "Entitäten zuordnen",
     next: "Weiter",
@@ -88,6 +91,9 @@ const backupMessages = {
     checkPhases: "Backup loaded as a draft. Confirm the phase assignments under Loads before saving.",
     withEntities: "With entity assignments",
     withoutEntities: "Without entity assignments",
+    exportCosts: "Include cost history",
+    restoreCosts: "Replace the existing cost history with the backup",
+    costsStaged: "Saving also replaces the existing cost history with the backup.",
     remap: "Replace existing entity assignments during import",
     map: "Assign entities",
     next: "Next",
@@ -397,6 +403,7 @@ export class OpenHemsSettings extends HTMLElement {
   async open(entry) {
     this.entry = entry;
     this.transfer = null;
+    this.costHistory = null;
     this.openRules.clear();
     this.vseCatalog = null;
     this.vseStatus = null;
@@ -419,6 +426,8 @@ export class OpenHemsSettings extends HTMLElement {
 
   apply(result, {imported = false} = {}) {
     this.config = structuredClone(result);
+    this.costHistory = imported ? result.cost_history : null;
+    delete this.config.cost_history;
     this.config.options.workspace ||= {};
     this.config.options.grid_limits ||= {};
     this.config.options.wallbox ||= {};
@@ -478,7 +487,10 @@ export class OpenHemsSettings extends HTMLElement {
     this.busy = true;
     this.saveButton.disabled = true;
     try {
-      const result = await this.hass.callWS({type: "open_hems/settings/save", revision: this.config.revision, ...this.payload()});
+      const result = await this.hass.callWS({
+        type: "open_hems/settings/save", revision: this.config.revision, ...this.payload(),
+        ...(this.costHistory ? {cost_history: this.costHistory} : {}),
+      });
       this.message = "Gespeichert";
       this.messageError = false;
       this.apply(result);
@@ -495,11 +507,12 @@ export class OpenHemsSettings extends HTMLElement {
       ? backupMessages.en : backupMessages.de;
   }
 
-  async exportSettings(includeEntities) {
+  async exportSettings(includeEntities, includeCosts) {
     const entry = this.entry;
     try {
       const backup = await this.hass.callWS({
         type: "open_hems/settings/export", entry, include_entities: includeEntities,
+        ...(includeCosts ? {include_cost_history: true} : {}),
       });
       const file = new Blob([JSON.stringify(backup, null, 2) + "\n"], {type: "application/json"});
       const url = URL.createObjectURL(file);
@@ -515,7 +528,7 @@ export class OpenHemsSettings extends HTMLElement {
     }
   }
 
-  async importSettings(file, remap) {
+  async importSettings(file, remap, includeCosts) {
     if (!file || this.busy) return;
     const entry = this.entry;
     const revision = this.config.revision;
@@ -527,6 +540,7 @@ export class OpenHemsSettings extends HTMLElement {
       if (backup?.format !== "open_hems" || ![1, 2].includes(backup.version)) {
         throw new Error(t.invalidFile);
       }
+      if (!includeCosts) delete backup.cost_history;
       const result = await this.hass.callWS({type: "open_hems/settings/import", entry, revision, backup, remap});
       if (this.entry !== entry || !this.isConnected) return;
       if (this.dirty && !window.confirm(t.replaceDraft)) return;
@@ -560,6 +574,7 @@ export class OpenHemsSettings extends HTMLElement {
     if (result.omitted?.length) {
       this.message += " " + t.discarded + " · " + result.omitted.map(item => this.importSettingName(item)).join(", ");
     }
+    if (result.cost_history) this.message += " " + t.costsStaged;
     this.messageError = false;
     this.apply(result, {imported: true});
   }
@@ -847,12 +862,13 @@ export class OpenHemsSettings extends HTMLElement {
     file.accept = ".json,application/json";
     file.hidden = true;
     const remap = {enabled: false};
+    const costs = {export: false, restore: false};
     file.addEventListener("change", () => {
-      this.importSettings(file.files[0], remap.enabled);
+      this.importSettings(file.files[0], remap.enabled, costs.restore);
       file.value = "";
     });
-    const exportButton = this.button(t.withEntities, () => this.exportSettings(true));
-    const templateButton = this.button(t.withoutEntities, () => this.exportSettings(false));
+    const exportButton = this.button(t.withEntities, () => this.exportSettings(true, costs.export));
+    const templateButton = this.button(t.withoutEntities, () => this.exportSettings(false, costs.export));
     const importButton = this.button(t.import, () => file.click());
     exportButton.disabled = templateButton.disabled = importButton.disabled = this.busy;
     const exports = el("div", null, "actions");
@@ -860,7 +876,10 @@ export class OpenHemsSettings extends HTMLElement {
     const imports = el("div", null, "actions");
     imports.append(importButton, file);
     const remapField = this.field(t.remap, remap, "enabled", "checkbox", {changeDraft: false});
-    return this.box(t.title, el("strong", t.export), exports, remapField, imports, el("small", t.help));
+    const exportCosts = this.field(t.exportCosts, costs, "export", "checkbox", {changeDraft: false});
+    const restoreCosts = this.field(t.restoreCosts, costs, "restore", "checkbox", {changeDraft: false});
+    return this.box(t.title, el("strong", t.export), exportCosts, exports,
+      remapField, restoreCosts, imports, el("small", t.help));
   }
 
   start() {
