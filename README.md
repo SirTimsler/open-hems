@@ -13,7 +13,27 @@ Open HEMS ist ein offenes und herstellerunabhängig konzipiertes Heimenergiemana
 
 **Hinweis zur KI-Entwicklung:** Der Programmcode von Open HEMS wurde mithilfe künstlicher Intelligenz (KI) erstellt. Trotz sorgfältiger Weiterentwicklung können Fehler nicht ausgeschlossen werden. Die Konfiguration und das Verhalten der Integration müssen vor dem produktiven Einsatz überprüft werden. Open HEMS ersetzt keine vorgeschriebenen elektrischen Schutz- und Sicherheitseinrichtungen.
 
-[Anleitung](docs/ANLEITUNG.md) · [Änderungsprotokoll](CHANGELOG.md) · [Mitwirken](CONTRIBUTING.md)
+[Systemanforderungen](#systemanforderungen) · [Anleitung](docs/ANLEITUNG.md) · [Änderungsprotokoll](CHANGELOG.md) · [Mitwirken](CONTRIBUTING.md)
+
+## Systemanforderungen
+
+Open HEMS läuft als Integration im Home-Assistant-Prozess. Plane Prozessor, Arbeitsspeicher und Speicherplatz für Home Assistant und die übrigen installierten Dienste gemeinsam.
+
+| Bereich | Voraussetzung oder Richtwert |
+| --- | --- |
+| Home Assistant | **Home Assistant Core 2025.12.5 oder neuer.** Installation über den integrierten Marketplace, über HACS oder manuell. |
+| Raspberry Pi | Home Assistant empfiehlt für Home Assistant OS einen **Raspberry Pi 4 oder 5 mit mindestens 2 GB RAM**. Die 2 GB beziehen sich auf das gesamte System. [Offizielle Installationsanleitung](https://www.home-assistant.io/installation/raspberrypi/) |
+| Speicherplatz | Für Home Assistant OS auf dem Raspberry Pi empfiehlt Home Assistant eine microSD-Karte mit **mindestens 32 GB**. Der Platzbedarf wächst unter anderem mit der Recorder-Messhistorie und den Sicherungen. [Offizielle Installationsanleitung](https://www.home-assistant.io/installation/raspberrypi/) |
+
+### Gemessener Zusatzbedarf von Open HEMS
+
+| Messung | Ergebnis |
+| --- | --- |
+| Zusätzliche Python-Speicherbelegung | ca. **2 MiB** nach dem Einrichten, ca. **4 MiB** mit voller simulierter Kostenhistorie |
+| Berechnung und Aktualisierung der Messwerte | im Mittel **0,4 ms CPU-Zeit** pro Zyklus. Der Zyklus läuft regulär alle fünf Sekunden. |
+| Daten für die Systemübersicht erstellen | im Mittel **2,7 ms CPU-Zeit** pro Abruf |
+
+Gemessen wurde Open HEMS **0.16.11** unter Home Assistant Core **2026.11.3** auf einem x86-64-Testsystem mit zwei simulierten PV-Quellen, drei gemessenen Phasen und aktivierter Kostenrechnung. Die volle Testhistorie umfasste 401 Tageswerte, 2’500 Lastvergleiche und vier Tage an Minutenwerten für Lastvergleiche. Die RAM-Messung erfasst die zusätzliche Python-Speicherbelegung. Die CPU-Werte messen den Home-Assistant-Hauptthread bei simulierten Messwerten und lokal konfigurierten Strompreisen. Auf der eigenen Installation beeinflussen Datenbankabfragen, Tarif- und Prognoseabrufe sowie weitere Geräte und Apps die Auslastung.
 
 ## Warum ein Energiemanagementsystem (EMS)?
 
@@ -89,13 +109,13 @@ Durch einen offenen und herstellerunabhängigen Ansatz auf Basis von Home Assist
 
 **Die Energiewende findet nicht nur in Kraftwerken und Stromnetzen statt, sondern auch in jedem einzelnen Haushalt.**
 
-## Installation über HACS
+## Installation über Marketplace oder HACS
 
-Vorausgesetzt werden **Home Assistant Core 2025.12.5 oder neuer** und eine eingerichtete [HACS-Installation](https://www.hacs.xyz/docs/use/download/download/).
+Ab Home Assistant **2026.11** findest du den integrierten Marketplace unter **Einstellungen → Marketplace**. Auf älteren unterstützten Core-Versionen erfolgt die Installation über [HACS](https://www.hacs.xyz/docs/use/download/download/). [Home-Assistant-Marketplace](https://www.home-assistant.io/integrations/marketplace/)
 
 [![In HACS öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=SirTimsler&repository=open-hems&category=integration)
 
-1. Öffne in der [HACS-Übersicht](https://www.hacs.xyz/docs/faq/custom_repositories/) das Menü **⋮ → Benutzerdefinierte Repositorys** und füge `https://github.com/SirTimsler/open-hems` als **Integration** hinzu. Falls Open HEMS im HACS-Katalog angezeigt wird, kannst du die Integration direkt auswählen.
+1. Füge `https://github.com/SirTimsler/open-hems` als benutzerdefiniertes Repository hinzu. Wähle in HACS den Typ **Integration**. Ist Open HEMS bereits im Marketplace oder in HACS aufgeführt, kannst du den Eintrag direkt öffnen. [Benutzerdefinierte Repositorys in HACS](https://www.hacs.xyz/docs/faq/custom_repositories/)
 2. Lade **Open HEMS** herunter und starte Home Assistant neu.
 3. Öffne **Einstellungen → Geräte & Dienste → Integration hinzufügen**, wähle **Open HEMS** und ordne deine Messentitäten zu. PV-Prognosen und Regeln richtest du danach in der Seitenleiste unter **Open HEMS → Konfiguration** ein.
 

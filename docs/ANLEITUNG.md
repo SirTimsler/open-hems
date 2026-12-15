@@ -4,9 +4,9 @@ Open HEMS liest PV-, Netz- und Batteriemessungen. Du kannst den gemessenen PV-Ü
 
 ## Installation und Update
 
-Voraussetzung ist mindestens Home Assistant Core 2025.12.5.
+Voraussetzung ist mindestens Home Assistant Core 2025.12.5. Die [Systemanforderungen](../README.md#systemanforderungen) erläutern Hardware, Arbeitsspeicher und die gemessene Zusatzlast.
 
-1. Im [HACS-Dashboard](https://www.hacs.xyz/docs/faq/custom_repositories/) **⋮ → Benutzerdefinierte Repositories** öffnen und `https://github.com/SirTimsler/open-hems` als **Integration** hinzufügen. Wenn Open HEMS bereits im HACS-Katalog angezeigt wird, kannst du es direkt auswählen.
+1. Öffne den Marketplace unter **Einstellungen → Marketplace** ab Home Assistant 2026.11 oder das [HACS-Dashboard](https://www.hacs.xyz/docs/faq/custom_repositories/). Füge `https://github.com/SirTimsler/open-hems` als benutzerdefiniertes Repository hinzu. Wähle in HACS den Typ **Integration**. Wenn Open HEMS bereits aufgeführt ist, kannst du den Eintrag direkt öffnen.
 2. **Open HEMS** herunterladen und Home Assistant neu starten.
 3. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen** nach **Open HEMS** suchen und deine Messentitäten zuordnen. PV-Prognosen und Verbraucherregeln richtest du danach über **Open HEMS → Konfiguration** ein.
 
