@@ -12,6 +12,12 @@ Mit [JSON / VSE](STROMTARIFE.md) verwendet die Kostenrechnung die zum Messzeitpu
 
 Für eine Last kannst du zusätzlich ihren eigenen fortlaufenden Energiezähler und ihre übliche Startzeit eingeben. Open HEMS erfasst vollständige Vorgänge, die eine Lastregel startet und deren Freigabeschalter den Start bestätigt. Der Vergleich verwendet die übliche Startzeit am selben lokalen Kalendertag und die gemessene Dauer und Energieverteilung des Vorgangs.
 
+## Meldezeiten und Preislücken
+
+Open HEMS verwendet bei Energiezählern die Meldezeit in Home Assistant. Ein erneut gemeldeter identischer Zählerstand bestätigt einen Verbrauch von null. Das erneute Abfragen eines alten Zustands liefert keinen neuen Messwert. Zeitversetzte Zähler werden bis zum letzten gemeinsam belegten Zeitpunkt ausgewertet. Bei mehr als 120 Sekunden zwischen Meldungen oder bei einem Rücksprung beginnt die Erfassung mit einem neuen Ausgangswert. Über einen Tarifwechsel verteilt Open HEMS die Differenz zeitanteilig und kennzeichnet die Schätzung.
+
+Für Bezug und Einspeisung zählt jeweils der Preis der geflossenen Energie. Bei reinem Bezug reicht der Bezugspreis für die effektiven Kosten. Fehlt er, bleibt der Betrag ohne andere bewertbare Energie unverfügbar. Ein expliziter Tarif von 0 CHF/kWh ist gültig. Bei teilweise bewertbarer Energie zeigt die Kachel den Teilbetrag und den fehlenden Tarif. Ein Vergleich mit reinem Netzbezug erfordert zusätzlich einen gültigen Bezugspreis.
+
 ## Kachel und Berechnung
 
 Wähle in der Systemübersicht **Heute**, **Monat** oder **Jahr**. Die Abdeckung zeigt, für welchen Anteil des Zeitraums Energie und gültige Preise vorliegen. Bei Verwendung der Netzleistung kennzeichnet die Kachel die umgerechneten kWh als Schätzung. Die Auswertung beginnt mit der Einrichtung. Ist die Abdeckung unvollständig, stellen die angezeigten Beträge die erfassten Teilwerte dar. Zähler-Resets, längere Messlücken und Tarifintervalle ohne Preis bleiben offen. Die Rechnung erfasst die verbrauchsabhängigen Kosten. Grundgebühren, Leistungspreise und andere feste Rechnungspositionen können separat anfallen.
@@ -29,6 +35,14 @@ Die Kachel rechnet mit dem historischen Tarif zum Messzeitpunkt. Wenn du später
 
 ## Externe Auswertungen
 
-Bei aktivierter Kostenerfassung gibt es in Home Assistant vier kumulierte CHF-Sensoren für Stromkosten, Ersparnis aus PV und Batterie, Ersparnis aus Lastverschiebung sowie Gesamtersparnis. Für eine Amortisationsrechnung ausserhalb von Open HEMS kannst du den aktuellen Zustand des gewünschten Sensors übernehmen. Er enthält die erfassten oder wiederhergestellten Beträge und summiert auch ältere Tage, deren Tagesdetails bereits bereinigt wurden. Wenn für die Gesamtersparnis die Vergleichsbasis fehlt, bleibt dieser Sensor nicht verfügbar.
+Für eine Amortisationsrechnung kannst du die kumulierten CHF-Sensoren in Home Assistant verwenden. Neben Stromkosten, PV und Batterie, Lastverschiebung und Gesamtersparnis stehen drei weitere Sensoren zur Verfügung.
+
+| Sensor | Bedeutung |
+| --- | --- |
+| Ersparnis in vergleichbaren Zeiträumen kumuliert | Summe der Ersparnisse in den auswertbaren Zeiträumen mit Hausverbrauch und gültigen Preisen. Bei vollständiger Vergleichsbasis entspricht sie der Gesamtersparnis. Fehlende Zeiträume werden nicht hochgerechnet. |
+| Anteil bewerteter Netzenergie | Anteil der gemessenen kWh mit gültigem Preis in der jeweiligen Richtung, bezogen auf die Summe von Bezug und Einspeisung. |
+| Abdeckung des Kostenvergleichs | Anteil der bepreisten Zeit mit verwertbarer Hausverbrauchsmessung oder Schätzung und gültigem Bezugspreis. |
+
+Der bisherige Sensor **Gesamtersparnis kumuliert** bleibt bei einer unvollständigen Vergleichsbasis unverfügbar. Für ältere Sicherungen mit Preislücken fehlen teilweise die bepreisten kWh und die zeitliche Zuordnung von Lastverschiebungen. Open HEMS erhält die alten Beträge und weist nur belegbare Anteile aus.
 
 Unter **Konfiguration → Start → Sichern und wiederherstellen** kannst du die [Kostenhistorie mitsichern](KONFIGURATION.md#einstellungen-sichern-und-wiederherstellen).

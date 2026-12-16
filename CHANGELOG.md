@@ -1,5 +1,13 @@
 # Changelog
 
+## Noch nicht veröffentlicht
+
+- Zeitversatz pro Ladephase prüfen, Ausgänge je Installation reservieren und die stündliche PV-Prognose im Hintergrund abrufen.
+- Fehlende Tarifpläne und alte Formeleingänge kennzeichnen. Ladezustandsgrenzen während einer übergeordneten Betriebsartregel weiter beobachten.
+- Freigaben und Sperrgründe in Vorschau und Betrieb gleich berechnen. Benötigte Messpunkte auch bei der Neukonfiguration in Home Assistant prüfen.
+- Kosten nach tatsächlichen Zählermeldungen verbuchen, fehlende Preise anzeigen und Sicherungen am Tageswechsel verlustfrei einlesen.
+- Drei weitere Sensoren für vergleichbare Ersparnis und Datenabdeckung anbieten. Integration und Frontend automatisch in GitHub Actions prüfen.
+
 ## 0.16.11
 
 - Kostenhistorie optional mit den Einstellungen sichern und wiederherstellen.

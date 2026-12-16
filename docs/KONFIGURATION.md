@@ -56,11 +56,19 @@ Für andere Quellen kannst du **Einzelne Sensoren** auswählen. Ordne für die S
 
 Unterstützt die Forecast.Solar-Integration die Aktion `forecast_solar.get_forecast` und sind alle Prognosequellen Forecast.Solar-Einträge, enthält der Sensor **PV-Ertrag morgen** im Attribut `hourly_forecast` zusätzlich die mittlere Prognoseleistung pro Stunde in W. Dafür sind weder eine zusätzliche Automation noch ein eigener API-Schlüssel in Open HEMS nötig. [Forecast.Solar-Aktion](https://www.home-assistant.io/actions/forecast_solar.get_forecast/)
 
+Open HEMS hält den laufenden und bis zu 400 frühere Kalendertage als Tageswerte vor. Die Beträge älterer Tage bleiben in den kumulierten Werten enthalten. Das gilt auch beim Import einer älteren Sicherung mit 402 Tageswerten.
+
+## Mehrere Installationen
+
+Mehrere Einträge können dieselben Sensoren lesen. Ein schreibender Ausgang darf jeweils nur einem aktiven Eintrag gehören. Open HEMS prüft diese Zuordnung beim Import, Speichern und Starten. Bei einem Konflikt startet der zweite Eintrag nicht. Deaktiviere die bisherige Steuerung oder entlade den bisherigen Eintrag, bevor du die andere Installation neu lädst.
+
+Die Neukonfiguration in Home Assistant prüft benötigte Messungen genauso wie das Panel. Wenn du den Ladezustand entfernen willst, deaktiviere zuerst den Batteriezyklus. Vor dem Entfernen der Netzleistung kannst du die Kostenerfassung auf separate Energiezähler umstellen. Prüfe auch die PV-Überschussfreigabe.
+
 ## Prioritäten und Vorschau
 
 Alle Regeln stehen in einer Liste. Ziehe sie am Griff nach oben oder unten oder nutze die Pfeile. Wenn mehrere Regeln dieselbe Last, dasselbe Gerät oder dieselbe Batteriefunktion steuern, hat die oberste passende Regel Vorrang. Bestehende Regeln werden in ihrer bisherigen Prioritätsreihenfolge angezeigt. Bei Lastregeln mit bisher gleicher Priorität steht das Ausschalten vor dem Einschalten. Nach dem Verschieben speicherst du die Reihenfolge mit **Änderungen speichern**.
 
-Neue Regeln sind zunächst deaktiviert. Eine neue Last wird erst nach **Last aktiv steuern** von Open HEMS geschaltet. Beim Bearbeiten siehst du direkt an jeder Bedingung, ob sie erfüllt (grün), nicht erfüllt (rot) oder nicht auswertbar (grau) ist. Grau erscheint etwa bei einer fehlenden Entität, einem leeren Vergleichswert oder einer veralteten Messung. Die Statusanzeige aktualisiert sich mit den aktuellen Werten. Unter **Regelvorschau** siehst du automatisch, welche Entscheidungen und Sperren für den Entwurf gelten. Die Vorschau sendet keine Schaltbefehle.
+Neue Regeln sind zunächst deaktiviert. Eine neue Last wird erst nach **Last aktiv steuern** von Open HEMS geschaltet. Beim Bearbeiten siehst du direkt an jeder Bedingung, ob sie erfüllt (grün), nicht erfüllt (rot) oder nicht auswertbar (grau) ist. Grau erscheint etwa bei einer fehlenden Entität, einem leeren Vergleichswert oder einer veralteten Messung. Die Statusanzeige aktualisiert sich mit den aktuellen Werten. Unter **Regelvorschau** siehst du automatisch, welche Entscheidungen und Sperren für den Entwurf gelten. Die Vorschau berücksichtigt Phasenreserve, Mindestlaufzeit, Mindestpause, Ladeanforderung und ausstehende Sollwerte. Sie sendet keine Schaltbefehle. Bei einer pausierten Ladestation nennt die Kachel **Aktive Regeln** den Sperrgrund.
 
 Eine **Eingangsfreigabe** gibt die gewünschte Stellung eines Eingangs vor. Ein abweichender oder fehlender Wert pausiert die betreffende Steuerung ab dieser Priorität abwärts. Für die automatische Batteriesteuerung gilt die Freigabegrenze unter **Batterie → Steuerung**. Bei einer Eingangsfreigabe auf der höchsten Prioritätsstufe kann sie auch Handvorgaben blockieren. Das optionale Meldealter gilt für Quellen, die sich regelmässig melden.
 
@@ -105,7 +113,7 @@ Starte Home Assistant nach einem Update der Integration vollständig neu und öf
 
 1. Lege unter **Batterie → Entladeprofile** ein Profil an, zum Beispiel **Grundverbrauch** mit **300 W**.
 2. Füge unter **Regeln → Regel hinzufügen** eine Regel vom Typ **Batterie-Entladeprofil** hinzu und wähle das Profil aus. **Von 22:00 bis 06:00** läuft über Mitternacht. Optional kannst du weitere Bedingungen hinzufügen, etwa ob die Wärmepumpe läuft. Das oberste passende Entladeprofil gewinnt.
-3. Der **Batteriezyklus nach Ladezustand** erscheint beim Aktivieren standardmässig ganz oben. Ziehe eine **Batterie-Betriebsart**-Regel darüber, wenn sie bei erfüllten Bedingungen übernehmen soll. Wenn ihre Bedingungen nicht mehr zutreffen, führt Open HEMS den Zyklus weiter. Die Prioritätsgrenze für Eingangsfreigaben findest du unter **Batterie → Steuerung**. Wenn der Zyklus deaktiviert ist und keine Betriebsartregel greift, gibt Open HEMS die Steuerung bei erfüllten Freigaben an die Fronius-Automatik zurück.
+3. Der **Batteriezyklus nach Ladezustand** erscheint beim Aktivieren standardmässig ganz oben. Ziehe eine **Batterie-Betriebsart**-Regel darüber, wenn sie bei erfüllten Bedingungen übernehmen soll. Auch während dieser Zeit merkt sich der Zyklus die zuletzt erreichte Ladezustandsgrenze. Nur die gewinnende Betriebsartregel steuert den Ausgang. Nach ihrer Freigabe setzt Open HEMS den Zyklus in der gespeicherten Phase fort. Fehlende Messwerte ändern die Phase nicht. Die Prioritätsgrenze für Eingangsfreigaben findest du unter **Batterie → Steuerung**. Wenn der Zyklus deaktiviert ist und keine Betriebsartregel greift, gibt Open HEMS die Steuerung bei erfüllten Freigaben an die Fronius-Automatik zurück.
 
 Mit **Automatik** übernimmt Fronius die Wahl zwischen Laden und Entladen. Wähle **Nur Entladen**, wenn die Regel ausschliesslich die Entladung erlauben soll.
 
