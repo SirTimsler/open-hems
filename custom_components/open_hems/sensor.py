@@ -16,6 +16,7 @@ from homeassistant.const import (
     UnitOfElectricCurrent,
     UnitOfEnergy,
     UnitOfPower,
+    UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import DeviceInfo
@@ -42,6 +43,13 @@ SENSORS = (
     _power_sensor("pv_power", "PV actual"),
     _power_sensor("grid_power", "Grid power"),
     _power_sensor("house_load", "House load"),
+    SensorEntityDescription(
+        key="base_load",
+        translation_key="base_load",
+        native_unit_of_measurement=UnitOfPower.WATT,
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
     _power_sensor("battery_power", "Battery power"),
     _power_sensor("measured_pv_surplus", "Measured PV surplus"),
     _power_sensor("available_power", "Available flexible power"),
@@ -157,6 +165,25 @@ async def async_setup_entry(
     if coordinator.has_legacy_washer_advisory:
         descriptions.append(_WASHER_PROGRESS)
     load = coordinator.load
+    if load.supply.enabled:
+        descriptions.append(
+            SensorEntityDescription(
+                key="supply_mode",
+                translation_key="supply_mode",
+                device_class=SensorDeviceClass.ENUM,
+                options=["grid", "island", "uncertain", "confirming", "returning"],
+            )
+        )
+    if load.supply.active:
+        descriptions.extend(
+            SensorEntityDescription(
+                key=k,
+                translation_key=k,
+                device_class=SensorDeviceClass.DURATION,
+                native_unit_of_measurement=UnitOfTime.HOURS,
+            )
+            for k in ("runtime_base", "runtime_now", "runtime_without_pv")
+        )
     if load.phases:
         descriptions.extend(_GRID_SENSORS)
     if load.ev_switch:
@@ -214,6 +241,14 @@ class OpenHemsSensor(CoordinatorEntity[OpenHemsCoordinator], SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict | None:
+        key = self.entity_description.key
+        if key == "base_load":
+            return {
+                "provisional": self.coordinator.baseload.peak is not None
+                or self.coordinator.data.get("house_load") is None
+            }
+        if key in ("runtime_base", "runtime_now"):
+            return {"pv_source": self.coordinator.pv_method}
         if self.entity_description.key == "forecast_tomorrow":
             forecast = self.coordinator.forecast
             return {

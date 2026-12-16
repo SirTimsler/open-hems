@@ -33,7 +33,6 @@ from .load_management import price_slots
 from .readings import (
     PERCENT,
     POWER_TO_WATTS,
-    energy_readings,
     input_state,
     number,
     pv_sources,
@@ -68,6 +67,7 @@ async def async_setup_overview(hass: HomeAssistant) -> None:
             )
             for file in (
                 "overview.js",
+                "island.js",
                 "settings.js",
                 "entity-search.js",
                 "vse-view.js",
@@ -85,7 +85,7 @@ async def async_show_overview(hass: HomeAssistant, version: str) -> None:
         hass,
         frontend_url_path=_PANEL_PATH,
         webcomponent_name="open-hems-overview",
-        module_url=f"{_MODULE_PATH}?v={version}-review1",
+        module_url=f"{_MODULE_PATH}?v={version}-island1",
         sidebar_title="Open HEMS",
         sidebar_icon="mdi:home-lightning-bolt-outline",
         require_admin=True,
@@ -215,7 +215,8 @@ def overview_snapshot(
 ) -> dict[str, Any]:
     """Report mapped inputs, latest requests and independently reported states."""
     load = coordinator.load
-    config = coordinator.entry.data
+    supply = load.supply
+    config = supply.sources
     groups: dict[str, list[dict]] = {}
     workspace = load.workspace
     point_meta = {row["entity"]: row for row in workspace.get("points", [])}
@@ -321,7 +322,7 @@ def overview_snapshot(
         return numeric if status in {"ok", "phase_overload"} else None
 
     sources = pv_sources(config)
-    pv, grid, battery, soc = energy_readings(coordinator.hass, config, now)
+    pv, grid, battery, soc = supply.readings(now)
     if len(sources) > 1:
         groups.setdefault("pv", []).append(
             {
@@ -334,7 +335,17 @@ def overview_snapshot(
         )
     for entity in sources:
         point("pv", "pv_power", entity, units=POWER_TO_WATTS, minimum=0)
-    point("energy", "grid_power", config.get(CONF_GRID_POWER), units=POWER_TO_WATTS)
+    if supply.paused:
+        if supply.island:
+            point(
+                "energy",
+                "backup_power",
+                supply.cfg.get("house_power"),
+                age=supply.max_age,
+                units=POWER_TO_WATTS,
+            )
+    else:
+        point("energy", "grid_power", config.get(CONF_GRID_POWER), units=POWER_TO_WATTS)
     point(
         "battery_cycle",
         "battery_power",
@@ -366,14 +377,15 @@ def overview_snapshot(
 
     phase_currents: dict[str, float | None] = {}
     phase_reserves: dict[str, float | None] = {}
-    for phase, entity_id in load.phases.items():
+    mains = supply.cfg.get("currents", {}) if supply.paused else load.phases
+    for phase, entity_id in mains.items():
         current = point(
             "mains",
             phase,
             entity_id,
             age=CURRENT_SOURCE_AGE,
             units=CURRENT_UNITS,
-            fuse=load.fuse,
+            fuse=supply.cfg.get("limit_a") if supply.paused else load.fuse,
         )
         phase_currents[phase] = current
         phase_reserves[phase] = (
@@ -417,12 +429,13 @@ def overview_snapshot(
     point(
         "tariff",
         "price_sensor",
-        load.tariff_source.entity,
+        None if supply.paused else load.tariff_source.entity,
         age=TARIFF_SOURCE_AGE,
         tariff=True,
     )
 
-    for phase, entity in workspace.get("voltage", {}).items():
+    phase_config = supply.cfg if supply.paused else workspace
+    for phase, entity in phase_config.get("voltage", {}).items():
         point(
             "mains",
             f"voltage_{phase}",
@@ -434,8 +447,8 @@ def overview_snapshot(
     point(
         "mains",
         "frequency",
-        workspace.get("frequency"),
-        age=CURRENT_SOURCE_AGE,
+        phase_config.get("frequency"),
+        age=supply.max_age if supply.paused else CURRENT_SOURCE_AGE,
         units=FREQUENCY_UNITS,
         minimum=1,
     )
@@ -540,6 +553,7 @@ def overview_snapshot(
             )
         if (
             cycle.enabled
+            and not supply.paused
             and cycle.config.get("pv_release") != "none"
             and "min_surplus_w" in cycle.config
         ):
@@ -566,7 +580,7 @@ def overview_snapshot(
                 actuator=True,
             )
     cost_config = workspace.get("energy_costs", {})
-    if cost_config.get("enabled"):
+    if cost_config.get("enabled") and not supply.paused:
         for key, role in (
             ("import_energy", "cost_import_energy"),
             ("export_energy", "cost_export_energy"),
@@ -644,7 +658,7 @@ def overview_snapshot(
             )
 
     data = coordinator.data or {}
-    if load.tariff_source.url:
+    if load.tariff_source.url and not supply.paused:
         last_success = load.tariff_source.last_success
         fresh = (
             last_success is not None
@@ -664,7 +678,7 @@ def overview_snapshot(
                 "status": api_status,
             },
         )
-    if load.vse:
+    if load.vse and not supply.paused:
         source = load.vse
         state = source.status(now)["state"]
         groups.setdefault("tariff", []).insert(0, {
@@ -687,7 +701,9 @@ def overview_snapshot(
     if any(
         row["status"] == "phase_overload" for rows in groups.values() for row in rows
     ):
-        notices.append("overload")
+        notices.append("phase_overload" if supply.paused else "overload")
+    if supply.paused:
+        tariff = False
     if tariff and data.get("current_tariff") is None:
         notices.append("no_current_price")
     if tariff and data.get("tariff_window_start") is None:
@@ -707,13 +723,67 @@ def overview_snapshot(
         forecast=None,
         export_limit=0,
     )["house_load"]
+    if supply.paused:
+        house_load = supply.house(now)
+        phase_currents, phase_reserves, reserve_percent = {}, {}, None
     return {
         "entry": coordinator.entry.entry_id,
+        "supply": {
+            "mode": supply.state,
+            "active": supply.active,
+            "paused": supply.paused,
+            "frequency": supply.hz,
+            "frequency_entity": supply.cfg.get("frequency"),
+            "conflict": supply.conflict,
+            "grid_ready": supply.grid_ready,
+            "remaining": round(supply.remaining),
+            "count": supply.count,
+            "house_entity": supply.cfg.get("house_power"),
+            "estimated": supply.cfg.get("ac_estimate", False),
+            "base_load": data.get("base_load"),
+            "provisional": coordinator.baseload.peak is not None or house_load is None,
+            "runtime_base": data.get("runtime_base"),
+            "runtime_now": data.get("runtime_now"),
+            "runtime_without_pv": data.get("runtime_without_pv"),
+            "pv_method": coordinator.pv_method,
+            "battery_control": load.battery_cycle.active,
+            "pending_off": [
+                s
+                for s in sorted(load.backup.switches)
+                if load._state(s) != "off"
+                and not any(
+                    row["switch"] == s
+                    and load.notifications.allowed(key)
+                    and (
+                        load.wallbox_plan.action == "on"
+                        if s == load.ev_switch and load.wallbox_plan
+                        else load.managed.status.get(key, {}).get("action") == "on"
+                    )
+                    for key, row in load.backup.loads.items()
+                )
+            ]
+            if supply.paused
+            else [],
+            "loads": [
+                {
+                    "name": row["name"],
+                    "reason": (
+                        load.wallbox_plan.reason
+                        if row["switch"] == load.ev_switch and load.wallbox_plan
+                        else load.managed.status.get(key, {}).get("reason")
+                    ),
+                }
+                for key, row in load.backup.loads.items()
+            ]
+            if supply.paused
+            else [],
+        },
+        "notifications": load.notifications.snapshot(),
         "title": coordinator.entry.title,
         "group_names": group_names,
         "groups": groups,
         "notices": notices,
-        "active_rules": _active_rules(load, now),
+        "active_rules": [] if supply.paused else _active_rules(load, now),
         "pv_forecast": {
             "today": data.get("forecast_today"),
             "tomorrow": data.get("forecast_tomorrow"),
@@ -733,7 +803,7 @@ def overview_snapshot(
             "grid_power": grid,
             "battery_power": battery,
             "battery_soc": soc,
-            "mains": bool(load.phases),
+            "mains": bool(load.phases) and not supply.paused,
             "fuse": load.fuse,
             "margin": data.get("service_margin"),
             "reserve_percent": reserve_percent,

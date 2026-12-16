@@ -429,12 +429,20 @@ class BatteryCycle:
                 self.mode, "select_option", wait_seconds=90, option="hold"
             )
 
+    def pause(self) -> None:
+        """Do not turn loss of the meter into a forced battery mode."""
+        self.mode_rule = self.profile_rule = self.profile = None
+        self.confirmed_watts = self.surplus = self.command_status = None
+        self._retry_at = self._previous = None
+        self.state.stable = SustainedCondition()
+        self.status = "island_paused"
+
     async def close(self) -> None:
         if not self.active:
             return
         if self._task:
             await gather(self._task, return_exceptions=True)
-        if change := self._next_change("hold"):
+        if not self.controller.supply.paused and (change := self._next_change("hold")):
             await self._apply(change)
         if self._phase_changed:
             await self._store.async_save(self._stored_state())

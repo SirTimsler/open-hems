@@ -179,6 +179,7 @@ _CONDITION = vol.Schema(
             (
                 "entity",
                 "calculation",
+                "supply",
                 "price",
                 "window",
                 "tariff_level",
@@ -353,8 +354,63 @@ VSE_SETTINGS = vol.Schema({
     vol.Optional("feed_url"): vol.All(str, vol.Length(max=2048)),
     vol.Optional("fallback"): bounded(-10, 100),
 })
+_ISLAND = vol.Schema(
+    {
+        vol.Optional("mode", default="off"): vol.In(("off", "observe", "active")),
+        vol.Optional("frequency"): _SENSOR,
+        vol.Optional("contact"): domain("binary_sensor", "input_boolean"),
+        vol.Optional("hz", default=51): bounded(50.6, 55),
+        vol.Optional("max_age", default=15): bounded(5, 120),
+        vol.Optional("enter_seconds", default=10): bounded(5, 300),
+        vol.Optional("return_seconds", default=60): bounded(10, 600),
+        vol.Optional("house_power"): _SENSOR,
+        vol.Optional("ac_estimate", default=False): bool,
+        vol.Optional("invert", default=False): bool,
+        vol.Optional(CONF_BATTERY_SOC): _SENSOR,
+        vol.Optional(CONF_BATTERY_POWER): _SENSOR,
+        vol.Optional(CONF_PV_POWER): vol.All(
+            [_SENSOR], vol.Length(max=12), vol.Unique()
+        ),
+        vol.Optional("currents", default=dict): {vol.In(PHASES): _SENSOR},
+        vol.Optional("voltage", default=dict): {vol.In(PHASES): _SENSOR},
+        vol.Optional("limit_a"): bounded(0.1, 1000),
+        vol.Optional("limit_w"): bounded(1, 1000000),
+        vol.Optional("capacity_kwh"): bounded(0.1, 10000),
+        vol.Optional("reserve_soc", default=10): bounded(0, 99.9),
+        vol.Optional("efficiency", default=90): bounded(1, 100),
+        vol.Optional("charge_w"): bounded(0, 1000000),
+        vol.Optional("peak_w", default=450): bounded(10, 100000),
+        vol.Optional("peak_minutes", default=60): bounded(1, 240),
+    }
+)
+_NOTIFICATIONS = vol.Schema(
+    {
+        vol.Optional("recipients", default=list): vol.All(
+            [vol.All(domain("notify"), vol.NotIn(["notify.send_message"]))],
+            vol.Unique(),
+            vol.Length(max=12),
+        ),
+        vol.Optional("timeout", default=300): bounded(15, 3600),
+        vol.Optional("rules", default=list): vol.All(
+            [
+                {
+                    **_META,
+                    vol.Required("trigger"): text(100),
+                    vol.Optional("enabled", default=False): bool,
+                    vol.Optional("level", default="info"): vol.In(("info", "warning")),
+                    vol.Optional("message"): text(500),
+                    vol.Optional("repeat_minutes", default=0): bounded(0, 1440),
+                }
+            ],
+            vol.Length(max=80),
+        ),
+    }
+)
+
 _SCHEMA = vol.Schema(
     {
+        vol.Optional("island"): _ISLAND,
+        vol.Optional("notifications"): _NOTIFICATIONS,
         vol.Optional("groups", default=list): vol.All([_GROUP], vol.Length(max=100)),
         vol.Optional("points", default=list): vol.All([_POINT], vol.Length(max=300)),
         vol.Optional("loads", default=list): vol.All([_LOAD], vol.Length(max=40)),
@@ -404,6 +460,49 @@ def validate_workspace(
 ) -> dict:
     """Check references, electrical mappings and the weekly time table."""
     config = _SCHEMA(raw)
+    island = config.get("island", {})
+    if island.get("mode", "off") != "off":
+        grid = options.get(GRID_LIMITS, {})
+        mains = {grid[p] for p in PHASES if grid.get(p)}
+        if not island.get("frequency") or not (
+            mains or (core or {}).get(CONF_GRID_POWER)
+        ):
+            raise vol.Invalid("Inselbetrieb · Hausfrequenz und Netzmessung zuordnen.")
+        mains.update(config.get("voltage", {}).values())
+        mains.update(options.get(WALLBOX, {}).get("ev_" + phase) for phase in PHASES)
+        mains.update(
+            row.get("current") for load in config["loads"] for row in load["phases"]
+        )
+        mains.add((core or {}).get(CONF_GRID_POWER))
+        sources = [
+            island[k]
+            for k in ("frequency", "house_power", CONF_BATTERY_SOC, CONF_BATTERY_POWER)
+            if k in island
+        ]
+        sources.extend(
+            [
+                *island["currents"].values(),
+                *island["voltage"].values(),
+                *island.get(CONF_PV_POWER, []),
+            ]
+        )
+        if mains.intersection(sources) or len(sources) != len(set(sources)):
+            raise vol.Invalid(
+                "Inselbetrieb · Unterschiedliche Messpunkte der Hausseite wählen. Netzwerte sind keine Ersatzwerte."
+            )
+    notices = config.get("notifications", {}).get("rules", [])
+    choices = {"supply:island", "supply:grid", "supply:uncertain"}
+    choices.update(
+        f"{bucket}:{row['id']}"
+        for bucket in ("rules", "battery_rules", "device_rules", "permissions")
+        for row in config.get(bucket, [])
+    )
+    if any(n["trigger"] not in choices for n in notices) or len(
+        {n["id"] for n in notices}
+    ) != len(notices):
+        raise vol.Invalid(
+            "Benachrichtigungen · Vorhandene Regel auswählen und doppelte Kennungen entfernen."
+        )
     costs = config.get("energy_costs", {})
     if config["tariff_mode"] == "vse":
         vse = config.get("vse", {})
@@ -741,6 +840,11 @@ def _validate_condition(name: str, condition: dict) -> None:
         raise vol.Invalid(f"{name}: Mindestens einen Wochentag wählen")
     if isinstance(target, list) and source != "weekday":
         raise vol.Invalid(f"{name}: Einzelnen Vergleichswert angeben")
+    if source == "supply" and (
+        target not in ("grid", "island", "uncertain")
+        or condition["op"] not in ("eq", "ne")
+    ):
+        raise vol.Invalid("Betriebsart wählen.")
     if source == "window" and target not in ("on", "off"):
         raise vol.Invalid(f"{name}: Tarifstatus als on oder off angeben")
     if source == "tariff_level" and (
@@ -923,10 +1027,27 @@ def evaluate_conditions(
     """Return an indeterminate result when unavailable inputs prevent evaluation."""
     if not rule["conditions"]:
         return True
+    if config.get("tariff_paused") and any(
+        part["source"] in {"price", "window", "tariff_level"}
+        for item in rule["conditions"]
+        for part in item.get("conditions", [item])
+    ):
+        return None
     polarities = config.get("input_polarities", {})
     tariff_level = config.get("current_tariff_level")
     results = [
-        _matches(hass, row, now, local, price, window, polarities, issues, tariff_level)
+        _matches(
+            hass,
+            row,
+            now,
+            local,
+            price,
+            window,
+            polarities,
+            issues,
+            tariff_level,
+            config.get("supply"),
+        )
         for row in rule["conditions"]
     ]
     return _combine_conditions(rule.get("logic", "all"), results)
@@ -1077,17 +1198,37 @@ def _matches(
     polarities: dict[str, bool],
     issues: list | None,
     tariff_level: str | None,
+    supply: str | None = None,
 ) -> bool | None:
     source = row["source"]
     if source == "group":
         return _combine_conditions(
             row.get("logic", "all"),
             [
-                _matches(hass, member, now, local, price, window, polarities, issues, tariff_level)
+                _matches(
+                    hass,
+                    member,
+                    now,
+                    local,
+                    price,
+                    window,
+                    polarities,
+                    issues,
+                    tariff_level,
+                    supply,
+                )
                 for member in row["conditions"]
             ],
         )
     target = row["value"]
+    if source == "supply":
+        if (
+            supply is None
+            or supply == "disabled"
+            or (supply not in ("grid", "island") and target != "uncertain")
+        ):
+            return None
+        return COMPARATORS[row["op"]](supply, target)
     if source == "weekday":
         return local.weekday() in target
     if source == "time_range":

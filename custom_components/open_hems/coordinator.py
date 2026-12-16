@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
+from .autonomy import BaseLoad, autonomy, solar_intervals
 from .const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
@@ -30,7 +31,6 @@ from .energy import SustainedCondition, energy_balance
 from .energy_costs import EnergyCosts
 from .formula import FormulaError, compile_formula, evaluate_formula
 from .load_controller import LoadController
-from .readings import energy_readings
 from .solar_forecast import SolarForecast
 from .solar_yield import SolarYield
 from .vse_tariffs import ZONE
@@ -54,6 +54,8 @@ class OpenHemsCoordinator(
         self.entry = entry
         self._control_started = False
         self.load = LoadController(hass, entry)
+        self.baseload = BaseLoad(self.load.supply.cfg)
+        self.pv_method = "none"
         self.energy_costs = EnergyCosts(hass, entry, self.load)
         self.forecast = SolarForecast(
             hass, entry.data, self.load.workspace.get("forecasts", [])
@@ -140,7 +142,8 @@ class OpenHemsCoordinator(
         load_data = await self.load.async_update(dt_util.utcnow())
         now = dt_util.utcnow()
         forecast = self.forecast.update(now, self.entry)
-        pv, grid, battery, soc = energy_readings(self.hass, config, now)
+        supply = self.load.supply
+        pv, grid, battery, soc = supply.readings(now)
 
         balance = energy_balance(
             pv=pv,
@@ -153,6 +156,8 @@ class OpenHemsCoordinator(
             export_limit=float(config.get(CONF_EXPORT_LIMIT, DEFAULT_EXPORT_LIMIT)),
         )
 
+        if supply.paused:
+            balance["house_load"] = supply.house(now)
         washer_progress: float | None = None
         recommended: bool | None = None
         if self._washer_window is not None:
@@ -181,16 +186,44 @@ class OpenHemsCoordinator(
                 self.formula_errors[formula_id] = error
 
         measured_house = balance["house_load"]
-        self.energy_costs.update(
-            now,
-            measured_house
-            if measured_house is not None and measured_house >= 0
-            else None,
-            ZONE if self.load.vse else dt_util.DEFAULT_TIME_ZONE,
-            grid_power=grid,
+        if supply.paused:
+            self.energy_costs.pause()
+        else:
+            self.energy_costs.update(
+                now,
+                measured_house
+                if measured_house is not None and measured_house >= 0
+                else None,
+                ZONE if self.load.vse else dt_util.DEFAULT_TIME_ZONE,
+                grid_power=grid,
+            )
+        base = self.baseload.sample(now, measured_house)
+        intervals = []
+        self.pv_method = "none"
+        if supply.island and supply.cfg.get("capacity_kwh") and soc is not None:
+            intervals, self.pv_method = solar_intervals(
+                self.hass,
+                now,
+                pv,
+                forecast,
+                self.forecast.hourly,
+                self.forecast.hourly_updated_at,
+            )
+        runtime = autonomy(base, soc, supply.cfg, intervals) if supply.island else None
+        runtime_now = (
+            autonomy(measured_house, soc, supply.cfg, intervals)
+            if supply.island
+            else None
         )
         return {
             **balance,
+            "base_load": base,
+            "supply_mode": supply.state,
+            "runtime_base": runtime,
+            "runtime_now": runtime_now,
+            "runtime_without_pv": autonomy(base, soc, supply.cfg, [])
+            if supply.island
+            else None,
             **load_data,
             **formula_values,
             **self.energy_costs.lifetime_values(),

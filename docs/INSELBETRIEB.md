@@ -1,0 +1,51 @@
+# Inselbetrieb und Akkurestlaufzeit
+
+Die Erkennung ist nach einem Update **ausgeschaltet**. Open HEMS wertet Messungen aus und steuert zugeordnete Verbraucher. Der Wechselrichter und die Umschalteinrichtung bleiben für die Stromversorgung und die Netztrennung zuständig. Eine Freigabe in Open HEMS ersetzt keinen Geräteschutz.
+
+## Zuerst beobachten
+
+1. Öffne **Konfiguration → Zuleitung → Backup / Inselbetrieb**. Wähle **Beobachten** und die Entität für die Hausfrequenz. Sie muss während eines Netzausfalls weiter in Hz oder kHz melden. Im Beobachtungsmodus bleiben die bisherigen Steuerungen aktiv.
+2. Prüfe die Anzeige bei bekannter Versorgung und das Meldeintervall der Entitäten. Ein ausgefallener Zähler allein bestätigt keinen Inselbetrieb. Ein optionales Stellungssignal muss zur Frequenz passen. Ein bedeutet Insel, Aus bedeutet Netz.
+3. Ordne unter **Ersatzmessungen** die gesamte versorgte Hausleistung zu. Ein Fronius Smart Meter oder ein Shelly Pro 3EM am Netzanschluss erfasst im Inselbetrieb den Hausverbrauch nicht. Wenn genau ein Wechselrichter das ganze Haus versorgt, kann seine AC-Abgabe als Schätzung dienen. Prüfe das Vorzeichen. Wähle bei Bedarf andere Quellen für Ladezustand, Batterieleistung und PV-Leistung. Leere Felder übernehmen die bisherigen Quellen und Vorzeichen.
+4. Trage Kapazität, nutzbare Untergrenze, Wirkungsgrad und maximal berücksichtigte PV-Nachladung ein. Ordne unter **PV-Prognosen** zum Beispiel Nordost und Südwest einmal pro Dachfläche zu.
+5. Prüfe Lasten, Bedarfsentitäten, Abschaltmöglichkeiten und Empfänger. Wähle erst danach **Aktiv**. Nach jedem Start oder Neuladen bleibt die automatische Steuerung bis zur Bestätigung der Versorgung gesperrt.
+
+## Erkennung bei 51 Hz
+
+| Anzeige | Standardeinstellung im aktiven Modus |
+| --- | --- |
+| Inselprüfung | 50,8 bis 51,2 Hz über mindestens 10 Sekunden und mindestens drei neue Meldungen |
+| Inselbetrieb | Bestätigt. Bei weiteren Messungen bleibt die Insel zwischen 50,7 und 51,3 Hz bestätigt. Die Übersicht zeigt dezente rote Diagonalstreifen. |
+| Netzprüfung | 49,8 bis 50,2 Hz und aktuelle Werte für die konfigurierte Netzleistung und alle zugeordneten Netzströme über mindestens 60 Sekunden. Mindestens drei neue Messungen sind erforderlich. |
+| Netzbetrieb | Die reguläre Steuerung kann wieder arbeiten. |
+| Versorgung unklar | Messung fehlt, ist zu alt, liegt ausserhalb des Bereichs oder widerspricht dem Stellungssignal. Freigaben verfallen. |
+
+Inselfrequenz, Bestätigungszeiten und maximales Meldealter sind einstellbar. Bei der Erkennung gilt standardmässig ein Alter von höchstens 15 Sekunden. Prüfe den Wert insbesondere bei langsam aktualisierten Zählern. Wiederholtes Lesen derselben Meldung bestätigt keinen Wechsel. Kehrt der Netzanschluss früher zurück als die Versorgung des Hauses, bleibt bei 51 Hz der Inselbetrieb bestehen.
+
+## Was beim Wechsel passiert
+
+Im aktiven Modus pausieren ausserhalb des bestätigten Netzbetriebs die regulären Schaltungen, Batterie- und Tarifvorgaben sowie die laufende Netzabrechnung. Es wird keine Energie über die Messlücke hinweg verbucht. Auch kombinierte Regeln mit Preis, Tariffenster oder Hoch- und Niedertarif werden ausgesetzt. Open HEMS gibt keine neue Betriebsart für die Batterie vor. Zuvor gesendete Vorgaben können im Wechselrichter weiter gelten. Prüfe sie am Gerät.
+
+Open HEMS fordert das Ausschalten aller aktiv verwalteten Lasten, der gesteuerten Ladestation, der Lastabwurfschalter und der von aktiven Geräteabläufen eingeschalteten Schalter an. Die Netzladefreigabe der Batterie ist davon ausgenommen. Eine fehlende Ausschaltbestätigung erscheint in der Übersicht. Bei Tasten, Zahlenwerten und Auswahlfeldern lässt sich kein allgemeiner Aus-Befehl ableiten. Verwende für unterbrechbare Verbraucher einen tatsächlichen Freigabeschalter.
+
+## Freigaben und Benachrichtigungen
+
+- Hinterlege je Verbraucher oder Ladestation einen eigenständigen **Bedarf**. Eine Last ohne Bedarfsentität bleibt in der Insel ausgeschaltet. Die vorhandene Kontaktart des Eingangs wird berücksichtigt.
+- In **Zuleitung → Backup / Inselbetrieb → Lastfreigabe und Inselgrenzen** sind eine Gesamtgrenze in W und eine Grenze je Phase in A mit geeigneter Reserve erforderlich. Ordne die Ströme der versorgten Hausseite für alle konfigurierten Phasen und die Spannungen der Lastphasen zu. Für asymmetrische Steuerung sind alle drei Spannungen nötig. Kontrolliere die Phasenzuordnung erneut.
+- Eine Anforderung erzeugt im bestätigten Inselbetrieb eine Meldung in Home Assistant. Administratoren können in der Systemübersicht **Freigeben** oder **Ablehnen**. Unter **Benachrichtigungen** kannst du zusätzlich die Benachrichtigungsaktionen der gewünschten Companion Apps auswählen. Nur Geräte mit Unterstützung für Aktionsschaltflächen ermöglichen eine Entscheidung direkt in der Nachricht.
+- Die erste gültige Antwort gilt nur für den laufenden Bedarf. Nach Ablehnung oder Fristablauf (standardmässig fünf Minuten) bleibt die Last aus, bis ein neuer Bedarf anliegt. Ende des Bedarfs, Wechsel der Versorgung und Neuladen verwerfen die Freigabe. Eine alte Nachricht kann keine neue Anfrage beantworten.
+- Auch nach Zustimmung prüft Open HEMS Abschaltbestätigung, Eingangsfreigaben, aktive Aussperrungen, Mindestpause, Hausleistung, Phasenströme und Leistungsreserve. Strom- und Spannungsmessungen dürfen höchstens 15 Sekunden alt sein. Die Steuerung wartet nach einer Erhöhung auf neue Messwerte und mindestens 15 Sekunden. Bei fehlenden Voraussetzungen kann die Last trotz Freigabe aus bleiben. Liegen die Voraussetzungen wieder vor, darf sie beim selben genehmigten Bedarf erneut starten.
+- Unter **Benachrichtigungen** lassen sich zusätzlich Meldungen für eine Versorgungsart, eine sperrende Eingangsfreigabe oder die erfüllten Bedingungen einer aktivierten Last-, Geräte- oder Batterieregel anlegen. Der Auslöser bestätigt keine Schaltung. Wähle Titel, Text, Art und optional einen Wiederholungsabstand. Bei 0 Minuten erfolgt eine Meldung pro Eintritt. Der Verlauf enthält die letzten 30 Ereignisse seit dem Laden der Integration.
+
+## Grundlast und Restlaufzeit
+
+Der Home-Assistant-Sensor für die Grundlast steht auch im Netzbetrieb zur Verfügung. Die Berechnung verwendet bis zu 15 Minuten der Hausleistung und gewichtet nach Zeit. Ein Anstieg von mindestens 450 W über den Median der letzten bis zu zwölf bereinigten Werte beginnt standardmässig eine Spitze. Währenddessen bleibt die Schätzung vorläufig. Nach drei Messungen unterhalb der halben Anstiegsschwelle über dem Vergleichswert verbindet Open HEMS den letzten Wert davor linear mit dem ersten Wert danach. Eine anhaltende Änderung zählt nach standardmässig 60 Minuten wieder zur Grundlast. Beide Schwellen sind einstellbar. Der Algorithmus erkennt Leistungsänderungen, keine einzelnen Geräte. Nach einem Neustart oder einer Messlücke von mehr als drei Minuten beginnt die Berechnung neu.
+
+Die Übersicht und drei Laufzeitsensoren zeigen im aktiven Inselbetrieb die **Grundlast mit PV**, die **aktuelle Last mit PV** und die **Grundlast ohne PV**. Grundlage ist die Kapazität bei 100 % multipliziert mit der Differenz zwischen Ladezustand und Mindestladestand in Prozentpunkten, geteilt durch 100.
+
+1. Für die ersten fünf Minuten zählt die gemessene PV-Leistung, sofern sie aktuell ist. Anschliessend verwendet Open HEMS die stündlichen Prognosen für heute und morgen in zeitlicher Reihenfolge. Die gemessene Erzeugung dieses Zeitraums wird im verbleibenden Tagesbudget berücksichtigt.
+2. Liegen nur Tageswerte vor, verteilt eine angenäherte Tageskurve den erwarteten Ertrag zwischen Sonnenaufgang und Sonnenuntergang am Standort von Home Assistant. Bei einer Gesamtprognose für heute zählt nur der noch bevorstehende Anteil. Eine explizite Restprognose hat Vorrang.
+3. PV deckt zuerst den Verbrauch. Überschüsse können den Akku bis zur Kapazitätsgrenze und höchstens mit der eingetragenen Ladeleistung nachladen. Bei 0 W wird nur der Direktverbrauch berücksichtigt. Für Laden und Entladen gilt jeweils der eingestellte Wirkungsgrad.
+4. Sobald die Reserve erreicht ist, endet die Schätzung. Spätere Sonne verlängert die Laufzeit dann nicht mehr. Ohne aktuelle Prognose und nach dem Prognosezeitraum wird keine weitere PV angerechnet.
+
+Die Anzeige ist eine Schätzung bei konstant angenommener Last. Wetter, Abregelung und zusätzliche Verbraucher können die tatsächliche Laufzeit verändern. Fehlende Kapazität, fehlender Ladezustand oder eine unbekannte Last ergeben keine Laufzeitangabe.

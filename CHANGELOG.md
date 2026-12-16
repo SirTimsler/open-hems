@@ -2,6 +2,10 @@
 
 ## Noch nicht veröffentlicht
 
+- Optionale Inselerkennung mit Hausfrequenz, Ersatzmessungen und eigener Anzeige ergänzen. Tarifsteuerung und Netzabrechnung während der Insel pausieren.
+- Grundlast über Leistungsspitzen hinweg interpolieren und die Akkurestlaufzeit mit der PV-Prognose für heute und morgen berechnen.
+- Gesteuerte Verbraucher bei unklarer Versorgung und Inselbetrieb ausschalten. Neue Bedarfe einzeln freigeben und Benachrichtigungen für Regeln konfigurieren.
+
 - Zeitversatz pro Ladephase prüfen, Ausgänge je Installation reservieren und die stündliche PV-Prognose im Hintergrund abrufen.
 - Fehlende Tarifpläne und alte Formeleingänge kennzeichnen. Ladezustandsgrenzen während einer übergeordneten Betriebsartregel weiter beobachten.
 - Freigaben und Sperrgründe in Vorschau und Betrieb gleich berechnen. Benötigte Messpunkte auch bei der Neukonfiguration in Home Assistant prüfen.

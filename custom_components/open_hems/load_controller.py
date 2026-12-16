@@ -24,6 +24,8 @@ from .battery_rules import (
 )
 from .const import DOMAIN
 from .device_rules import DeviceRules, device_targets, plan_device_rules
+from .island import Supply
+from .island_loads import IslandLoads
 from .load_management import (
     DEFAULT_CHARGE_MAX,
     DEFAULT_CHARGE_MIN,
@@ -41,6 +43,7 @@ from .load_management import (
     wallbox_budget,
 )
 from .managed_loads import SAMPLE_SKEW, LoadPlan, ManagedLoads
+from .notifications import Notifications
 from .outputs import claim_command_target
 from .readings import input_state, number, reading
 from .tariff_source import TariffSource
@@ -96,6 +99,7 @@ class LoadController:
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
         self._entry_id = entry.entry_id
+        self._entry = entry
         self.grid = entry.options.get(GRID_LIMITS, {})
         self.wallbox = entry.options.get(WALLBOX, {})
         self.tariff = entry.options.get(TARIFF, {})
@@ -142,6 +146,11 @@ class LoadController:
         self._last_increase: datetime | None = None
         self._lock = Lock()
         self._closed = False
+        self.supply = Supply(
+            hass, self.workspace.get("island", {}), entry.data, self.phases
+        )
+        self.notifications = Notifications(self, entry)
+        self.backup = IslandLoads(self)
 
     def _read_currents(self, now: datetime) -> tuple[dict[str, float], datetime | None]:
         amps = {}
@@ -284,8 +293,33 @@ class LoadController:
         *,
         wait_seconds: int = 3,
         rounds_down: bool = False,
+        backup_key: str | None = None,
         **data: Any,
     ) -> bool:
+        if self.supply.active:
+            now = dt_util.utcnow()
+            if backup_key is not None:
+                # Check the live demand and all limits again after awaited writes.
+                row = self.backup.loads[backup_key]
+                plan = self.backup.plan(row, now)
+                if self._closed or not (
+                    (
+                        service == "turn_on"
+                        and plan.action == "on"
+                        and plan.increase
+                        and not plan.writes
+                        and row["switch"] == entity_id
+                    )
+                    or (
+                        service == "set_value"
+                        and plan.writes.get(entity_id) == data.get("value")
+                    )
+                ):
+                    return False
+            elif not (
+                service == "turn_off" and entity_id in self.backup.switches
+            ) and not self.supply.permits(now):
+                return False
         domain = entity_id.split(".", 1)[0]
         if service == "set_value":
             target = float(data["value"])
@@ -460,6 +494,42 @@ class LoadController:
                 return {}
             for entity_id, command in self.commands.items():
                 command.observe(self._state(entity_id))
+            previous = self.supply.state
+            self.supply.update(now)
+            self.workspace.update(
+                supply=self.supply.state, tariff_paused=self.supply.paused
+            )
+            if self.supply.active and previous != self.supply.state:
+                self.backup.reset(now)
+                self._last_increase = now
+            if self.supply.paused:
+                self.current_price = self.current_window = None
+                self.workspace["current_tariff_level"] = None
+                self.wallbox_decision = self.wallbox_plan = None
+                self.device_rules.pause()
+                self.battery_cycle.pause()
+                self._input_block_priority(now)
+                if self._alert:
+                    persistent_notification.async_dismiss(
+                        self.hass, self._notification_id
+                    )
+                    self._alert = None
+                if self.hass.is_running:
+                    await self.backup.update(now)
+                    self.notifications.rules(now)
+                return {
+                    "service_max_current": None,
+                    "service_margin": None,
+                    "service_overload": None,
+                    "wallbox_current_limit": None,
+                    "current_tariff": None,
+                    "tariff_window_start": None,
+                    "tariff_window_end": None,
+                    "tariff_window_active": None,
+                    "tariff_next_change": None,
+                    "tariff_source_status": None,
+                    "current_feed_tariff": None,
+                }
             started = monotonic()
             amps, oldest = self._read_currents(now)
             complete = bool(amps) and len(amps) == len(self.phases)
@@ -567,6 +637,8 @@ class LoadController:
                         reserved=device_targets(self.hass, self.battery_cycle.outputs),
                     )
 
+            if self.hass.is_running:
+                self.notifications.rules(now)
             next_tariff = vse_state.get("next")
             return {
                 "service_max_current": highest,
@@ -602,6 +674,9 @@ class LoadController:
             if self._closed or not self.hass.is_running:
                 return False
             self.workspace["battery_cycle"] = config
+            if self.supply.paused:
+                self.battery_cycle.config = config
+                return True
             now = dt_util.utcnow()
             priority, grid_block = self._battery_and_rule_guards(now)
             self.battery_cycle.update(
@@ -645,6 +720,9 @@ class LoadController:
         self, config: dict, tariff: dict, now: datetime, local: datetime
     ) -> tuple[float | None, bool | None, str | None]:
         """Evaluate tariff conditions against the draft tariff configuration."""
+        config.update(supply=self.supply.state, tariff_paused=self.supply.paused)
+        if self.supply.paused:
+            return None, None, None
         mode = config["tariff_mode"]
         if mode == "vse":
             if not self.vse or self.vse.config != config.get("vse"):
@@ -842,6 +920,10 @@ class LoadController:
                 ),
             )
         )
+        if self.supply.paused:
+            for item in plan:
+                item.update(action="blocked", reason="island_paused")
+                item.pop("targets", None)
         return plan
 
     async def async_close(self) -> None:
@@ -850,6 +932,19 @@ class LoadController:
             await self.vse.async_close()
         async with self._lock:
             self._closed = True
+            # A settings reload may be enabling island protection for the first
+            # time. Do not send a final battery hold from the former configuration.
+            new_settings = self._entry.options.get(WORKSPACE, {}).get("island", {})
+            enabling = (
+                new_settings.get("mode") == "active" and new_settings != self.supply.cfg
+            )
+            if enabling or (
+                self.supply.active and not self.supply.permits(dt_util.utcnow())
+            ):
+                self.supply.active = True
+                self.supply.state = "uncertain"
+                self.device_rules.pause()
+            await self.notifications.close()
             if self.grid.get("import_positive"):
                 targets = [load["switch"] for load in self.managed.active]
                 if self.ev_switch:

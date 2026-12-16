@@ -30,6 +30,7 @@
       }
     },
     "error": {
+      "workspace": "Prüfe die Zuordnung der Netz- und Ersatzmessungen unter Open HEMS → Konfiguration.",
       "battery_soc": "Der aktive Batteriezyklus braucht einen Ladezustand.",
       "battery_power": "Für die PV-Freigabe braucht die Batterie die PV-Leistung, für die Überschussschwelle zusätzlich Netz- und Batterieleistung.",
       "cost_grid": "Die aktive Kostenerfassung benötigt die Netzleistung.",
@@ -97,6 +98,11 @@
   },
   "entity": {
     "sensor": {
+      "base_load": {"name": "Grundlast"},
+      "runtime_base": {"name": "Restlaufzeit bei Grundlast mit PV"},
+      "runtime_now": {"name": "Restlaufzeit bei aktueller Last mit PV"},
+      "runtime_without_pv": {"name": "Restlaufzeit bei Grundlast ohne PV"},
+      "supply_mode": {"name": "Versorgungsart", "state": {"grid": "Netzbetrieb", "island": "Inselbetrieb", "uncertain": "Messung unklar", "confirming": "Inselprüfung", "returning": "Netzprüfung"}},
       "forecast_tomorrow": { "name": "PV-Ertrag morgen" },
       "lifetime_price_coverage": {"name": "Anteil bewerteter Netzenergie"},
       "lifetime_reference_coverage": {"name": "Abdeckung des Kostenvergleichs"},
