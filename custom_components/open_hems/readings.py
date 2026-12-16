@@ -32,6 +32,18 @@ def input_state(value: str | None, active_on: bool) -> str | None:
     return "off" if value == "on" else "on"
 
 
+def fresh(state: State, now: datetime, max_age: timedelta) -> bool:
+    """The time an entity was republished cannot refresh a formula input."""
+    if not timedelta() <= now - state.last_reported <= max_age:
+        return False
+    if (source := state.attributes.get("open_hems_oldest_source")) is None:
+        return True
+    try:
+        return timedelta() <= now - datetime.fromisoformat(source) <= max_age
+    except (ValueError, TypeError, OverflowError):
+        return False
+
+
 def reading(
     hass: HomeAssistant,
     entity_id: str | None,
@@ -41,7 +53,7 @@ def reading(
     if not entity_id:
         return None
     state = hass.states.get(entity_id)
-    if state is None or not timedelta(0) <= now - state.last_reported <= max_age:
+    if state is None or not fresh(state, now, max_age):
         return None
     return state
 

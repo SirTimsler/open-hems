@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from math import isfinite
 from operator import add, mul, sub, truediv
 from typing import Any
@@ -64,7 +65,10 @@ def compile_formula(tokens: list[dict]) -> tuple:
             index += 1
             kind = token["kind"]
             instructions.append(
-                (kind, token["entity"] if kind == "entity" else token["value"])
+                (
+                    "reference" if token.get("reference") else kind,
+                    token["entity"] if kind == "entity" else token["value"],
+                )
             )
         else:
             raise FormulaError("formula_expected_value")
@@ -91,15 +95,19 @@ def compile_formula(tokens: list[dict]) -> tuple:
     return tuple(instructions)
 
 
-def evaluate_formula(instructions: tuple, states) -> float:
+def evaluate_formula(
+    instructions: tuple, states, *, reports: list[datetime] | None = None
+) -> float:
     """Evaluate a compiled formula from raw entity states with no side effects."""
     values = []
     for kind, operand in instructions:
-        if kind == "entity":
+        if kind in ("entity", "reference"):
             state = states.get(operand)
             value = finite_number(state.state) if state else None
             if value is None:
                 raise FormulaError("formula_missing_value", operand)
+            if reports is not None and kind == "entity":
+                reports.append(state.last_reported)
             values.append(value)
         elif kind == "number":
             values.append(operand)

@@ -30,6 +30,9 @@
       }
     },
     "error": {
+      "battery_soc": "The active battery cycle requires a state of charge sensor.",
+      "battery_power": "The battery requires PV power for solar control. The surplus threshold also requires grid and battery power.",
+      "cost_grid": "Active energy cost tracking requires grid power.",
       "duplicate_pv_source": "Each PV entity can only be selected once.",
       "invalid_pv_unit": "Select power sensors in watts or kilowatts."
     },
@@ -88,12 +91,16 @@
       "shared_switch": "Use each switch in only one of load shedding, EV charging or tariff control.",
       "wallbox_inputs": "Select the charger switch, charge request, a current setpoint and a dedicated measured current per active phase. Check the allowed current range.",
       "tariff_source": "Select a tariff sensor or a public HTTPS URL without embedded credentials.",
+      "output_conflict": "Another active Open HEMS entry already controls this output. Check the mapping in the Open HEMS panel.",
       "workspace": "This change affects configured loads. Check the phase mapping under Open HEMS → Configuration."
     }
   },
   "entity": {
     "sensor": {
       "forecast_tomorrow": { "name": "Forecast PV energy tomorrow" },
+      "lifetime_price_coverage": {"name": "Share of grid energy with a price"},
+      "lifetime_reference_coverage": {"name": "Cost comparison coverage"},
+      "lifetime_comparable_saving": {"name": "Cumulative savings for comparable periods"},
       "lifetime_cost": { "name": "Cumulative electricity costs" },
       "lifetime_pv_saving": { "name": "Cumulative PV and battery savings" },
       "lifetime_shift_saving": { "name": "Cumulative load shifting savings" },

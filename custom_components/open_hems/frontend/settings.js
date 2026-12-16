@@ -175,7 +175,25 @@ const labels = {
   notify_enabled: "Waschmaschinen-Hinweis aktivieren",
 };
 const energyKeys = ["grid_power_entity", "battery_power_entity", "battery_soc_entity"];
+const controlReasons = {
+  measurement_skew: "Netz- und Ladestrom liegen mehr als 5 Sekunden auseinander.",
+  minimum_on: "Mindestlaufzeit", minimum_off: "Mindestpause",
+  phase_limit: "Stromreserve je Aussenleiter reicht nicht", waiting_current: "Wartet auf neue Strommessung",
+  waiting_setpoints: "Wartet auf bestätigte Sollwerte", unavailable_output: "Ausgang oder Sollwert fehlt",
+  imbalance_or_voltage: "Schieflastgrenze oder Spannungsmessung prüfen", phase_confirmation: "Zuordnung der Aussenleiter bestätigen",
+};
+const controlReasonsEn = {
+  measurement_skew: "Grid and charging current readings are more than 5 seconds apart.",
+  minimum_on: "Minimum run time", minimum_off: "Minimum off time", missing_request: "No load request",
+  phase_limit: "Insufficient phase headroom", waiting_current: "Waiting for a fresh current measurement",
+  waiting_setpoints: "Waiting for setpoint feedback", unavailable_output: "Output or setpoint unavailable",
+  imbalance_or_voltage: "Check imbalance limit or voltage measurements", phase_confirmation: "Confirm phase mapping",
+  input_permission: "Input permission missing", service_overload: "Main fuse rating exceeded",
+  missing_measurement: "Measurement missing or stale", load_disabled: "Load control is disabled",
+  no_rule: "No matching rule", override: "Temporary manual setting",
+};
 const reasonLabels = {
+  ...controlReasons,
   load_disabled: "Laststeuerung deaktiviert", no_rule: "Keine aktive Regel trifft zu", override: "Vorübergehende Handvorgabe",
   missing_request: "Keine Ladeanforderung", input_permission: "Eingangsfreigabe fehlt",
   service_overload: "Hauptsicherung überschritten", missing_measurement: "Strommessung fehlt oder ist veraltet",
@@ -337,6 +355,7 @@ const style = `
   .formula-block label { margin: 0; }
   .formula-block label > span { font-size: 0.8em; }
   .formula-row-actions { grid-column: 4; display: flex; gap: 2px; }
+  .formula-reference { grid-column: 2 / -1; overflow-wrap: anywhere; }
   .formula-reading:empty { display: none; }
   .formula-row-actions button { padding: 3px 6px; min-width: 29px; }
   .formula-reading { text-align: end; overflow-wrap: anywhere; max-width: 10ch; }
@@ -345,6 +364,7 @@ const style = `
     .formula-result { grid-row: 1; }
     .formula-block { grid-template-columns: 31px minmax(0, 1fr) auto; }
     .formula-row-actions { grid-column: 3; grid-row: 1; }
+    .formula-reference { grid-row: 3; }
     .formula-reading:not(:empty) { grid-row: 2; grid-column: 2; text-align: start; max-width: none; }
     .formula-block .rule-grip { min-width: 29px; }
   }
@@ -1206,10 +1226,14 @@ export class OpenHemsSettings extends HTMLElement {
 
   rulePreviewRows(rows) {
     if (!rows.length) return [el("p", "Noch keine Regel eingerichtet.")];
-    const states = {on: "Ein", off: "Aus", sequence: "Ablauf starten", blocked: "Wartet", battery_cycle: "Automatischer Wechsel der Betriebsart", battery_mode: "Betriebsart", battery_profile: "Bei «Nur Entladen» wirksam"};
+    const german = (this.hass?.language || "de").startsWith("de");
+    const reasons = german ? reasonLabels : {...reasonLabels, ...controlReasonsEn};
+    const states = {on: german ? "Ein" : "On", off: german ? "Aus" : "Off", sequence: "Ablauf starten", blocked: "Wartet", battery_cycle: "Automatischer Wechsel der Betriebsart", battery_mode: "Betriebsart", battery_profile: "Bei «Nur Entladen» wirksam"};
     return [...rows].sort((a, b) => b.priority - a.priority).map(row => {
       const preview = el("div");
-      preview.append(el("p", row.name + " · " + (states[row.action] || row.action) + " · " + (reasonLabels[row.reason] || row.reason)));
+      preview.append(el("p", row.name + " · " + (states[row.action] || row.action) + " · " + (reasons[row.reason] || row.reason)));
+      const targets = Object.entries(row.targets || {});
+      if (targets.length) preview.append(el("small", targets.map(([phase, amps]) => phase.toUpperCase() + " " + amps + " A").join(" · ")));
       if (row.overridden_by) preview.append(el("small", row.overridden_by));
       if (row.condition_issues?.length) {
         const issues = el("ul");
@@ -1797,6 +1821,13 @@ export class OpenHemsSettings extends HTMLElement {
       remove.setAttribute("aria-label", label + " entfernen");
       actions.append(remove);
       row.append(grip, content, reading, actions);
+      if (token.kind === "entity") {
+        const german = (this.hass?.language || "de").startsWith("de");
+        const reference = this.field(german ? "Historischer Startwert oder Konstante" : "Historical baseline or constant", token, "reference", "checkbox");
+        reference.classList.add("formula-reference");
+        reference.title = german ? "Regeln prüfen das Meldealter nur für Live-Werte. Ein Zahlenwert bleibt erforderlich." : "Rules check freshness only for live inputs. A numeric value is still required.";
+        row.append(reference);
+      }
       list.append(row);
     }
     const add = (label, token) => {

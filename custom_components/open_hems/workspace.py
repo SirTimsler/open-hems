@@ -36,7 +36,7 @@ from .load_management import (
     WALLBOX_RULE_TARGET,
     PriceSlot,
 )
-from .readings import BINARY_DOMAINS, POWER_TO_WATTS, input_state, reading
+from .readings import BINARY_DOMAINS, POWER_TO_WATTS, fresh, input_state, reading
 from .solar_forecast import FORECAST_METRICS, FORECAST_SOLAR
 from .vse_source import public_https
 from .vse_tariffs import KINDS
@@ -287,7 +287,7 @@ _WEEKLY = vol.Schema(
     }
 )
 _FORMULA_TOKEN = vol.Any(
-    vol.Schema({vol.Required("kind"): "entity", vol.Required("entity"): cv.entity_id}),
+    vol.Schema({vol.Required("kind"): "entity", vol.Required("entity"): cv.entity_id, vol.Optional("reference"): bool}),
     vol.Schema(
         {
             vol.Required("kind"): "number",
@@ -425,8 +425,7 @@ def validate_workspace(
             "Energiekosten · Jeder Zähler darf nur einmal verwendet werden"
         )
     if costs.get("enabled"):
-        if from_power and not (core or {}).get(CONF_GRID_POWER):
-            raise vol.Invalid("Energiekosten · Unter Messungen die Netzleistung zuordnen.")
+        validate_cost_source(costs, core or {})
         if not from_power and not {"import_energy", "export_energy"} <= costs.keys():
             raise vol.Invalid("Energiekosten · Zähler für Netzbezug und Einspeisung zuordnen.")
         if "feed_price" not in costs and not (
@@ -660,11 +659,26 @@ def validate_workspace(
     return config
 
 
+def validate_cost_source(costs: dict, core: dict) -> None:
+    if (
+        costs.get("enabled")
+        and costs_grid_source(costs) == "power"
+        and not core.get(CONF_GRID_POWER)
+    ):
+        raise vol.Invalid(
+            "Energiekosten · Unter Messungen die Netzleistung zuordnen.",
+            error_type="cost_grid",
+        )
+
+
 def validate_battery_sources(cycle: dict, core: dict) -> None:
     if not cycle.get("enabled"):
         return
     if not core.get(CONF_BATTERY_SOC):
-        raise vol.Invalid("Batterie: Unter Messungen den Ladezustand zuordnen")
+        raise vol.Invalid(
+            "Batterie: Unter Messungen den Ladezustand zuordnen",
+            error_type="battery_soc",
+        )
     if cycle.get("pv_release") == "none":
         return
     required = [CONF_PV_POWER]
@@ -673,7 +687,8 @@ def validate_battery_sources(cycle: dict, core: dict) -> None:
     if not all(core.get(key) for key in required):
         raise vol.Invalid(
             "Batterie: Unter Messungen PV-Leistung und Ladezustand zuordnen. "
-            "Für die Überschussschwelle zusätzlich Netz- und Batterieleistung zuordnen"
+            "Für die Überschussschwelle zusätzlich Netz- und Batterieleistung zuordnen",
+            error_type="battery_power",
         )
 
 
@@ -985,7 +1000,7 @@ def _condition_value(
         _condition_issue(issues, "rule_input_unavailable", entity)
         return None, ""
     max_age = condition_max_age(hass, row)
-    if max_age is not None and not timedelta() <= now - state.last_reported <= max_age:
+    if max_age is not None and not fresh(state, now, max_age):
         _condition_issue(issues, "rule_input_stale", entity)
         return None, ""
     if attribute := row.get("attribute"):

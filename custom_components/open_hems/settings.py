@@ -35,6 +35,7 @@ from .const import CONF_PV_POWER, DOMAIN, MAX_FORECAST_AGE, MAX_SAMPLE_AGE
 from .energy_costs import COST_HISTORY_SCHEMA
 from .formula import DEFAULT_FORMULA_DECIMALS, MAX_FORMULA_DECIMALS
 from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX, WALLBOX_RULE_TARGET
+from .outputs import check_outputs
 from .readings import pv_sources
 from .solar_forecast import FORECAST_SOLAR, SolarForecast, forecast_entries
 from .tariff_source import async_fetch_prices
@@ -300,6 +301,8 @@ def _validated(
             elif load["id"] not in confirmations:
                 raise vol.Invalid(PHASE_WARNING)
     options[WORKSPACE] = workspace
+    if hass:
+        check_outputs(hass, entry.entry_id, options)
     return core, options
 
 

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections import deque
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from homeassistant.util import dt as dt_util
 
-from .load_management import PHASES
+from .load_management import DEFAULT_FUSE, DEFAULT_RESERVE, PHASES
 from .readings import number, reading
 from .workspace import VOLTAGE_UNITS, Decision, decide
 
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
     from .load_controller import LoadController
 
 _SAMPLE_AGE = timedelta(seconds=15)
-_SAMPLE_SKEW = timedelta(seconds=5)
+SAMPLE_SKEW = timedelta(seconds=5)
 _AMPS = {"A": 1.0, "mA": 0.001}
 
 
@@ -61,18 +62,40 @@ def permissible_imbalance(
     )
 
 
+@dataclass
+class LoadPlan:
+    """A read-only decision until the controller applies it."""
+
+    action: str
+    reason: str
+    targets: dict[str, float] = field(default_factory=dict)
+    writes: dict[str, float] = field(default_factory=dict)
+    increase: bool = False
+    rule_id: str | None = None
+
+
 class ManagedLoads:
-    def __init__(self, controller: LoadController, config: dict) -> None:
+    def __init__(
+        self, controller: LoadController, config: dict, grid: dict | None = None
+    ) -> None:
         self.controller = controller
         self.hass = controller.hass
         self.config = config
+        self.grid = controller.grid if grid is None else grid
+        self.limit = self.grid.get("fuse_a", DEFAULT_FUSE) - self.grid.get(
+            "reserve_a", DEFAULT_RESERVE
+        )
         self.loads = config.get("loads", [])
         self.active = [load for load in self.loads if load["enabled"]]
         self.history: deque[dict] = deque(maxlen=100)
         self.status: dict[str, dict] = {}
 
     def plan(
-        self, now: datetime, price: float | None, window: bool, block_priority: int
+        self,
+        now: datetime,
+        price: float | None,
+        window: bool | None,
+        block_priority: int,
     ) -> list[tuple[dict, Decision]]:
         local = dt_util.as_local(now)
         plan = []
@@ -127,23 +150,19 @@ class ManagedLoads:
                 self.hass, self.config.get("voltage", {}).get(phase), now, _SAMPLE_AGE
             )
             value = number(state, VOLTAGE_UNITS, minimum=1)
-            current = reading(
-                self.hass, self.controller.phases[phase], now, _SAMPLE_AGE
-            )
+            current = reading(self.hass, self.grid[phase], now, _SAMPLE_AGE)
             if (
                 value is None
                 or state is None
                 or current is None
-                or abs(state.last_reported - current.last_reported) > _SAMPLE_SKEW
+                or abs(state.last_reported - current.last_reported) > SAMPLE_SKEW
             ):
                 return None
             voltages[phase] = value
         limit = self.config.get("imbalance_va")
         if not limit:
             return None
-        target = asymmetric_targets(
-            amps, actual, caps, voltages, self.controller.limit, limit
-        )
+        target = asymmetric_targets(amps, actual, caps, voltages, self.limit, limit)
         if target is None:
             return None
         return (
@@ -152,14 +171,14 @@ class ManagedLoads:
             {phase: amps[phase] - actual.get(phase, 0) for phase in PHASES},
         )
 
-    async def _adjust(
+    def _adjust(
         self,
         load: dict,
         now: datetime,
         amps: dict,
         can_increase: bool,
         on: bool,
-    ) -> tuple[str, dict, bool]:
+    ) -> tuple[str, dict, dict]:
         controller = self.controller
         caps = {row["phase"]: row["maximum"] for row in load["phases"]}
         actual = dict.fromkeys(caps, 0.0)
@@ -167,24 +186,24 @@ class ManagedLoads:
             for row in load["phases"]:
                 phase = row["phase"]
                 state = reading(self.hass, row["current"], now, _SAMPLE_AGE)
-                mains = reading(self.hass, controller.phases[phase], now, _SAMPLE_AGE)
-                value = number(state, _AMPS, minimum=0)
+                mains = reading(self.hass, self.grid[phase], now, _SAMPLE_AGE)
+                value = number(state, _AMPS, minimum=0, maximum=row["maximum"])
                 if (
                     value is None
                     or state is None
                     or mains is None
-                    or abs(state.last_reported - mains.last_reported) > _SAMPLE_SKEW
+                    or abs(state.last_reported - mains.last_reported) > SAMPLE_SKEW
                 ):
-                    return "missing_measurement", {}, False
+                    return "missing_measurement", {}, {}
                 actual[phase] = value
 
         asymmetric = load["mode"] == "asymmetric"
         if asymmetric:
             if not load.get("phase_confirmed"):
-                return "phase_confirmation", {}, False
+                return "phase_confirmation", {}, {}
             inputs = self._asymmetric_input(now, actual, amps, caps)
             if inputs is None:
-                return "imbalance_or_voltage", {}, False
+                return "imbalance_or_voltage", {}, {}
             limits, volts, base = inputs
             desired = {}
             setpoints = {}
@@ -195,7 +214,7 @@ class ManagedLoads:
                     output, limits[phase], load["minimum"], allow_zero=True
                 )
                 if target is None:
-                    return "unavailable_output", {}, False
+                    return "unavailable_output", {}, {}
                 setpoints[output] = target
                 maximum = target[1] if can_increase or not on else min(target)
                 desired[phase] = maximum
@@ -206,36 +225,92 @@ class ManagedLoads:
                 self.config["imbalance_va"],
                 actual,
             ):
-                return "imbalance_or_voltage", desired, False
+                return "imbalance_or_voltage", desired, {}
         else:
             budget = min(
-                min(caps[phase], controller.limit - max(0, amps[phase] - actual[phase]))
+                min(caps[phase], self.limit - max(0, amps[phase] - actual[phase]))
                 for phase in caps
             )
             output = load["common_output"]
             target = controller._number_setpoint(output, budget, load["minimum"])
             if target is None or target[1] <= 0:
-                return "phase_limit", {}, False
+                return "phase_limit", {}, {}
             setpoints = {output: target}
             desired = dict.fromkeys(caps, target[1])
 
-        for entity, (current, requested) in setpoints.items():
-            if current > requested:
-                if not await controller._command(entity, "set_value", value=requested):
-                    return "command_failed", desired, False
-            elif can_increase and requested > current:
-                controller._last_increase = now
-                if not await controller._command(entity, "set_value", value=requested):
-                    return "command_failed", desired, False
-        if not on and any(current != target for current, target in setpoints.values()):
-            return "waiting_setpoints", desired, False
-        return "ready", desired, True
+        return "ready", desired, setpoints
+
+    def evaluate(
+        self,
+        load: dict,
+        decision: Decision,
+        now: datetime,
+        amps: dict,
+        can_increase: bool,
+    ) -> LoadPlan:
+        """Apply the same interlocks in a draft and in the live controller."""
+        state = self.hass.states.get(load["switch"])
+        if decision.rule_id is None and decision.reason == "input_permission":
+            return LoadPlan("off", "input_permission")
+        if state is None or state.state not in {"on", "off"}:
+            return LoadPlan("off", "unavailable_output")
+        on = state.state == "on"
+        age = now - state.last_changed
+        reason, rule_id = decision.reason, decision.rule_id
+        if decision.action == "off":
+            if (
+                not on
+                or age >= timedelta(minutes=load["min_on"])
+                or (rule_id is None and reason == "missing_request")
+            ):
+                return LoadPlan("off", reason, rule_id=rule_id)
+            reason, rule_id = "minimum_on", None
+        if not on and age < timedelta(minutes=load["min_off"]):
+            return LoadPlan("off", "minimum_off")
+        targets, writes = {}, {}
+        increase = False
+        if load["mode"] == "switch":
+            if any(
+                max(0, amps[row["phase"]]) + (0 if on else row["maximum"]) > self.limit
+                for row in load["phases"]
+            ):
+                return LoadPlan("off", "phase_limit")
+        else:
+            status, targets, setpoints = self._adjust(load, now, amps, can_increase, on)
+            if status != "ready":
+                return LoadPlan("off", status, targets)
+            for entity, (current, requested) in setpoints.items():
+                if current > requested or (can_increase and requested > current):
+                    writes[entity] = requested
+                    increase |= requested > current
+            if not on and any(a != b for a, b in setpoints.values()):
+                return LoadPlan("off", "waiting_setpoints", targets, writes, increase)
+        if not on and not can_increase:
+            return LoadPlan("off", "waiting_current", targets)
+        return LoadPlan("on", reason, targets, writes, increase or not on, rule_id)
+
+    def decisions(
+        self,
+        now: datetime,
+        price: float | None,
+        window: bool | None,
+        block_priority: int,
+        amps: dict,
+        can_increase: bool,
+    ) -> list[tuple[dict, Decision, LoadPlan]]:
+        result = []
+        for load, decision in self.plan(now, price, window, block_priority):
+            plan = self.evaluate(load, decision, now, amps, can_increase)
+            if plan.increase:
+                can_increase = False
+            result.append((load, decision, plan))
+        return result
 
     async def async_update(
         self,
         now: datetime,
         price: float | None,
-        window: bool,
+        window: bool | None,
         block_priority: int,
         amps: dict,
         complete: bool,
@@ -255,60 +330,17 @@ class ManagedLoads:
                     now,
                 )
             return
-        for load, decision in self.plan(now, price, window, block_priority):
-            action, reason, rule_id = decision.action, decision.reason, decision.rule_id
-            switch = load["switch"]
-            state = self.hass.states.get(switch)
-            on = state is not None and state.state == "on"
-            if rule_id is None and reason == "input_permission":
-                await controller._switch(switch, enable=False)
-                self._report(load, "off", reason, now)
-                continue
-            if state is None or state.state not in {"on", "off"}:
-                await controller._switch(switch, enable=False)
-                self._report(load, "off", "unavailable_output", now)
-                continue
-            age = now - state.last_changed
-            if (
-                action == "off"
-                and on
-                and age < timedelta(minutes=load["min_on"])
-                and (rule_id is not None or reason != "missing_request")
-            ):
-                action, reason, rule_id = "on", "minimum_on", None
-            if action == "off":
-                await controller._switch(switch, enable=False)
-                self._report(load, "off", reason, now, rule_id=rule_id)
-                continue
-
-            allow_increase = can_increase and controller._last_increase != now
-            if not on and age < timedelta(minutes=load["min_off"]):
-                self._report(load, "off", "minimum_off", now)
-                continue
-
-            if load["mode"] == "switch":
-                if any(
-                    max(0, amps[row["phase"]]) + (0 if on else row["maximum"])
-                    > controller.limit
-                    for row in load["phases"]
-                ):
-                    await controller._switch(switch, enable=False)
-                    self._report(load, "off", "phase_limit", now)
-                    continue
-                targets = {}
-            else:
-                status, targets, ready = await self._adjust(
-                    load, now, amps, allow_increase, on
-                )
-                if not ready:
-                    await controller._switch(switch, enable=False)
-                    self._report(load, "off", status, now, targets)
-                    continue
-
-            if not on:
-                if not allow_increase:
-                    self._report(load, "off", "waiting_current", now, targets)
-                    continue
+        for load, _, plan in self.decisions(
+            now, price, window, block_priority, amps, can_increase
+        ):
+            if plan.increase:
                 controller._last_increase = now
-                await controller._switch(switch, enable=True)
-            self._report(load, "on", reason, now, targets, rule_id=rule_id)
+            for entity, value in plan.writes.items():
+                if not await controller._command(entity, "set_value", value=value):
+                    plan = LoadPlan("off", "command_failed", plan.targets)
+                    break
+            if plan.action == "off" or (plan.increase and not plan.writes):
+                await controller._switch(load["switch"], enable=plan.action == "on")
+            self._report(
+                load, plan.action, plan.reason, now, plan.targets, rule_id=plan.rule_id
+            )

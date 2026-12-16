@@ -38,7 +38,7 @@ class TariffSource:
         self._slots: tuple[PriceSlot, ...] = ()
         self._cache_key: tuple[str, datetime] | None = None
 
-    def read(self, now: datetime) -> tuple[PriceSlot, ...]:
+    def read(self, now: datetime, *, poll: bool = True) -> tuple[PriceSlot, ...]:
         if self.entity:
             state = reading(self.hass, self.entity, now, TARIFF_SOURCE_AGE)
             if state is None or state.state in {"unknown", "unavailable"}:
@@ -49,7 +49,7 @@ class TariffSource:
                 self._cache_key = key
             return self._slots
 
-        if self.url and (self._next_poll is None or now >= self._next_poll):
+        if poll and self.url and (self._next_poll is None or now >= self._next_poll):
             self._next_poll = now + _POLL_INTERVAL
             self.entry.async_create_background_task(
                 self.hass, self._async_fetch(), "Open HEMS tariff API"

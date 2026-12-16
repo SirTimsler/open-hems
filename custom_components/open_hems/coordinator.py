@@ -52,6 +52,7 @@ class OpenHemsCoordinator(
             update_interval=timedelta(seconds=DEFAULT_UPDATE_INTERVAL),
         )
         self.entry = entry
+        self._control_started = False
         self.load = LoadController(hass, entry)
         self.energy_costs = EnergyCosts(hass, entry, self.load)
         self.forecast = SolarForecast(
@@ -63,6 +64,7 @@ class OpenHemsCoordinator(
             formula["id"]: compile_formula(formula["tokens"])
             for formula in self.formulas
         }
+        self.formula_sources: dict[str, datetime] = {}
         self.formula_errors: dict[str, FormulaError] = {}
         self.has_legacy_washer_advisory = any(
             key in entry.data
@@ -80,6 +82,15 @@ class OpenHemsCoordinator(
         await self.energy_costs.async_setup()
         if self.load.vse:
             await self.load.vse.async_setup()
+
+    async def async_close(self) -> None:
+        await self.forecast.async_close()
+        if self._control_started:
+            await self.load.async_close()
+        elif self.load.vse:
+            await self.load.vse.async_close()
+        await self.energy_costs.async_close()
+        self.dismiss_notification()
 
     def dismiss_notification(self) -> None:
         if self.has_legacy_washer_advisory:
@@ -125,9 +136,10 @@ class OpenHemsCoordinator(
         self,
     ) -> dict[str, float | str | datetime | bool | None]:
         config = self.entry.data
-        forecast = await self.forecast.update(dt_util.utcnow())
+        self._control_started = True
         load_data = await self.load.async_update(dt_util.utcnow())
         now = dt_util.utcnow()
+        forecast = self.forecast.update(now, self.entry)
         pv, grid, battery, soc = energy_readings(self.hass, config, now)
 
         balance = energy_balance(
@@ -155,12 +167,16 @@ class OpenHemsCoordinator(
             recommended = washer_progress >= 1.0
             self._update_advisory(recommended, surplus, forecast["power"])
         formula_values = {}
+        self.formula_sources.clear()
         self.formula_errors.clear()
         for formula_id, instructions in self._formula_instructions.items():
             try:
+                reports: list[datetime] = []
                 formula_values[f"formula_{formula_id}"] = evaluate_formula(
-                    instructions, self.hass.states
+                    instructions, self.hass.states, reports=reports
                 )
+                if reports:
+                    self.formula_sources[f"formula_{formula_id}"] = min(reports)
             except FormulaError as error:
                 self.formula_errors[formula_id] = error
 
