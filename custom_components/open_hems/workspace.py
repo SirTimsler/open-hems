@@ -287,7 +287,13 @@ _WEEKLY = vol.Schema(
     }
 )
 _FORMULA_TOKEN = vol.Any(
-    vol.Schema({vol.Required("kind"): "entity", vol.Required("entity"): cv.entity_id, vol.Optional("reference"): bool}),
+    vol.Schema(
+        {
+            vol.Required("kind"): "entity",
+            vol.Required("entity"): cv.entity_id,
+            vol.Optional("reference"): bool,
+        }
+    ),
     vol.Schema(
         {
             vol.Required("kind"): "number",

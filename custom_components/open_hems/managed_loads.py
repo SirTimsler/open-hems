@@ -115,6 +115,7 @@ class ManagedLoads:
         targets: dict | None = None,
         *,
         rule_id: str | None = None,
+        blocked_rule: str | None = None,
     ) -> None:
         targets = targets or {}
         limits = {row["phase"]: row["maximum"] for row in load["phases"]}
@@ -131,6 +132,10 @@ class ManagedLoads:
         }
         if rule_id is not None:
             result["rule_id"] = rule_id
+        elif blocked_rule is not None:
+            # A matched rule may be held back by an interlock. It must not
+            # start a new cost comparison until its action is permitted.
+            result["blocked_rule"] = blocked_rule
         if self.status.get(load["id"]) != result:
             self.status[load["id"]] = result
             self.history.appendleft(
@@ -330,7 +335,7 @@ class ManagedLoads:
                     now,
                 )
             return
-        for load, _, plan in self.decisions(
+        for load, decision, plan in self.decisions(
             now, price, window, block_priority, amps, can_increase
         ):
             if plan.increase:
@@ -342,5 +347,11 @@ class ManagedLoads:
             if plan.action == "off" or (plan.increase and not plan.writes):
                 await controller._switch(load["switch"], enable=plan.action == "on")
             self._report(
-                load, plan.action, plan.reason, now, plan.targets, rule_id=plan.rule_id
+                load,
+                plan.action,
+                plan.reason,
+                now,
+                plan.targets,
+                rule_id=plan.rule_id,
+                blocked_rule=decision.reason if decision.rule_id is not None else None,
             )

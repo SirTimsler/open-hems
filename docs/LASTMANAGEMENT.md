@@ -18,6 +18,8 @@ Für den Hausanschluss eignen sich vorhandene Messwerte, etwa vom Fronius Smart 
 
 Eine eingerichtete Eingangsfreigabe kann Ladestation und Tarifverbraucher auch bei günstigen Preisen pausieren. Dies gilt auch, wenn der erforderliche Eingangszustand fehlt. Die Sicherung und die für den Anschluss zulässige Schutz- und Steuereinrichtung übernehmen die elektrische Absicherung. Bei Kommunikationsausfall muss die Ladestation vor Ort auf einen sicheren Wert begrenzen oder die Ladung unterbrechen können. [WV-CH 2025, Kap. 12.1](https://www.strom.ch/de/media/13359/download#page=41)
 
+Unter **Aktive Regeln** siehst du auch, wenn eine erfüllte Regel wegen der Phasengrenze, der Mindestlaufzeit oder der Mindestpause noch nicht schalten darf. Bei einer Planungsgrenze von 23 A und einem Bezug von 20 A auf L1 bleibt ein zusätzlicher Verbraucher mit 5 A auf L1 ausgeschaltet. Vorschau und Systemübersicht nennen die Phasengrenze als Grund.
+
 ## Ladestation
 
 Binde die Station möglichst über ihre bestehende Home-Assistant-Integration ein. Open HEMS verwaltet eine Ladestation pro Integrationseintrag und benötigt folgende Entitäten.

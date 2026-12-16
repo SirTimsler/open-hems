@@ -215,7 +215,12 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.hass = HomeAssistant(str(config))
         loader.async_setup(self.hass)
         self.addAsyncCleanup(self.hass.async_stop, force=True)
-        with patch("ifaddr.get_adapters", return_value=[]):
+        # Each test owns a separate loop. Keep HA's process-wide mDNS instance
+        # and multicast discovery out of the test installations.
+        with (
+            patch("ifaddr.get_adapters", return_value=[]),
+            patch("homeassistant.components.zeroconf.async_setup", return_value=True),
+        ):
             self.assertIsNotNone(await bootstrap.async_from_config_dict({}, self.hass))
 
     def set_measurements(self, *, grid=2.4):
@@ -400,7 +405,9 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             self.hass.states.async_set(
                 "sensor.test_tariff_mains", 5, {"unit_of_measurement": "A"}, timestamp=now.timestamp()
             )
-            self.hass.states.async_set("switch.tariff_load", "off", timestamp=now.timestamp())
+            self.hass.states.async_set(
+                "switch.tariff_load", "off", timestamp=now.timestamp()
+            )
             preview = coordinator.load.preview
             self.assertEqual(preview(entry.options["workspace"], entry.options, now)[0]["action"], "off")
             clock.return_value = now + timedelta(seconds=1)
@@ -575,7 +582,10 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         for index, meters in enumerate(((0, 0, 0), (2, 1, 4))):
             for key, value in zip(("import", "export", "house"), meters, strict=True):
                 self.hass.states.async_set(
-                    f"sensor.cost_{key}", value, {"unit_of_measurement": "kWh"}, timestamp=stamp.timestamp() + index * 30
+                    f"sensor.cost_{key}",
+                    value,
+                    {"unit_of_measurement": "kWh"},
+                    timestamp=stamp.timestamp() + index * 30,
                 )
             coordinator.energy_costs.update(
                 stamp + timedelta(seconds=index * 30), None, UTC
@@ -761,6 +771,18 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         )
         await coordinator.async_refresh()
         self.assertCountEqual(queries, ["northeast", "southwest"])
+        previous_profile = list(coordinator.forecast.hourly_tomorrow)
+        updated = coordinator.forecast.hourly_updated_at
+        self.assertIsNotNone(updated)
+        coordinator.forecast._refresh_at = None
+        with patch.object(
+            coordinator.forecast, "_get_hours", return_value={}
+        ) as failed:
+            await coordinator.async_refresh()
+            await coordinator.forecast._task
+            self.assertEqual(failed.await_count, 2)
+        self.assertEqual(coordinator.forecast.hourly_tomorrow, previous_profile)
+        self.assertEqual(coordinator.forecast.hourly_updated_at, updated)
         self.hass.states.async_set(
             registered["southwest", "energy_production_tomorrow"], "unavailable"
         )
@@ -3136,6 +3158,12 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     (preview["action"], reason), (status["action"], status["reason"])
                 )
+                active = overview_snapshot(coordinator, now)["active_rules"][0]
+                self.assertEqual(active["name"], "Start")
+                self.assertEqual(active["status"], preview["action"])
+                if reason != "Start":
+                    self.assertEqual(active["reason"], reason)
+                    self.assertNotIn("rule_id", status)
 
     async def test_missing_and_capped_tariff_windows_in_preview_and_operation(self):
         entry = await self.add_open_hems()
@@ -3494,6 +3522,79 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertTrue(stopped.is_set())
                 self.assertTrue(c.forecast._task.done())
+
+    async def test_full_and_portable_cost_history_around_zurich_midnight(self):
+        entry = await self.add_open_hems()
+        coordinator = await self.configure_review(
+            entry,
+            {
+                "energy_costs": {
+                    "enabled": True,
+                    "fixed_buy_price": 0.3,
+                    "feed_price": 0.05,
+                }
+            },
+        )
+        costs = coordinator.energy_costs
+        zone = ZoneInfo("Europe/Zurich")
+        before = datetime(2026, 12, 14, 23, 59, 55, tzinfo=zone)
+        costs.previous = None
+        costs.data["days"] = {
+            (before.date() - timedelta(days=i)).isoformat(): {
+                "priced": 60,
+                "reference_seconds": 60,
+                "import_cost": 1.0,
+                "reference_net": 1.0,
+                "reference": 2.0,
+                "comparisons": 1,
+                "shift": 0.25,
+            }
+            for i in range(401)
+        }
+        for seconds in (0, 10):
+            costs.update(
+                before + timedelta(seconds=seconds), 7200, zone, grid_power=3600
+            )
+            self.assertEqual(len(costs.data["days"]), 401)
+            self.assertEqual(
+                costs.data["archived"].get("import_cost", 0), int(seconds > 0)
+            )
+            expected = costs.lifetime_values()
+            self.assertAlmostEqual(expected["lifetime_cost"], 401 + seconds * 0.0003)
+            for full in (True, False):
+                with self.subTest(seconds=seconds, include_entities=full):
+                    connection = MagicMock()
+                    msg = {"entry": entry.entry_id, "id": 1}
+                    unwrap(websocket_export)(
+                        self.hass,
+                        connection,
+                        {**msg, "include_entities": full, "include_cost_history": True},
+                    )
+                    connection.send_error.assert_not_called()
+                    backup = connection.send_result.call_args.args[1]
+                    settings = (
+                        [] if full else portable_settings(backup["configuration"])
+                    )
+                    assignments = {
+                        field["slot"]: f"{field['domain']}.rebound_{field['slot'][4:]}"
+                        for row in settings
+                        for field in row["fields"]
+                    }
+                    unwrap(websocket_import)(
+                        self.hass,
+                        connection,
+                        {
+                            **msg,
+                            "revision": _snapshot(entry)["revision"],
+                            "backup": backup,
+                            "assignments": assignments,
+                        },
+                    )
+                    connection.send_error.assert_not_called()
+                    history = connection.send_result.call_args.args[1]["cost_history"]
+                    self.assertEqual(history, backup["cost_history"])
+                    with patch.object(costs, "data", history):
+                        self.assertEqual(costs.lifetime_values(), expected)
 
 
 class WorkspaceCalculationsTest(unittest.TestCase):

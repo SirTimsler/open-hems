@@ -44,6 +44,8 @@ Mit **Entwurf prüfen** übernimmst du die Vorlage in die Konfiguration. Prüfe 
 
 Aktiviere **Kostenhistorie mitsichern**, um die Tageswerte, Datenabdeckung, abgeschlossenen Lastvergleiche und kumulierten Beträge zusätzlich zu exportieren. Aktiviere beim Einlesen **Bisherige Kostenhistorie durch die Sicherung ersetzen**, wenn du die Beträge aus der Datei übernehmen willst. Die Historie wird beim Speichern ersetzt. Die Recorder-Messhistorie wird separat über Home Assistant gesichert.
 
+Open HEMS hält den laufenden und bis zu 400 frühere Kalendertage als Tageswerte vor. Die Beträge älterer Tage bleiben in den kumulierten Werten enthalten. Das gilt auch beim Import einer älteren Sicherung mit 402 Tageswerten.
+
 ## Kontaktart der Eingänge
 
 Wähle unter **Eingänge** bei binären Eingängen **Schliesser (aktiv bei Ein)** oder **Öffner (aktiv bei Aus)**. In der Übersicht steht der ausgewertete Zustand. Regeln mit dem Zielwert `on` und Freigabeanforderungen beziehen sich auf diesen aktiven Zustand. Zahlenwerte und Ausgänge behalten ihren gemeldeten Wert. Bestehende Eingänge verwenden standardmässig die bisherige Schliesser-Logik.
@@ -55,8 +57,6 @@ Unter **PV-Prognosen → PV-Prognose hinzufügen** kannst du pro Anlage einen be
 Für andere Quellen kannst du **Einzelne Sensoren** auswählen. Ordne für die Systemübersicht den Sensor **PV-Gesamtertrag heute** und den Sensor **PV-Ertrag morgen** zu. Open HEMS addiert je Tag die zugeordneten Prognosen und zeigt das Ergebnis in kWh. Fehlt ein zugeordneter Sensorwert, erscheint für den betroffenen Tag «Nicht verfügbar». Die Prognose der momentanen Leistung und der heutige Restertrag können weiterhin separat zugeordnet werden. Bisherige Prognosesensoren erscheinen beim Öffnen der Konfiguration unter **Bestehende PV-Prognose** und werden beim Speichern übernommen.
 
 Unterstützt die Forecast.Solar-Integration die Aktion `forecast_solar.get_forecast` und sind alle Prognosequellen Forecast.Solar-Einträge, enthält der Sensor **PV-Ertrag morgen** im Attribut `hourly_forecast` zusätzlich die mittlere Prognoseleistung pro Stunde in W. Dafür sind weder eine zusätzliche Automation noch ein eigener API-Schlüssel in Open HEMS nötig. [Forecast.Solar-Aktion](https://www.home-assistant.io/actions/forecast_solar.get_forecast/)
-
-Open HEMS hält den laufenden und bis zu 400 frühere Kalendertage als Tageswerte vor. Die Beträge älterer Tage bleiben in den kumulierten Werten enthalten. Das gilt auch beim Import einer älteren Sicherung mit 402 Tageswerten.
 
 ## Mehrere Installationen
 

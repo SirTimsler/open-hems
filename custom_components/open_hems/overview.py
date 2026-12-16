@@ -117,7 +117,8 @@ def _active_rules(load: LoadController, now: datetime) -> list[dict]:
     rules = []
     for device in load.managed.active:
         status = load.managed.status.get(device["id"], {})
-        if status.get("rule_id") is None:
+        blocked = status.get("blocked_rule")
+        if status.get("rule_id") is None and blocked is None:
             continue
         action = status["action"]
         command = load.commands.get(device["switch"])
@@ -125,7 +126,8 @@ def _active_rules(load: LoadController, now: datetime) -> list[dict]:
         rules.append(
             {
                 "kind": "load",
-                "name": status["reason"],
+                "name": blocked if blocked is not None else status["reason"],
+                **({"reason": status["reason"]} if blocked is not None else {}),
                 "target": device["name"],
                 "status": action,
                 "command_status": _command_status(
@@ -689,7 +691,11 @@ def overview_snapshot(
     if tariff and data.get("current_tariff") is None:
         notices.append("no_current_price")
     if tariff and data.get("tariff_window_start") is None:
-        notices.append("incomplete_tariff_day" if data.get("tariff_window_active") is None else "no_tariff_window")
+        notices.append(
+            "incomplete_tariff_day"
+            if data.get("tariff_window_active") is None
+            else "no_tariff_window"
+        )
 
     house_load = energy_balance(
         pv=pv,
