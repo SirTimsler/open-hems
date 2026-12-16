@@ -214,9 +214,12 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         (config / "custom_components").symlink_to(source, target_is_directory=True)
         self.hass = HomeAssistant(str(config))
         loader.async_setup(self.hass)
+        # Each test owns a separate loop. The HTTP resolver also requests
+        # the process-wide mDNS instance independently of discovery setup.
+        self.enterContext(
+            patch("homeassistant.components.zeroconf.async_get_async_zeroconf")
+        )
         self.addAsyncCleanup(self.hass.async_stop, force=True)
-        # Each test owns a separate loop. Keep HA's process-wide mDNS instance
-        # and multicast discovery out of the test installations.
         with (
             patch("ifaddr.get_adapters", return_value=[]),
             patch("homeassistant.components.zeroconf.async_setup", return_value=True),
