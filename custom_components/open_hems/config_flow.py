@@ -39,8 +39,15 @@ from .load_management import (
     TARIFF,
     WALLBOX,
 )
+from .outputs import OutputConflict, check_outputs
 from .readings import POWER_TO_WATTS, pv_sources
-from .workspace import WORKSPACE, valid_tariff_url, validate_workspace
+from .workspace import (
+    WORKSPACE,
+    valid_tariff_url,
+    validate_battery_sources,
+    validate_cost_source,
+    validate_workspace,
+)
 
 _SENSOR = selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor"))
 _PV_SENSORS = selector.EntitySelector(
@@ -216,9 +223,18 @@ class OpenHemsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     for key, value in entry.data.items()
                     if key not in _SETUP_FIELDS
                 }
-                return self.async_update_reload_and_abort(
-                    entry, data={**retained, **user_input}
-                )
+                core = {**retained, **user_input}
+                workspace = entry.options.get(WORKSPACE, {})
+                cycle = workspace.get("battery_cycle", {})
+                costs = workspace.get("energy_costs", {})
+                try:
+                    validate_battery_sources(cycle, core)
+                    validate_cost_source(costs, core)
+                except vol.Invalid as error:
+                    errors["base"] = error.error_type
+                    suggested = user_input
+                else:
+                    return self.async_update_reload_and_abort(entry, data=core)
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(_SETUP_SCHEMA, suggested),
@@ -245,6 +261,7 @@ class OpenHemsOptionsFlow(config_entries.OptionsFlowWithReload):
                 workspace = options.get(WORKSPACE, {})
                 try:
                     validate_workspace(workspace, options, core=self.config_entry.data)
+                    check_outputs(self.hass, self.config_entry.entry_id, options)
                     old_grid = self.config_entry.options.get(GRID_LIMITS, {})
                     if any(
                         row["mode"] == "asymmetric"
@@ -254,6 +271,8 @@ class OpenHemsOptionsFlow(config_entries.OptionsFlowWithReload):
                         for phase in PHASES
                     ):
                         raise vol.Invalid("phase mapping changed")
+                except OutputConflict:
+                    errors["base"] = "output_conflict"
                 except vol.Invalid:
                     errors["base"] = "workspace"
                 else:

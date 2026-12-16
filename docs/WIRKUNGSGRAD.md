@@ -9,6 +9,12 @@
 
 Die Formel rechnet mit den Zahlenwerten in den angezeigten Entitätseinheiten. Wenn du W und kW oder Wh und kWh kombinierst, füge den entsprechenden Umrechnungsfaktor selbst ein. Die Ergebniseinheit beschriftet das Ergebnis. Ein fehlender numerischer Wert, eine Division durch null oder ein Ergebnis ausserhalb des Zahlenbereichs macht den Formelsensor vorübergehend unverfügbar. Sobald gültige Werte vorliegen, wird er wieder aktualisiert.
 
+## Meldealter in Regeln
+
+Für eine Regel mit Formelsensor zählt die älteste Meldung aller Live-Eingänge. Bei einem maximalen Meldealter von 120 Sekunden bleibt ein zehn Minuten alter Leistungswert auch in der Formel `Leistung × 1` veraltet.
+
+Markiere bei einer Differenzrechnung nur den gespeicherten Ausgangswert als **Historischer Startwert oder Konstante**. Sein Alter bleibt dann bei der Prüfung unberücksichtigt. Die Entität muss weiterhin einen gültigen Zahlenwert liefern. Zahlenbausteine sind automatisch konstant.
+
 ## Rechenbeispiele
 
 | Anwendung | Formel | Einheit |

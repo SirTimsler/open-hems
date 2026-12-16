@@ -24,7 +24,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import OpenHemsCoordinator
-from .energy_costs import LIFETIME_COST_KEYS
+from .energy_costs import COVERAGE_KEYS, LIFETIME_COST_KEYS
 from .formula import DEFAULT_FORMULA_DECIMALS
 
 
@@ -144,6 +144,16 @@ async def async_setup_entry(
     descriptions = list(SENSORS)
     if coordinator.energy_costs.enabled:
         descriptions.extend(_LIFETIME_COST_SENSORS)
+        descriptions.extend(
+            SensorEntityDescription(
+                key=f"lifetime_{key}",
+                translation_key=f"lifetime_{key}",
+                native_unit_of_measurement=PERCENTAGE,
+                state_class=SensorStateClass.MEASUREMENT,
+                suggested_display_precision=1,
+            )
+            for key in COVERAGE_KEYS
+        )
     if coordinator.has_legacy_washer_advisory:
         descriptions.append(_WASHER_PROGRESS)
     load = coordinator.load
@@ -205,7 +215,17 @@ class OpenHemsSensor(CoordinatorEntity[OpenHemsCoordinator], SensorEntity):
     @property
     def extra_state_attributes(self) -> dict | None:
         if self.entity_description.key == "forecast_tomorrow":
-            return {"hourly_forecast": self.coordinator.forecast.hourly_tomorrow}
+            forecast = self.coordinator.forecast
+            return {
+                "hourly_forecast": forecast.hourly_tomorrow,
+                "hourly_updated_at": forecast.hourly_updated_at.isoformat()
+                if forecast.hourly_updated_at
+                else None,
+            }
+        if reported := self.coordinator.formula_sources.get(
+            self.entity_description.key
+        ):
+            return {"open_hems_oldest_source": reported.isoformat()}
         return None
 
     @property

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_loaded_integration
@@ -17,6 +18,7 @@ from .migration import (
     migrate_input_rules,
     migrate_tariff_rules,
 )
+from .outputs import OutputConflict, check_outputs, release_outputs
 from .overview import async_hide_overview, async_setup_overview, async_show_overview
 from .vse_source import vse_store
 
@@ -43,15 +45,27 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = OpenHemsCoordinator(hass, entry)
-    await coordinator.async_config_entry_first_refresh()
+    try:
+        check_outputs(hass, entry.entry_id, entry.options, reserve=True)
+    except OutputConflict as err:
+        raise ConfigEntryError(str(err)) from err
     entries = hass.data.setdefault(DOMAIN, {})
-    entries[entry.entry_id] = coordinator
-    if len(entries) == 1:
-        integration = async_get_loaded_integration(hass, DOMAIN)
-        await async_show_overview(hass, integration.version or "dev")
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    if coordinator.load.vse:
-        coordinator.load.vse.start(coordinator.async_refresh)
+    try:
+        await coordinator.async_config_entry_first_refresh()
+        entries[entry.entry_id] = coordinator
+        if len(entries) == 1:
+            integration = async_get_loaded_integration(hass, DOMAIN)
+            await async_show_overview(hass, integration.version or "dev")
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        if coordinator.load.vse:
+            coordinator.load.vse.start(coordinator.async_refresh)
+    except BaseException:
+        entries.pop(entry.entry_id, None)
+        try:
+            await coordinator.async_close()
+        finally:
+            release_outputs(hass, entry.entry_id)
+        raise
     return True
 
 
@@ -60,9 +74,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return False
     entries = hass.data[DOMAIN]
     coordinator = entries.pop(entry.entry_id)
-    await coordinator.load.async_close()
-    await coordinator.energy_costs.async_close()
-    coordinator.dismiss_notification()
+    try:
+        await coordinator.async_close()
+    finally:
+        release_outputs(hass, entry.entry_id)
     return True
 
 

@@ -1,10 +1,10 @@
 {
   "domain": "open_hems",
   "name": "Open HEMS",
+  "after_dependencies": ["energy", "recorder"],
   "categories": [
     "energy"
   ],
-  "after_dependencies": ["energy", "recorder"],
   "codeowners": [
     "@SirTimsler"
   ],

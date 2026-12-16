@@ -44,6 +44,12 @@ const de = {
   missing_request: "Keine Ladeanforderung", input_permission: "Eingangsfreigabe fehlt",
   service_overload: "Hauptsicherung überschritten", missing_measurement: "Messung fehlt oder ist veraltet",
   minimum_on: "Mindestlaufzeit", minimum_off: "Mindestpause", unavailable_output: "Ausgang oder Sollwert fehlt",
+  measurement_skew: "Netz- und Ladestrom liegen mehr als 5 Sekunden auseinander.",
+  incomplete_tariff_day: "Der Tagesplan ist unvollständig. Das Tariffenster ist unbekannt.",
+  costNoBuy: "Bezugspreis für gemessene Energie fehlt.",
+  costNoSell: "Rückliefertarif für gemessene Energie fehlt.",
+  costValued: "Anteil bewerteter Netzenergie",
+  costPartial: "Erfasster Teilbetrag",
   phase_limit: "Stromreserve je Aussenleiter reicht nicht", waiting_current: "Wartet auf neue Strommessung",
   waiting_setpoints: "Wartet auf bestätigte Sollwerte", imbalance_or_voltage: "Schieflastgrenze oder Spannungsmessung prüfen",
   phase_confirmation: "Zuordnung der Aussenleiter bestätigen",
@@ -208,6 +214,12 @@ const en = {
   missing_request: "No load request", input_permission: "Input permission missing",
   service_overload: "Main fuse rating exceeded", missing_measurement: "Measurement missing or stale",
   minimum_on: "Minimum run time", minimum_off: "Minimum off time", unavailable_output: "Output or setpoint unavailable",
+  measurement_skew: "Grid and charging current readings are more than 5 seconds apart.",
+  incomplete_tariff_day: "Incomplete daily prices. The tariff window is unknown.",
+  costNoBuy: "Import price missing for metered energy.",
+  costNoSell: "Feed-in price missing for metered energy.",
+  costValued: "Share of grid energy with a price",
+  costPartial: "Partial cost",
   phase_limit: "Insufficient phase headroom", waiting_current: "Waiting for a fresh current measurement",
   waiting_setpoints: "Waiting for setpoint feedback", imbalance_or_voltage: "Check imbalance limit or voltage measurements",
   phase_confirmation: "Confirm phase mapping",
@@ -329,7 +341,7 @@ const en = {
 const errors = new Set([
   "stale", "unavailable", "invalid", "command_failed", "unconfirmed",
   "update_failed", "phase_overload", "no_current_price", "api_cached", "api_failed",
-  "missing_measurement", "unavailable_output", "imbalance_or_voltage", "phase_confirmation", "service_overload",
+  "measurement_skew", "incomplete_tariff_day", "missing_measurement", "unavailable_output", "imbalance_or_voltage", "phase_confirmation", "service_overload",
   "battery_missing_measurement", "battery_controls_unavailable", "battery_unconfirmed",
   "battery_grid_measurement_missing", "battery_grid_charge_unavailable",
   "battery_profile_invalid", "battery_profile_unavailable",
@@ -881,6 +893,9 @@ class OpenHemsOverview extends HTMLElement {
       heading.append(element("strong", rule.name || t.battery_auto_cycle));
       heading.append(element("small", [t[`rule_kind_${rule.kind}`], rule.target].filter(Boolean).join(" · ")));
       if (t[rule.status]) status.append(element("span", t[rule.status], errors.has(rule.status) ? "warning" : "quiet"));
+      if (rule.reason && t[rule.reason]) {
+        status.append(element("small", t[rule.reason], errors.has(rule.reason) ? "warning" : "quiet"));
+      }
       if (t[rule.command_status]) {
         status.append(element("small", t[rule.command_status], errors.has(rule.command_status) ? "warning" : "quiet"));
       }
@@ -1024,9 +1039,15 @@ class OpenHemsOverview extends HTMLElement {
         t.costExport + " " + energy(period.exported) + " · " + t.costFeed + " " + money(period.feed_credit),
       ].join("  |  "), "cost-metadata"));
     }
-    const notes = period.cost == null
-      ? [t.costWaiting]
-      : [t.costCoverage + " " + this.percent(period.coverage)];
+    const notes = [];
+    if (period.missing_buy) notes.push(t.costNoBuy);
+    if (period.missing_sell) notes.push(t.costNoSell);
+    if (notes.length && period.cost != null) notes.unshift(t.costPartial);
+    if (period.imported == null) notes.push(t.costWaiting);
+    else notes.push(t.costCoverage + " " + this.percent(period.coverage));
+    if (period.price_coverage != null && period.price_coverage < 100) {
+      notes.push(t.costValued + " " + this.percent(period.price_coverage));
+    }
     if (period.cost != null && period.reference_coverage < 99.99) {
       notes.push(t.costReferenceCoverage + " " + this.percent(period.reference_coverage));
     }

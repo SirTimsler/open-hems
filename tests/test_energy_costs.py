@@ -45,6 +45,11 @@ class EnergyCostsTest(unittest.TestCase):
         self.state("sensor.house", house, "kWh")
         self.state("sensor.ev", energy, "kWh")
         now = self.start + timedelta(seconds=seconds)
+        for entity, state in self.hass.states.items():
+            if entity.startswith("sensor."):
+                state.last_reported = now
+            elif not hasattr(state, "last_changed"):
+                state.last_changed = now
         costs.update(now, None, UTC)
         return costs.snapshot(now, UTC)["periods"]["today"]
 
@@ -191,3 +196,150 @@ class EnergyCostsTest(unittest.TestCase):
         report = costs.snapshot(self.start + timedelta(seconds=60), UTC)["periods"]
         self.assertAlmostEqual(report["today"]["cost"], 0.2)
         self.assertAlmostEqual(report["month"]["cost"], 0.4)
+
+    def test_repeated_poll_does_not_fill_a_ten_minute_counter_gap(self):
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        self.load.accounting_prices.return_value = (
+            self.price(0, 300, 0.1),
+            self.price(300, 900, 0.4),
+        )
+        self.tick(costs, 0)
+        for second in range(5, 600, 5):
+            costs.update(self.start + timedelta(seconds=second), None, UTC)
+        day = self.tick(costs, 600, imported=1, house=1)
+        self.assertEqual(day["coverage"], 0)
+        self.assertIsNone(day["cost"])
+        day = self.tick(costs, 660, imported=1.1, house=1.1)
+        self.assertAlmostEqual(day["cost"], 0.04)
+        self.assertAlmostEqual(day["coverage"], 100 / 11)
+
+    def test_meter_report_time_not_poll_time_controls_tariff_split(self):
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        self.load.accounting_prices.return_value = (
+            self.price(0, 30, 0.1),
+            self.price(30, 120, 0.4),
+        )
+        self.tick(costs, 0)
+        for second in range(5, 60, 5):
+            costs.update(self.start + timedelta(seconds=second), None, UTC)
+        # Same value with a fresh timestamp is a valid export report.
+        day = self.tick(costs, 60, imported=0.1, house=0.1)
+        self.assertAlmostEqual(day["cost"], 0.025)
+        self.assertTrue(day["estimated_tariff"])
+        self.assertEqual(day["coverage"], 100)
+        self.assertEqual(day["price_coverage"], 100)
+
+    def test_staggered_meters_keep_each_delta_on_its_own_timeline(self):
+        self.load.workspace["energy_costs"].pop("house_energy")
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        self.load.accounting_prices.return_value = (
+            self.price(0, 30, 0.1),
+            self.price(30, 120, 0.4),
+        )
+        self.tick(costs, 0)
+        for second, entity, value in [
+            (30, "sensor.import", 100),
+            (45, "sensor.export", 0),
+            (60, "sensor.import", 300),
+            (90, "sensor.export", 0.3),
+        ]:
+            now = self.start + timedelta(seconds=second)
+            self.hass.states[entity].state = str(value)
+            self.hass.states[entity].last_reported = now
+            costs.update(now, None, UTC)
+        day = costs.snapshot(now, UTC)["periods"]["today"]
+        self.assertAlmostEqual(day["imported"], 0.3)
+        self.assertAlmostEqual(day["exported"], 0.1)
+        self.assertAlmostEqual(day["cost"], 0.085)
+        self.assertAlmostEqual(day["coverage"], 100 * 60 / 90)
+
+    def test_only_a_used_direction_requires_its_tariff(self):
+        for watts, buy, sell, expected in (
+            (60000, None, 0.1, None),
+            (60000, 0, None, 0),
+            (60000, 0.30, None, 0.30),
+            (-60000, 0.3, None, None),
+            (-60000, None, 0, 0),
+            (-60000, None, 0.15, -0.15),
+        ):
+            with self.subTest(watts=watts, buy=buy, sell=sell):
+                self.load.workspace["energy_costs"] = {
+                    "enabled": True,
+                    "feed_price": sell,
+                    "fixed_buy_price": buy,
+                }
+                costs = EnergyCosts(self.hass, self.entry, self.load)
+                costs.update(self.start, None, UTC, grid_power=watts)
+                end = self.start + timedelta(seconds=60)
+                costs.update(end, None, UTC, grid_power=watts)
+                day = costs.snapshot(end, UTC)["periods"]["today"]
+                self.assertEqual(day["cost"], expected)
+                self.assertEqual(costs.lifetime_values()["lifetime_cost"], expected)
+                self.assertEqual(day["price_coverage"], 0 if expected is None else 100)
+                self.assertEqual(day["missing_buy"], watts > 0 and buy is None)
+                self.assertEqual(day["missing_sell"], watts < 0 and sell is None)
+
+    def test_partial_amount_counts_only_the_energy_with_a_price(self):
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        self.tick(costs, 0)
+        day = self.tick(costs, 60, imported=3, exported=1)
+        self.assertAlmostEqual(day["cost"], -0.05)
+        self.assertEqual(day["price_coverage"], 25)
+        self.assertTrue(day["missing_buy"])
+        self.assertEqual(costs.lifetime_values()["lifetime_price_coverage"], 25)
+
+    def test_comparable_saving_survives_a_gap_and_archiving(self):
+        self.load.workspace["energy_costs"] = {
+            "enabled": True,
+            "feed_price": 0.05,
+            "fixed_buy_price": 0.30,
+        }
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        for seconds, house in ((0, None), (60, 60000), (120, 60000)):
+            costs.update(
+                self.start + timedelta(seconds=seconds), house, UTC, grid_power=30000
+            )
+        before = costs.lifetime_values()
+        self.assertIsNone(before["lifetime_total_saving"])
+        self.assertAlmostEqual(before["lifetime_comparable_saving"], 0.15)
+        self.assertEqual(before["lifetime_reference_coverage"], 50)
+        costs._today = (self.start + timedelta(days=402)).date()
+        costs._prune(self.start.timestamp())
+        self.assertEqual(before, costs.lifetime_values())
+
+    def test_export_compacts_old_402_day_backup_without_changing_totals(self):
+        import voluptuous as vol
+
+        from custom_components.open_hems.energy_costs import COST_HISTORY_SCHEMA
+
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        costs.data["days"] = {
+            (self.start.date() - timedelta(days=n)).isoformat(): {
+                "priced": 60,
+                "import_cost": 10,
+                "reference_seconds": 60,
+                "reference_net": 10,
+                "reference": 15,
+                "shift": 1,
+                "comparisons": 1,
+            }
+            for n in range(402)
+        }
+        before = costs.lifetime_values()
+        legacy = {
+            "version": 1,
+            "days": costs.data["days"],
+            "events": [],
+            "archived": {},
+        }
+        exported = costs.export_history()
+        self.assertEqual(len(exported["days"]), 401)
+        self.assertEqual(len(costs.data["days"]), 402)
+        self.assertEqual(COST_HISTORY_SCHEMA(legacy), exported)
+        self.assertEqual(COST_HISTORY_SCHEMA(exported), exported)
+        costs.data.update(exported)
+        self.assertEqual(costs.lifetime_values(), before)
+        with self.assertRaises(vol.Invalid):
+            COST_HISTORY_SCHEMA(
+                {**legacy, "days": {**legacy["days"], "2020-01-01": {}}}
+            )

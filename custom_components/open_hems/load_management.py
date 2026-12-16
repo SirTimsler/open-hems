@@ -87,7 +87,18 @@ def cheapest_window(
     duration: timedelta,
     max_price: float | None,
 ) -> tuple[datetime, datetime] | None:
-    """Find the cheapest continuous window in the specified local day schedule."""
+    """Return only the chosen window for callers not using plan completeness."""
+    return tariff_plan(slots, day, zone, duration, max_price)[1]
+
+
+def tariff_plan(
+    slots: tuple[PriceSlot, ...],
+    day: date,
+    zone: tzinfo,
+    duration: timedelta,
+    max_price: float | None,
+) -> tuple[bool, tuple[datetime, datetime] | None]:
+    """Distinguish missing intervals from a complete day with no eligible window."""
     start = datetime.combine(day, time.min, zone).astimezone(UTC)
     end = datetime.combine(day + timedelta(days=1), time.min, zone).astimezone(UTC)
     # Require a complete day so missing intervals cannot bias the choice.
@@ -98,11 +109,11 @@ def cheapest_window(
             continue
         clipped = PriceSlot(max(start, slot.start), min(end, slot.end), slot.price)
         if clipped.start != cursor:
-            return None
+            return False, None
         day_slots.append(clipped)
         cursor = clipped.end
     if cursor != end:
-        return None
+        return False, None
 
     edges = {start, *(slot.end for slot in day_slots)}
     candidates = sorted(edges | {edge - duration for edge in edges})
@@ -124,4 +135,4 @@ def cheapest_window(
             if cost < best_cost - 1e-9:
                 best = (begin, finish)
                 best_cost = cost
-    return best
+    return True, best

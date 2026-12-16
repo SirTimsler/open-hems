@@ -7,6 +7,7 @@ from asyncio import Lock, gather, timeout
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from math import floor, isfinite
+from time import monotonic
 from typing import Any
 
 from homeassistant.components import persistent_notification
@@ -35,11 +36,12 @@ from .load_management import (
     WALLBOX,
     WALLBOX_RULE_TARGET,
     PriceSlot,
-    cheapest_window,
+    tariff_plan,
     two_rate_level,
     wallbox_budget,
 )
-from .managed_loads import ManagedLoads
+from .managed_loads import SAMPLE_SKEW, LoadPlan, ManagedLoads
+from .outputs import claim_command_target
 from .readings import input_state, number, reading
 from .tariff_source import TariffSource
 from .vse_source import VseSource
@@ -93,6 +95,7 @@ class LoadController:
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
+        self._entry_id = entry.entry_id
         self.grid = entry.options.get(GRID_LIMITS, {})
         self.wallbox = entry.options.get(WALLBOX, {})
         self.tariff = entry.options.get(TARIFF, {})
@@ -103,12 +106,13 @@ class LoadController:
         self.tariff_mode = self.workspace.get("tariff_mode", "legacy")
         self.vse = (
             VseSource(hass, entry, self.workspace.get("vse", {}))
-            if self.tariff_mode == "vse" else None
+            if self.tariff_mode == "vse"
+            else None
         )
         self._weekly_day = None
         self._weekly_slots = ()
         self.current_price: float | None = None
-        self.current_window = False
+        self.current_window: bool | None = None
         self.active_permissions: tuple[dict, ...] = ()
         self.phases = {
             phase: self.grid[phase] for phase in PHASES if self.grid.get(phase)
@@ -126,12 +130,14 @@ class LoadController:
             self.tariff if self.tariff_mode in {"legacy", "api", "sensor"} else {},
         )
         self.wallbox_decision: Decision | None = None
+        self.wallbox_plan: LoadPlan | None = None
         self.shed_switches: list[str] = self.grid.get("shed_switches", [])
         self.ev_switch = self.wallbox.get("enable_switch")
         self.commands: dict[str, LoadCommand] = {}
         self._notification_id = f"{DOMAIN}_load_{entry.entry_id}"
         self._alert: str | None = None
-        self._plan_key: tuple[Any, tuple[PriceSlot, ...]] | None = None
+        self._plan_key: tuple | None = None
+        self._complete_day = False
         self._window: tuple[datetime, datetime] | None = None
         self._last_increase: datetime | None = None
         self._lock = Lock()
@@ -217,30 +223,41 @@ class LoadController:
     ) -> tuple[float | None, bool | None]:
         local = now.astimezone(ZONE) if self.vse else dt_util.as_local(now)
         slots = self._current_price_slots(now)
+        price, window = self._evaluate_tariff(
+            slots, self.tariff, now, local, cache=cache
+        )
+        if self.vse and price is None:
+            price = self.vse.fallback()
+        return price, window
+
+    def _evaluate_tariff(
+        self,
+        slots: tuple[PriceSlot, ...],
+        tariff: dict,
+        now: datetime,
+        local: datetime,
+        *,
+        cache: bool = False,
+    ) -> tuple[float | None, bool | None]:
         current = next(
             (slot.price for slot in slots if slot.start <= now < slot.end), None
         )
-        key = (local.date(), slots)
-        window = self._window
-        if key != self._plan_key:
-            window = cheapest_window(
-                slots,
-                local.date(),
-                local.tzinfo,
-                timedelta(
-                    minutes=self.tariff.get("duration_minutes", DEFAULT_TARIFF_MINUTES)
-                ),
-                self.tariff.get("maximum_price"),
+        duration = timedelta(
+            minutes=tariff.get("duration_minutes", DEFAULT_TARIFF_MINUTES)
+        )
+        maximum = tariff.get("maximum_price")
+        key = (local.date(), slots, duration, maximum)
+        if key == self._plan_key:
+            complete, window = self._complete_day, self._window
+        else:
+            complete, window = tariff_plan(
+                slots, local.date(), local.tzinfo, duration, maximum
             )
             if cache:
-                self._plan_key, self._window = key, window
-        active = window is not None and window[0] <= now < window[1]
-        if self.vse:
-            if current is None:
-                return self.vse.fallback(), None
-            if window is None:
-                return current, None
-        return current, active
+                self._plan_key, self._complete_day, self._window = key, complete, window
+        if current is None or not complete:
+            return current, None
+        return current, window is not None and window[0] <= now < window[1]
 
     def _state(self, entity_id: str | None) -> str | None:
         state = self.hass.states.get(entity_id) if entity_id else None
@@ -276,6 +293,10 @@ class LoadController:
             target = data["option"]
         else:
             target = service.removeprefix("turn_")
+        if not claim_command_target(self.hass, self._entry_id, entity_id):
+            self.record_command(entity_id, target, result="failed")
+            _LOGGER.warning("Open HEMS: another active entry controls %s", entity_id)
+            return False
         command = self.record_command(entity_id, target)
         command.rounds_down = rounds_down
         try:
@@ -315,26 +336,13 @@ class LoadController:
     async def _switch_group(self, entities: list[str], *, enable: bool) -> None:
         await gather(*(self._switch(entity, enable=enable) for entity in entities))
 
-    def _charging_currents(self, now: datetime) -> dict[str, float]:
-        if self._state(self.ev_switch) == "off":
-            return dict.fromkeys(self.charging_phases, 0.0)
-        currents = {}
-        for phase, entity_id in self.charging_phases.items():
-            value = number(
-                reading(self.hass, entity_id, now, CURRENT_SOURCE_AGE),
-                CURRENT_UNITS,
-                minimum=0,
-                maximum=self.wallbox.get("maximum_a", DEFAULT_CHARGE_MAX),
+    def _can_increase(self, now: datetime, oldest: datetime | None) -> bool:
+        return oldest is not None and (
+            self._last_increase is None
+            or (
+                oldest > self._last_increase
+                and now - self._last_increase >= _RESTART_DELAY
             )
-            if value is None:
-                return {}
-            currents[phase] = value
-        return currents
-
-    def _setpoint(self, budget: float) -> tuple[float, float] | None:
-        entity_id = self.wallbox.get("current_number")
-        return self._number_setpoint(
-            entity_id, budget, self.wallbox.get("minimum_a", DEFAULT_CHARGE_MIN)
         )
 
     def _number_setpoint(
@@ -357,62 +365,94 @@ class LoadController:
             return None
         if not (0 <= minimum <= maximum <= 1000 and 0 < step <= 1000):
             return None
-        if budget < max(minimum, operating_minimum):
+        if min(budget, maximum) < max(minimum, operating_minimum):
             return (current, 0.0) if allow_zero and minimum == 0 else None
         target = round(
             minimum + floor((min(budget, maximum) - minimum) / step) * step, 6
         )
-        if target < operating_minimum:
+        if target < operating_minimum or target > budget + 1e-6:
             return (current, 0.0) if allow_zero and minimum == 0 else None
         return current, target
 
-    async def _wallbox_control(
-        self, now: datetime, amps: dict[str, float], permitted: bool, can_increase: bool
-    ) -> float | None:
-        if not self.ev_switch:
-            return None
-        request = self.wallbox.get("request")
-        connected = (
+    def _plan_wallbox(
+        self,
+        now: datetime,
+        grid: dict,
+        wallbox: dict,
+        workspace: dict,
+        amps: dict[str, float],
+        decision: Decision,
+        block_priority: int,
+        can_increase: bool,
+        guard: str | None,
+    ) -> LoadPlan:
+        """Derive an effective enable state separately from the rule request."""
+        if guard:
+            return LoadPlan("off", guard)
+        if decision.priority <= block_priority:
+            return LoadPlan("off", "input_permission")
+        if decision.action != "on":
+            return LoadPlan("off", decision.reason)
+        request = wallbox.get("request")
+        if (
             input_state(
-                self._state(request),
-                self.workspace["input_polarities"].get(request, True),
+                self._state(request), workspace["input_polarities"].get(request, True)
             )
-            == "on"
+            != "on"
+        ):
+            return LoadPlan("off", "missing_request")
+        switch = self._state(wallbox.get("enable_switch"))
+        if switch not in {"on", "off"}:
+            return LoadPlan("off", "unavailable_output")
+        maximum = wallbox.get("maximum_a", DEFAULT_CHARGE_MAX)
+        charging = {}
+        for phase in PHASES:
+            if not (entity := wallbox.get(f"ev_{phase}")):
+                continue
+            mains = reading(self.hass, grid.get(phase), now, CURRENT_SOURCE_AGE)
+            ev = reading(self.hass, entity, now, CURRENT_SOURCE_AGE)
+            value = number(ev, CURRENT_UNITS, minimum=0, maximum=maximum)
+            if value is None or mains is None or ev is None:
+                return LoadPlan("off", "missing_measurement")
+            if abs(ev.last_reported - mains.last_reported) > SAMPLE_SKEW:
+                return LoadPlan("off", "measurement_skew")
+            charging[phase] = value if switch == "on" else 0.0
+        if not charging or not charging.keys() <= amps.keys():
+            return LoadPlan("off", "missing_measurement")
+        limit = grid.get("fuse_a", DEFAULT_FUSE) - grid.get(
+            "reserve_a", DEFAULT_RESERVE
         )
-        if not permitted or not connected:
-            await self._switch(self.ev_switch, enable=False)
-            return 0.0
-        charging = self._charging_currents(now)
-        budget = (
-            wallbox_budget(
-                self.limit,
-                amps,
-                charging,
-                self.wallbox.get("maximum_a", DEFAULT_CHARGE_MAX),
-            )
-            if charging
-            else 0.0
-        )
-        target = self._setpoint(budget)
+        budget = wallbox_budget(limit, amps, charging, maximum)
+        minimum = wallbox.get("minimum_a", DEFAULT_CHARGE_MIN)
+        output = wallbox["current_number"]
+        target = self._number_setpoint(output, budget, minimum)
         if target is None:
-            await self._switch(self.ev_switch, enable=False)
-            return 0.0
+            return LoadPlan(
+                "off", "phase_limit" if budget < minimum else "unavailable_output"
+            )
         current, requested = target
-        if requested < current:
-            if not await self._command(
-                self.wallbox["current_number"], "set_value", value=requested
-            ):
-                await self._switch(self.ev_switch, enable=False)
-        elif can_increase and self._state(self.ev_switch) in {"on", "off"}:
-            if requested > current:
-                self._last_increase = now
-                await self._command(
-                    self.wallbox["current_number"], "set_value", value=requested
-                )
-            elif self._state(self.ev_switch) == "off":
-                self._last_increase = now
-                await self._switch(self.ev_switch, enable=True)
-        return requested
+        targets = dict.fromkeys(charging, requested)
+        if requested != current:
+            if requested > current and not can_increase:
+                return LoadPlan(switch, "waiting_current", targets)
+            reason = "waiting_setpoints" if switch == "off" else decision.reason
+            return LoadPlan(
+                switch, reason, targets, {output: requested}, requested > current
+            )
+        if switch == "off" and not can_increase:
+            return LoadPlan("off", "waiting_current", targets)
+        return LoadPlan("on", decision.reason, targets, increase=switch == "off")
+
+    async def _apply_wallbox(self, now: datetime, plan: LoadPlan) -> float:
+        if plan.increase:
+            self._last_increase = now
+        for entity, target in plan.writes.items():
+            if not await self._command(entity, "set_value", value=target):
+                plan = LoadPlan("off", "command_failed")
+        if not plan.writes and (plan.action == "off" or plan.increase):
+            await self._switch(self.ev_switch, enable=plan.action == "on")
+        self.wallbox_plan = plan
+        return next(iter(plan.targets.values()), 0.0)
 
     async def async_update(self, now: datetime) -> dict[str, Any]:
         async with self._lock:
@@ -420,6 +460,7 @@ class LoadController:
                 return {}
             for entity_id, command in self.commands.items():
                 command.observe(self._state(entity_id))
+            started = monotonic()
             amps, oldest = self._read_currents(now)
             complete = bool(amps) and len(amps) == len(self.phases)
             highest = max(map(abs, amps.values())) if complete else None
@@ -431,7 +472,7 @@ class LoadController:
                 if self.vse
                 else self._weekly_tariff_level(self.workspace, price)
             )
-            self.wallbox_decision = None
+            self.wallbox_decision = self.wallbox_plan = None
             self._alert_grid(highest, amps)
             block_priority = self._input_block_priority(now)
             measured_overload = any(
@@ -442,18 +483,23 @@ class LoadController:
             current_target = None
 
             if self.hass.is_running and self.grid.get("import_positive"):
-                can_increase = oldest is not None and (
-                    self._last_increase is None
-                    or (
-                        oldest > self._last_increase
-                        and now - self._last_increase >= _RESTART_DELAY
+                can_increase = self._can_increase(now, oldest)
+                if self.ev_switch:
+                    self.wallbox_decision = decide(
+                        self.hass,
+                        self.workspace,
+                        {"id": WALLBOX_RULE_TARGET},
+                        now,
+                        dt_util.as_local(now),
+                        price,
+                        planned,
                     )
-                )
                 if import_overload:
                     targets = list(self.shed_switches)
                     if self.ev_switch:
                         targets = [*targets, self.ev_switch]
                         current_target = 0.0
+                        self.wallbox_plan = LoadPlan("off", "service_overload")
                     await gather(
                         self._switch_group(targets, enable=False),
                         self.managed.async_update(
@@ -478,25 +524,23 @@ class LoadController:
                         False,
                         can_increase,
                     )
-                    can_increase = can_increase and self._last_increase != now
-                    if self.ev_switch:
-                        self.wallbox_decision = decide(
-                            self.hass,
+                    if self.wallbox_decision:
+                        # Commands can take time. Read phase pairs together again.
+                        at = now + timedelta(seconds=monotonic() - started)
+                        latest, oldest = self._read_currents(at)
+                        guard = self._load_guard(latest, self.phases, self.fuse)
+                        plan = self._plan_wallbox(
+                            at,
+                            self.grid,
+                            self.wallbox,
                             self.workspace,
-                            {"id": WALLBOX_RULE_TARGET},
-                            now,
-                            dt_util.as_local(now),
-                            price,
-                            planned,
+                            latest,
+                            self.wallbox_decision,
+                            self._input_block_priority(at),
+                            self._can_increase(at, oldest),
+                            guard,
                         )
-                        current_target = await self._wallbox_control(
-                            now,
-                            amps,
-                            complete
-                            and self.wallbox_decision.action == "on"
-                            and self.wallbox_decision.priority > block_priority,
-                            can_increase,
-                        )
+                        current_target = await self._apply_wallbox(at, plan)
 
             if self.hass.is_running and (
                 self.battery_cycle.active or self.workspace.get("device_rules")
@@ -533,7 +577,9 @@ class LoadController:
                 "tariff_window_start": self._window[0] if self._window else None,
                 "tariff_window_end": self._window[1] if self._window else None,
                 "tariff_window_active": planned,
-                "tariff_next_change": datetime.fromisoformat(next_tariff) if next_tariff else None,
+                "tariff_next_change": datetime.fromisoformat(next_tariff)
+                if next_tariff
+                else None,
                 "tariff_source_status": vse_state.get("state"),
                 "current_feed_tariff": self.vse.feed_price(now) if self.vse else None,
             }
@@ -569,6 +615,14 @@ class LoadController:
             return True
 
     @staticmethod
+    def _load_guard(amps: dict, phases: dict, fuse: float) -> str | None:
+        if any(value is not None and value > fuse for value in amps.values()):
+            return "service_overload"
+        if not phases or len(amps) != len(phases) or None in amps.values():
+            return "missing_measurement"
+        return None
+
+    @staticmethod
     def _device_grid_block(amps, phases, fuse):
         if any(
             current is not None and abs(current) > fuse for current in amps.values()
@@ -591,46 +645,35 @@ class LoadController:
         self, config: dict, tariff: dict, now: datetime, local: datetime
     ) -> tuple[float | None, bool | None, str | None]:
         """Evaluate tariff conditions against the draft tariff configuration."""
-        price, window = self.current_price, self.current_window
-        level = None
         mode = config["tariff_mode"]
         if mode == "vse":
-            if self.vse and self.vse.config == config.get("vse"):
-                price, window = self._tariff_values(now, cache=False)
-                level = self.vse.status(now)["tariff_level"]
-            else:
-                price, window = config.get("vse", {}).get("fallback"), None
-        elif mode == "weekly":
+            if not self.vse or self.vse.config != config.get("vse"):
+                return config.get("vse", {}).get("fallback"), None, None
+            price, window = self._evaluate_tariff(
+                self.vse.planning(now), tariff, now, now.astimezone(ZONE)
+            )
+            return (
+                self.vse.fallback() if price is None else price,
+                window,
+                self.vse.status(now)["tariff_level"],
+            )
+        if mode == "weekly":
             slots = weekly_slots(config["weekly"], local.date(), local.tzinfo)
-            price = next(
-                (slot.price for slot in slots if slot.start <= now < slot.end), None
-            )
-            planned = cheapest_window(
-                slots,
-                local.date(),
-                local.tzinfo,
-                timedelta(
-                    minutes=tariff.get("duration_minutes", DEFAULT_TARIFF_MINUTES)
-                ),
-                tariff.get("maximum_price"),
-            )
-            window = planned is not None and planned[0] <= now < planned[1]
-            level = self._weekly_tariff_level(config, price)
         elif mode == "off":
-            price, window = None, False
-        elif (
-            mode != self.tariff_mode
-            or any(
-                tariff.get(key) != self.tariff.get(key)
-                for key in ("price_source", "price_url", "maximum_price")
-            )
-            or (
-                tariff.get("duration_minutes", DEFAULT_TARIFF_MINUTES)
-                != self.tariff.get("duration_minutes", DEFAULT_TARIFF_MINUTES)
-            )
+            return None, None, None
+        elif mode == self.tariff_mode and all(
+            tariff.get(key) == self.tariff.get(key)
+            for key in ("price_source", "price_url")
         ):
-            price, window = None, None
-        return price, window, level
+            slots = self.tariff_source.read(now, poll=False)
+        elif mode in ("sensor", "legacy") and tariff.get("price_source"):
+            slots = TariffSource(self.hass, self.tariff_source.entry, tariff).read(
+                now, poll=False
+            )
+        else:
+            return None, None, None
+        price, window = self._evaluate_tariff(slots, tariff, now, local)
+        return price, window, self._weekly_tariff_level(config, price)
 
     def preview(self, config: dict, options: dict, now: datetime) -> list[dict]:
         """Calculate rule intent using current inputs without issuing commands."""
@@ -650,36 +693,68 @@ class LoadController:
             config, options[TARIFF], now, local
         )
         plan = []
-        loads = list(config["loads"])
-        if options[WALLBOX].get("enable_switch"):
-            loads.append(
-                {"id": WALLBOX_RULE_TARGET, "name": "Ladestation", "enabled": True}
+        guard = self._load_guard(amps, amps, grid["fuse_a"])
+        oldest = (
+            min(
+                (self.hass.states.get(grid[p]).last_reported for p in amps),
+                default=None,
             )
-        for load in loads:
-            decision = decide(self.hass, config, load, now, local, price, window)
-            action, reason = decision.action, decision.reason
-            if not load["enabled"]:
-                plan.append(
-                    {
-                        "name": load["name"],
-                        "action": "off",
-                        "reason": "load_disabled",
-                        "priority": decision.priority,
-                    }
-                )
-                continue
-            if not amps or any(current is None for current in amps.values()):
-                action, reason = "off", "missing_measurement"
-            elif any(current > grid["fuse_a"] for current in amps.values()):
-                action, reason = "off", "service_overload"
-            elif decision.priority <= block_priority:
-                action, reason = "off", "input_permission"
+            if not guard
+            else None
+        )
+        can_increase = self._can_increase(now, oldest)
+        managed = ManagedLoads(self, config, grid)
+        evaluations = {}
+        if not guard:
+            for load, decision, result in managed.decisions(
+                now, price, window, block_priority, amps, can_increase
+            ):
+                evaluations[load["id"]] = (decision, result)
+                if result.increase:
+                    can_increase = False
+        for load in config["loads"]:
+            if load["id"] in evaluations:
+                decision, result = evaluations[load["id"]]
+            else:
+                decision = decide(self.hass, config, load, now, local, price, window)
+                result = LoadPlan("off", guard if load["enabled"] else "load_disabled")
             plan.append(
                 {
                     "name": load["name"],
-                    "action": action,
-                    "reason": reason,
+                    "action": result.action,
+                    "reason": result.reason,
                     "priority": decision.priority,
+                    "targets": result.targets,
+                }
+            )
+        if options[WALLBOX].get("enable_switch"):
+            decision = decide(
+                self.hass,
+                config,
+                {"id": WALLBOX_RULE_TARGET},
+                now,
+                local,
+                price,
+                window,
+            )
+            result = self._plan_wallbox(
+                now,
+                grid,
+                options[WALLBOX],
+                config,
+                amps,
+                decision,
+                block_priority,
+                can_increase,
+                guard,
+            )
+            plan.append(
+                {
+                    "name": "Ladestation",
+                    "action": result.action,
+                    "reason": result.reason,
+                    "priority": decision.priority,
+                    "targets": result.targets,
                 }
             )
         cycle = config.get("battery_cycle", {})

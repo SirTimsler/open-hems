@@ -2,7 +2,7 @@
 
 import json
 import unittest
-from asyncio import Event
+from asyncio import Event, timeout
 from datetime import UTC, date, datetime, timedelta
 from inspect import unwrap
 from pathlib import Path
@@ -48,7 +48,12 @@ from custom_components.open_hems.settings import (
     websocket_vse_test,
 )
 from custom_components.open_hems.tariff_source import TariffSource
-from custom_components.open_hems.workspace import blocked_priority, decide, weekly_slots
+from custom_components.open_hems.workspace import (
+    blocked_priority,
+    decide,
+    evaluate_conditions,
+    weekly_slots,
+)
 
 _BASE_DATA = {
     "pv_power_entity": ["sensor.test_pv"],
@@ -209,8 +214,16 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         (config / "custom_components").symlink_to(source, target_is_directory=True)
         self.hass = HomeAssistant(str(config))
         loader.async_setup(self.hass)
+        # Each test owns a separate loop. The HTTP resolver also requests
+        # the process-wide mDNS instance independently of discovery setup.
+        self.enterContext(
+            patch("homeassistant.components.zeroconf.async_get_async_zeroconf")
+        )
         self.addAsyncCleanup(self.hass.async_stop, force=True)
-        with patch("ifaddr.get_adapters", return_value=[]):
+        with (
+            patch("ifaddr.get_adapters", return_value=[]),
+            patch("homeassistant.components.zeroconf.async_setup", return_value=True),
+        ):
             self.assertIsNotNone(await bootstrap.async_from_config_dict({}, self.hass))
 
     def set_measurements(self, *, grid=2.4):
@@ -395,6 +408,9 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             self.hass.states.async_set(
                 "sensor.test_tariff_mains", 5, {"unit_of_measurement": "A"}, timestamp=now.timestamp()
             )
+            self.hass.states.async_set(
+                "switch.tariff_load", "off", timestamp=now.timestamp()
+            )
             preview = coordinator.load.preview
             self.assertEqual(preview(entry.options["workspace"], entry.options, now)[0]["action"], "off")
             clock.return_value = now + timedelta(seconds=1)
@@ -569,7 +585,10 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         for index, meters in enumerate(((0, 0, 0), (2, 1, 4))):
             for key, value in zip(("import", "export", "house"), meters, strict=True):
                 self.hass.states.async_set(
-                    f"sensor.cost_{key}", value, {"unit_of_measurement": "kWh"}
+                    f"sensor.cost_{key}",
+                    value,
+                    {"unit_of_measurement": "kWh"},
+                    timestamp=stamp.timestamp() + index * 30,
                 )
             coordinator.energy_costs.update(
                 stamp + timedelta(seconds=index * 30), None, UTC
@@ -748,12 +767,25 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 for row in rows
             )
         )
+        await coordinator.forecast._task
         self.assertEqual(
             coordinator.forecast.hourly_tomorrow,
             [{"start": tomorrow.isoformat(), "power_w": 3200}],
         )
         await coordinator.async_refresh()
         self.assertCountEqual(queries, ["northeast", "southwest"])
+        previous_profile = list(coordinator.forecast.hourly_tomorrow)
+        updated = coordinator.forecast.hourly_updated_at
+        self.assertIsNotNone(updated)
+        coordinator.forecast._refresh_at = None
+        with patch.object(
+            coordinator.forecast, "_get_hours", return_value={}
+        ) as failed:
+            await coordinator.async_refresh()
+            await coordinator.forecast._task
+            self.assertEqual(failed.await_count, 2)
+        self.assertEqual(coordinator.forecast.hourly_tomorrow, previous_profile)
+        self.assertEqual(coordinator.forecast.hourly_updated_at, updated)
         self.hass.states.async_set(
             registered["southwest", "energy_production_tomorrow"], "unavailable"
         )
@@ -2962,6 +2994,610 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             await load.async_update(now)
             await load.device_rules._runs["run"].task
             self.assertEqual(calls, [-200, "automatic"])
+
+    async def configure_review(self, entry, workspace, *, data=None, **sections):
+        draft = _snapshot(entry)
+        draft["data"].update(data or {})
+        draft["options"].update(workspace=workspace, **sections)
+        core, options = _validated(entry, draft, [], self.hass)
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        return self.hass.data[DOMAIN][entry.entry_id]
+
+    async def test_wallbox_checks_every_phase_and_reports_actual_permission(self):
+        entry = await self.add_open_hems()
+        phases = ("l1", "l2", "l3")
+        coordinator = await self.configure_review(
+            entry,
+            {
+                "rules": [
+                    {
+                        "id": "ev",
+                        "name": "Laden",
+                        "load": WALLBOX_RULE_TARGET,
+                        "action": "on",
+                        "enabled": True,
+                    }
+                ]
+            },
+            grid_limits={
+                "import_positive": True,
+                **{p: "sensor.grid_" + p for p in phases},
+            },
+            wallbox={
+                "enable_switch": "switch.ev",
+                "current_number": "number.limit",
+                "request": "binary_sensor.plugged",
+                **{"ev_" + p: "sensor.ev_" + p for p in phases},
+            },
+        )
+        load = coordinator.load
+        publish = self.hass.states.async_set
+        publish("binary_sensor.plugged", "on")
+        attrs = {"unit_of_measurement": "A"}
+        calls = []
+
+        @callback
+        def record(call):
+            calls.append((call.service, call.data.get("value")))
+
+        self.hass.services.async_register("switch", "turn_off", record)
+        self.hass.services.async_register("number", "set_value", record)
+        now = dt_util.utcnow()
+        with patch.object(
+            HomeAssistant, "is_running", new_callable=PropertyMock, return_value=True
+        ):
+            for phase in phases:
+                calls.clear()
+                publish("switch.ev", "on")
+                publish("number.limit", 6, {**attrs, "min": 6, "max": 16, "step": 1})
+                for p in phases:
+                    publish(
+                        "sensor.grid_" + p,
+                        20 if p == phase else 6,
+                        attrs,
+                        timestamp=now.timestamp(),
+                    )
+                    publish(
+                        "sensor.ev_" + p,
+                        16 if p == phase else 6,
+                        attrs,
+                        timestamp=now.timestamp() - (12 if p == phase else 0),
+                    )
+                preview = load.preview(load.workspace, entry.options, now)[0]
+                self.assertEqual(
+                    (preview["action"], preview["reason"]), ("off", "measurement_skew")
+                )
+                self.assertFalse(calls)
+                result = await load.async_update(now)
+                self.assertEqual(result["wallbox_current_limit"], 0)
+                self.assertEqual(calls, [("turn_off", None)])
+                self.assertEqual(load.wallbox_plan.reason, "measurement_skew")
+                publish("sensor.ev_" + phase, 6, attrs, timestamp=now.timestamp())
+                self.assertEqual(
+                    load.preview(load.workspace, entry.options, now)[0]["targets"][
+                        phase
+                    ],
+                    9,
+                )
+                result = await load.async_update(now)
+                self.assertEqual(result["wallbox_current_limit"], 9)
+                self.assertEqual(calls[-1], ("set_value", 9))
+                now += timedelta(seconds=20)
+            publish("binary_sensor.plugged", "off")
+            now -= timedelta(seconds=20)
+            await load.async_update(now)
+            rule = overview_snapshot(coordinator, now)["active_rules"][0]
+            preview = load.preview(load.workspace, entry.options, now)[0]
+            self.assertEqual(
+                (rule["name"], rule["status"], rule["reason"]),
+                ("Laden", "off", "missing_request"),
+            )
+            self.assertEqual(
+                (preview["action"], preview["reason"]), ("off", "missing_request")
+            )
+
+    async def test_load_preview_shares_phase_and_runtime_guards_without_writing(self):
+        entry = await self.add_open_hems()
+        workspace = {
+            "loads": [
+                {
+                    "id": "heat",
+                    "name": "Heizung",
+                    "switch": "switch.heat",
+                    "enabled": True,
+                    "min_off": 1,
+                    "min_on": 1,
+                    "phases": [{"phase": "l1", "maximum": 5}],
+                }
+            ],
+            "rules": [
+                {
+                    "id": "go",
+                    "name": "Start",
+                    "load": "heat",
+                    "action": "on",
+                    "enabled": True,
+                }
+            ],
+        }
+        coordinator = await self.configure_review(
+            entry, workspace, grid_limits={"l1": "sensor.grid", "import_positive": True}
+        )
+        load = coordinator.load
+        start = dt_util.utcnow()
+        self.hass.states.async_set("switch.heat", "off", timestamp=start.timestamp())
+        with patch.object(
+            HomeAssistant, "is_running", new_callable=PropertyMock, return_value=True
+        ):
+            for seconds, amps, reason in (
+                (1, 5, "minimum_off"),
+                (61, 20, "phase_limit"),
+                (62, 15, "Start"),
+                (63, 15, "minimum_on"),
+            ):
+                now = start + timedelta(seconds=seconds)
+                self.hass.states.async_set(
+                    "sensor.grid",
+                    amps,
+                    {"unit_of_measurement": "A"},
+                    timestamp=now.timestamp(),
+                )
+                if seconds == 63:
+                    self.hass.states.async_set(
+                        "switch.heat", "on", timestamp=now.timestamp()
+                    )
+                    load.workspace["rules"][0]["action"] = "off"
+                history = list(load.managed.history)
+                with patch.object(load, "_command", return_value=True) as command:
+                    preview = load.preview(load.workspace, entry.options, now)[0]
+                    self.assertEqual(list(load.managed.history), history)
+                    command.assert_not_called()
+                    await load.async_update(now)
+                    if seconds == 62:
+                        command.assert_awaited_once_with("switch.heat", "turn_on")
+                status = load.managed.status["heat"]
+                self.assertEqual(preview["reason"], reason)
+                self.assertEqual(
+                    (preview["action"], reason), (status["action"], status["reason"])
+                )
+                active = overview_snapshot(coordinator, now)["active_rules"][0]
+                self.assertEqual(active["name"], "Start")
+                self.assertEqual(active["status"], preview["action"])
+                if reason != "Start":
+                    self.assertEqual(active["reason"], reason)
+                    self.assertNotIn("rule_id", status)
+
+    async def test_missing_and_capped_tariff_windows_in_preview_and_operation(self):
+        entry = await self.add_open_hems()
+        local = dt_util.start_of_local_day() + timedelta(hours=12)
+        now = local.astimezone(UTC)
+        for mode, tariff, rows in [
+            ("sensor", {"price_source": "sensor.price"}, []),
+            ("api", {"price_url": "https://example.test/prices"}, []),
+            (
+                "weekly",
+                {},
+                [
+                    {
+                        "day": local.weekday(),
+                        "start": "00:00",
+                        "end": "23:45",
+                        "price": 0.3,
+                    }
+                ],
+            ),
+        ]:
+            with (
+                self.subTest(mode=mode),
+                patch(
+                    "custom_components.open_hems.tariff_source.async_fetch_prices",
+                    return_value=(),
+                ),
+            ):
+                c = await self.configure_review(
+                    entry, {"tariff_mode": mode, "weekly": rows}, tariff=tariff
+                )
+                load = c.load
+                if mode == "api":
+                    load.tariff_source.last_success = now - timedelta(minutes=31)
+                    load.tariff_source._next_poll = now + timedelta(minutes=5)
+                for op, value in [("eq", "off"), ("ne", "on")]:
+                    rule = {
+                        "load": "test",
+                        "name": "Start",
+                        "enabled": True,
+                        "priority": 1,
+                        "action": "on",
+                        "conditions": [{"source": "window", "op": op, "value": value}],
+                    }
+                    for price, window in [
+                        load._tariff_values(now),
+                        load.preview_tariff(load.workspace, load.tariff, now, local)[
+                            :2
+                        ],
+                    ]:
+                        self.assertIsNone(window)
+                        self.assertEqual(
+                            decide(
+                                self.hass,
+                                {"rules": [rule]},
+                                {"id": "test"},
+                                now,
+                                local,
+                                price,
+                                window,
+                            ).action,
+                            "off",
+                        )
+        for ceiling in (0.2, 0.5):
+            c = await self.configure_review(
+                entry,
+                {
+                    "tariff_mode": "weekly",
+                    "weekly": [
+                        {
+                            "day": local.weekday(),
+                            "start": "00:00",
+                            "end": "24:00",
+                            "price": 0.3,
+                        }
+                    ],
+                },
+                tariff={"maximum_price": ceiling},
+            )
+            self.assertEqual(c.load._tariff_values(now), (0.3, False))
+            self.assertEqual(
+                c.load.preview_tariff(c.load.workspace, c.load.tariff, now, local)[:2],
+                (0.3, False),
+            )
+            self.assertEqual(c.load._window is None, ceiling < 0.3)
+
+    async def test_formula_live_source_age_and_explicit_reference_survive_reload(self):
+        entry = await self.add_open_hems()
+        now = dt_util.utcnow()
+        for entity, value in (("sensor.watts", 4500), ("sensor.start", 0)):
+            self.hass.states.async_set(entity, value, timestamp=now.timestamp() - 600)
+        formula = {
+            "id": "power",
+            "name": "Leistung",
+            "tokens": [
+                {"kind": "entity", "entity": "sensor.watts"},
+                {"kind": "operator", "value": "-"},
+                {"kind": "entity", "entity": "sensor.start", "reference": True},
+            ],
+        }
+        coordinator = await self.configure_review(entry, {"formulas": [formula]})
+        result = entity_registry.async_get(self.hass).async_get_entity_id(
+            "sensor", DOMAIN, f"{entry.entry_id}_formula_power"
+        )
+
+        def test_source(entity):
+            condition = {
+                "source": "entity",
+                "entity": entity,
+                "op": "ge",
+                "value": 4000,
+                "max_age": 120,
+            }
+            at = dt_util.utcnow()
+            return evaluate_conditions(
+                self.hass,
+                {},
+                {"conditions": [condition]},
+                at,
+                dt_util.as_local(at),
+                None,
+                None,
+            )
+
+        for entity in ("sensor.watts", result):
+            self.assertIsNone(test_source(entity))
+        self.hass.states.async_set("sensor.watts", 4500)
+        await coordinator.async_refresh()
+        for entity in ("sensor.watts", result):
+            self.assertTrue(test_source(entity))
+        self.hass.states.async_set("sensor.start", "unknown")
+        await coordinator.async_refresh()
+        self.assertIsNone(test_source(result))
+
+    async def test_only_one_owner_on_import_save_and_startup_then_deliberate_takeover(
+        self,
+    ):
+        first, second = await self.add_open_hems(), await self.add_open_hems()
+        self.hass.states.async_set("sensor.soc", 45, {"unit_of_measurement": "%"})
+        self.hass.states.async_set(
+            "select.mode", "hold", {"options": ["hold", "automatic", "charge_only"]}
+        )
+        self.hass.states.async_set("switch.ac", "off")
+        workspace = {
+            "battery_cycle": {
+                "enabled": True,
+                "mode_entity": "select.mode",
+                "grid_charge_switch": "switch.ac",
+                "pv_release": "none",
+            }
+        }
+        core = {"battery_soc_entity": "sensor.soc"}
+        await self.configure_review(first, workspace, data=core)
+        await self.configure_review(second, {}, data=core)
+        draft = _snapshot(second)
+        draft["options"]["workspace"] = workspace
+        connection = MagicMock()
+        msg = {"id": 20, "entry": second.entry_id, "revision": draft["revision"]}
+        unwrap(websocket_export)(
+            self.hass,
+            connection,
+            {"id": 10, "entry": first.entry_id, "include_entities": True},
+        )
+        backup = connection.send_result.call_args.args[1]
+        unwrap(websocket_import)(self.hass, connection, {**msg, "backup": backup})
+        self.assertIn("select.mode", connection.send_error.call_args.args[2])
+        connection.reset_mock()
+        await unwrap(websocket_save)(
+            self.hass, connection, {**msg, "configuration": draft, "confirmations": []}
+        )
+        self.assertIn("select.mode", connection.send_error.call_args.args[2])
+        self.assertFalse(second.options["workspace"]["battery_cycle"]["enabled"])
+        await self.hass.config_entries.async_unload(second.entry_id)
+        self.hass.config_entries.async_update_entry(second, options=dict(first.options))
+        with patch(
+            "custom_components.open_hems.load_controller.LoadController._command"
+        ) as command:
+            self.assertFalse(
+                await self.hass.config_entries.async_setup(second.entry_id)
+            )
+            command.assert_not_called()
+        self.assertNotIn(second.entry_id, self.hass.data[DOMAIN])
+        self.assertTrue(await self.hass.config_entries.async_unload(first.entry_id))
+        self.assertTrue(await self.hass.config_entries.async_reload(second.entry_id))
+
+    async def test_reconfigure_respects_required_measurements_for_active_features(self):
+        entry = await self.add_open_hems()
+        workspace = {
+            "battery_cycle": {
+                "enabled": True,
+                "mode_entity": "select.mode",
+                "grid_charge_switch": "switch.ac",
+                "pv_release": "none",
+            },
+            "energy_costs": {"enabled": True, "feed_price": 0.1},
+        }
+        await self.configure_review(
+            entry, workspace, data={"battery_soc_entity": "sensor.soc"}
+        )
+        flow = self.hass.config_entries.flow
+        for key, error in [
+            ("battery_soc_entity", "battery_soc"),
+            ("grid_power_entity", "cost_grid"),
+        ]:
+            draft = _snapshot(entry)
+            draft["data"].pop(key)
+            with self.assertRaises(vol.Invalid):
+                _validated(entry, draft, [], self.hass)
+            form = await flow.async_init(
+                DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
+            )
+            result = await flow.async_configure(form["flow_id"], draft["data"])
+            self.assertEqual(result["errors"], {"base": error})
+            self.assertIn(key, entry.data)
+            flow.async_abort(form["flow_id"])
+        await self.configure_review(entry, {})
+        form = await flow.async_init(
+            DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
+        )
+        result = await flow.async_configure(form["flow_id"], dict(_BASE_DATA))
+        self.assertEqual(result["reason"], "reconfigure_successful")
+        await self.hass.async_block_till_done()
+        self.assertNotIn("battery_soc_entity", entry.data)
+
+    async def test_override_observes_both_soc_thresholds_across_reload(self):
+        entry = await self.add_open_hems()
+        publish = self.hass.states.async_set
+        modes = ["hold", "automatic", "charge_only", "discharge_only"]
+        publish("select.mode", "hold", {"options": modes})
+        publish("switch.ac", "off")
+        writes = []
+
+        @callback
+        def select(call):
+            writes.append(call.data["option"])
+            publish("select.mode", writes[-1], {"options": modes})
+
+        self.hass.services.async_register("select", "select_option", select)
+        workspace = {
+            "battery_cycle": {
+                "enabled": True,
+                "mode_entity": "select.mode",
+                "grid_charge_switch": "switch.ac",
+                "pv_release": "none",
+                "lower_soc": 30,
+                "upper_soc": 60,
+                "after_upper_soc_mode": "automatic",
+                "rule_priority": 1,
+            },
+            "battery_rules": [
+                {
+                    "id": "priority",
+                    "name": "Priorität",
+                    "enabled": True,
+                    "action": "mode",
+                    "target": "automatic",
+                    "priority": 2,
+                    "conditions": [
+                        {
+                            "source": "entity",
+                            "entity": "input_boolean.override",
+                            "op": "eq",
+                            "value": "on",
+                        }
+                    ],
+                }
+            ],
+        }
+        await self.configure_review(
+            entry, workspace, data={"battery_soc_entity": "sensor.soc"}
+        )
+
+        async def tick(soc, override, expected, phase):
+            publish("sensor.soc", soc, {"unit_of_measurement": "%"})
+            publish("input_boolean.override", override)
+            cycle = self.hass.data[DOMAIN][entry.entry_id].load.battery_cycle
+            cycle.update(dt_util.utcnow(), block_priority=-10002, grid_block=None)
+            if cycle._task:
+                await cycle._task
+            self.assertEqual(self.hass.states.get("select.mode").state, expected)
+            self.assertEqual(cycle.state.phase, phase)
+
+        await tick(45, "off", "charge_only", "charge")
+        await tick(61, "on", "automatic", "discharge")
+        await tick("unavailable", "on", "automatic", "discharge")
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        await tick(54, "on", "automatic", "discharge")
+        await tick(50, "off", "automatic", "discharge")
+        await tick(29, "on", "automatic", "charge")
+        await tick(40, "off", "charge_only", "charge")
+
+    async def test_shedding_does_not_wait_for_hourly_solar_and_unload_cancels_fetch(
+        self,
+    ):
+        entry = await self.add_open_hems()
+        ready, release, shed, stopped = Event(), Event(), Event(), Event()
+        entity = (
+            entity_registry.async_get(self.hass)
+            .async_get_or_create(
+                "sensor", "forecast_solar", "roof_energy_production_tomorrow"
+            )
+            .entity_id
+        )
+        self.hass.states.async_set(entity, 4, {"unit_of_measurement": "kWh"})
+
+        async def delayed(*args):
+            ready.set()
+            try:
+                await release.wait()
+            finally:
+                stopped.set()
+            return {}
+
+        @callback
+        def turn_off(call):
+            self.hass.states.async_set(call.data["entity_id"], "off")
+            shed.set()
+
+        self.hass.services.async_register("switch", "turn_off", turn_off)
+        self.hass.services.async_register(
+            "forecast_solar",
+            "get_forecast",
+            delayed,
+            supports_response=SupportsResponse.ONLY,
+        )
+        with patch(
+            "custom_components.open_hems.solar_forecast.SolarForecast._get_hours",
+            side_effect=delayed,
+        ):
+            async with timeout(2):
+                c = await self.configure_review(
+                    entry,
+                    {"forecasts": [{"id": "roof", "name": "Roof", "entry": "roof"}]},
+                    grid_limits={
+                        "l1": "sensor.grid",
+                        "import_positive": True,
+                        "shed_switches": ["switch.boiler"],
+                    },
+                )
+                await ready.wait()
+                self.hass.states.async_set(
+                    "sensor.grid", 26, {"unit_of_measurement": "A"}
+                )
+                self.hass.states.async_set("switch.boiler", "on")
+                with patch.object(
+                    HomeAssistant,
+                    "is_running",
+                    new_callable=PropertyMock,
+                    return_value=True,
+                ):
+                    await c.async_refresh()
+                self.assertTrue(shed.is_set())
+                self.assertFalse(stopped.is_set())
+                self.assertTrue(
+                    await self.hass.config_entries.async_unload(entry.entry_id)
+                )
+                self.assertTrue(stopped.is_set())
+                self.assertTrue(c.forecast._task.done())
+
+    async def test_full_and_portable_cost_history_around_zurich_midnight(self):
+        entry = await self.add_open_hems()
+        coordinator = await self.configure_review(
+            entry,
+            {
+                "energy_costs": {
+                    "enabled": True,
+                    "fixed_buy_price": 0.3,
+                    "feed_price": 0.05,
+                }
+            },
+        )
+        costs = coordinator.energy_costs
+        zone = ZoneInfo("Europe/Zurich")
+        before = datetime(2026, 12, 14, 23, 59, 55, tzinfo=zone)
+        costs.previous = None
+        costs.data["days"] = {
+            (before.date() - timedelta(days=i)).isoformat(): {
+                "priced": 60,
+                "reference_seconds": 60,
+                "import_cost": 1.0,
+                "reference_net": 1.0,
+                "reference": 2.0,
+                "comparisons": 1,
+                "shift": 0.25,
+            }
+            for i in range(401)
+        }
+        for seconds in (0, 10):
+            costs.update(
+                before + timedelta(seconds=seconds), 7200, zone, grid_power=3600
+            )
+            self.assertEqual(len(costs.data["days"]), 401)
+            self.assertEqual(
+                costs.data["archived"].get("import_cost", 0), int(seconds > 0)
+            )
+            expected = costs.lifetime_values()
+            self.assertAlmostEqual(expected["lifetime_cost"], 401 + seconds * 0.0003)
+            for full in (True, False):
+                with self.subTest(seconds=seconds, include_entities=full):
+                    connection = MagicMock()
+                    msg = {"entry": entry.entry_id, "id": 1}
+                    unwrap(websocket_export)(
+                        self.hass,
+                        connection,
+                        {**msg, "include_entities": full, "include_cost_history": True},
+                    )
+                    connection.send_error.assert_not_called()
+                    backup = connection.send_result.call_args.args[1]
+                    settings = (
+                        [] if full else portable_settings(backup["configuration"])
+                    )
+                    assignments = {
+                        field["slot"]: f"{field['domain']}.rebound_{field['slot'][4:]}"
+                        for row in settings
+                        for field in row["fields"]
+                    }
+                    unwrap(websocket_import)(
+                        self.hass,
+                        connection,
+                        {
+                            **msg,
+                            "revision": _snapshot(entry)["revision"],
+                            "backup": backup,
+                            "assignments": assignments,
+                        },
+                    )
+                    connection.send_error.assert_not_called()
+                    history = connection.send_result.call_args.args[1]["cost_history"]
+                    self.assertEqual(history, backup["cost_history"])
+                    with patch.object(costs, "data", history):
+                        self.assertEqual(costs.lifetime_values(), expected)
 
 
 class WorkspaceCalculationsTest(unittest.TestCase):

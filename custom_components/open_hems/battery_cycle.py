@@ -77,13 +77,15 @@ class CycleState:
     phase: str | None = None
     stable: SustainedCondition = field(default_factory=SustainedCondition)
 
-    def step(self, config, now, *, soc, pv, surplus, blocked=None, keep_charging=False):
+    def observe_soc(self, config: dict, soc: float | None) -> None:
         if soc is not None:
             if soc >= config["upper_soc"]:
                 self.phase = "discharge"
             elif soc <= config["lower_soc"] or self.phase is None:
                 self.phase = "charge"
 
+    def step(self, config, now, *, soc, pv, surplus, blocked=None, keep_charging=False):
+        self.observe_soc(config, soc)
         if blocked or soc is None or self.phase == "discharge":
             self.stable.progress(False, now, 1, 1)
             if blocked or soc is None:
@@ -142,6 +144,7 @@ class BatteryCycle:
         self.confirmed_watts: float | None = None
         self._store = cycle_store(controller.hass, entry.entry_id)
         self._task: Task | None = None
+        self._phase_changed = False
         self._previous: tuple | None = None
         self._retry_at: datetime | None = None
 
@@ -198,6 +201,7 @@ class BatteryCycle:
         selected = {rule["action"]: rule for rule, reason in plan if reason is None}
         self.profile = self.profile_rule = self.confirmed_watts = None
         previous_rule, self.mode_rule = self.mode_rule, None
+        old_phase = self.state.phase
         if rule := selected.get("mode"):
             if self.enabled:
                 if previous_rule is None or cycle_config is not None:
@@ -205,6 +209,7 @@ class BatteryCycle:
                 if cycle_config is not None:
                     self.config = cycle_config
                 self.surplus = None
+                self.state.observe_soc(self.config, self._soc(now))
             self.mode_rule = rule["name"]
             mode = rule["target"]
             self.status = f"battery_mode_{mode}"
@@ -222,6 +227,9 @@ class BatteryCycle:
             mode = "hold" if reason else "automatic"
             self.status = reason or "battery_mode_automatic"
 
+        if self.state.phase != old_phase:
+            self._phase_changed = True
+            self._store.async_delay_save(self._stored_state, 1)
         if mode == "discharge_only" and (rule := selected.get("profile")):
             self.profile = next(
                 profile
@@ -267,12 +275,7 @@ class BatteryCycle:
             )
             self.config = cycle_config
             self.state.stable = SustainedCondition()
-        soc = number(
-            reading(hass, core.get(CONF_BATTERY_SOC), now),
-            PERCENT,
-            minimum=0,
-            maximum=100,
-        )
+        soc = self._soc(now)
         pv = None
         self.surplus = None
         if self.config.get("pv_release") != "none":
@@ -298,7 +301,6 @@ class BatteryCycle:
         )
         if self.config["priority"] <= block_priority:
             blocked = blocked or "input_permission"
-        old_phase = self.state.phase
         mode, self.status = self.state.step(
             self.config,
             now.timestamp(),
@@ -308,9 +310,15 @@ class BatteryCycle:
             blocked=blocked,
             keep_charging=keep_charging,
         )
-        if self.state.phase != old_phase:
-            self._store.async_delay_save(self._stored_state, 1)
         return mode
+
+    def _soc(self, now: datetime) -> float | None:
+        return number(
+            reading(self.controller.hass, self.entry.data.get(CONF_BATTERY_SOC), now),
+            PERCENT,
+            minimum=0,
+            maximum=100,
+        )
 
     def _stored_state(self) -> dict:
         return {"entity": self.mode, "phase": self.state.phase}
@@ -428,3 +436,5 @@ class BatteryCycle:
             await gather(self._task, return_exceptions=True)
         if change := self._next_change("hold"):
             await self._apply(change)
+        if self._phase_changed:
+            await self._store.async_save(self._stored_state())

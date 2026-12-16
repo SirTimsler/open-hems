@@ -38,6 +38,9 @@ from .readings import (
     number,
     pv_sources,
 )
+from .readings import (
+    fresh as reading_is_fresh,
+)
 from .settings import async_register_settings
 from .solar_forecast import FORECAST_SOLAR
 from .tariff_source import TARIFF_SOURCE_AGE
@@ -82,7 +85,7 @@ async def async_show_overview(hass: HomeAssistant, version: str) -> None:
         hass,
         frontend_url_path=_PANEL_PATH,
         webcomponent_name="open-hems-overview",
-        module_url=f"{_MODULE_PATH}?v={version}",
+        module_url=f"{_MODULE_PATH}?v={version}-review1",
         sidebar_title="Open HEMS",
         sidebar_icon="mdi:home-lightning-bolt-outline",
         require_admin=True,
@@ -114,7 +117,8 @@ def _active_rules(load: LoadController, now: datetime) -> list[dict]:
     rules = []
     for device in load.managed.active:
         status = load.managed.status.get(device["id"], {})
-        if status.get("rule_id") is None:
+        blocked = status.get("blocked_rule")
+        if status.get("rule_id") is None and blocked is None:
             continue
         action = status["action"]
         command = load.commands.get(device["switch"])
@@ -122,7 +126,8 @@ def _active_rules(load: LoadController, now: datetime) -> list[dict]:
         rules.append(
             {
                 "kind": "load",
-                "name": status["reason"],
+                "name": blocked if blocked is not None else status["reason"],
+                **({"reason": status["reason"]} if blocked is not None else {}),
                 "target": device["name"],
                 "status": action,
                 "command_status": _command_status(
@@ -133,16 +138,27 @@ def _active_rules(load: LoadController, now: datetime) -> list[dict]:
             }
         )
 
-    if (decision := load.wallbox_decision) is not None and decision.rule_id:
+    if (
+        (decision := load.wallbox_decision)
+        and decision.rule_id
+        and (plan := load.wallbox_plan)
+    ):
         state = load.hass.states.get(load.ev_switch)
         command = load.commands.get(load.ev_switch)
-        rules.append({
-            "kind": "load", "name": decision.reason,
-            "target": state.name if state else load.ev_switch,
-            "status": decision.action,
-            "command_status": _command_status(command, state.state if state else None, now)
-            if command and command.target == decision.action else None,
-        })
+        rules.append(
+            {
+                "kind": "load",
+                "name": decision.reason,
+                "target": state.name if state else load.ev_switch,
+                "status": plan.action,
+                "reason": plan.reason if plan.reason != decision.reason else None,
+                "command_status": _command_status(
+                    command, state.state if state else None, now
+                )
+                if command and command.target == plan.action
+                else None,
+            }
+        )
 
     for run in load.device_rules.active_runs:
         rules.append(
@@ -243,7 +259,7 @@ def overview_snapshot(
             or (value == "unknown" and not entity_id.startswith("button."))
         ):
             status = "unavailable"
-        elif age is not None and not timedelta() <= now - state.last_reported <= age:
+        elif age is not None and not reading_is_fresh(state, now, age):
             status = "stale"
         elif (
             (units is not None and numeric is None)
@@ -272,7 +288,17 @@ def overview_snapshot(
                 "name": custom.get("name")
                 or load_name
                 or (state.name if state else entity_id),
-                "load_status": load.managed.status.get(load_id) if load_id else None,
+                "load_status": load.managed.status.get(load_id)
+                if load_id
+                else (
+                    {
+                        "action": load.wallbox_plan.action,
+                        "reason": load.wallbox_plan.reason,
+                        "targets": load.wallbox_plan.targets,
+                    }
+                    if entity_id == load.ev_switch and load.wallbox_plan
+                    else None
+                ),
                 "history": [
                     row for row in load.managed.history if row["load"] == load_id
                 ][:10]
@@ -665,7 +691,11 @@ def overview_snapshot(
     if tariff and data.get("current_tariff") is None:
         notices.append("no_current_price")
     if tariff and data.get("tariff_window_start") is None:
-        notices.append("no_tariff_window")
+        notices.append(
+            "incomplete_tariff_day"
+            if data.get("tariff_window_active") is None
+            else "no_tariff_window"
+        )
 
     house_load = energy_balance(
         pv=pv,

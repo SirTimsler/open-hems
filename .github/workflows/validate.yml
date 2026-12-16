@@ -1,0 +1,77 @@
+name: Validate Open HEMS
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Home Assistant ${{ matrix.core }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - core: "2025.12.5"
+            python: "3.13"
+            frontend: "20251203.3"
+            sqlalchemy: "2.0.41"
+            fnv: "1.6.0"
+          - core: "2026.11.3"
+            python: "3.14"
+            frontend: "20261028.8"
+            sqlalchemy: "2.0.54"
+            fnv: "2.0.3"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install Home Assistant and test dependencies
+        run: >-
+          python -m pip install
+          homeassistant==${{ matrix.core }}
+          home-assistant-frontend==${{ matrix.frontend }}
+          SQLAlchemy==${{ matrix.sqlalchemy }}
+          fnv-hash-fast==${{ matrix.fnv }}
+          psutil-home-assistant==0.0.1
+      - run: python -m unittest discover -s tests -v
+        env:
+          LITELLM_LOCAL_MODEL_COST_MAP: "True"
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python -m pip install ruff
+      - run: ruff check custom_components tests
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - run: |
+          for module in custom_components/open_hems/frontend/*.js; do
+            node --input-type=module --check < "$module"
+          done
+
+  hassfest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: home-assistant/actions/hassfest@master
+
+  hacs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: hacs/action@main
+        with:
+          category: integration

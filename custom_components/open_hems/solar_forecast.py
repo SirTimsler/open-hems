@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from asyncio import gather, timeout
+from asyncio import Task, gather, timeout
 from datetime import UTC, date, datetime, timedelta
 from math import isfinite
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -73,6 +74,9 @@ class SolarForecast:
         self.hourly_tomorrow: list[dict] = []
         self._hourly_day: date | None = None
         self._refresh_at: datetime | None = None
+        self.hourly_updated_at: datetime | None = None
+        self._task: Task | None = None
+        self._closed = False
 
     def entities(self, source: dict) -> dict[str, str | None]:
         if (entry_id := source.get("entry")) is None:
@@ -87,7 +91,7 @@ class SolarForecast:
             for field, (key, _) in FORECAST_METRICS.items()
         }
 
-    async def update(self, now: datetime) -> dict[str, float | None]:
+    def update(self, now: datetime, entry: ConfigEntry) -> dict[str, float | None]:
         values: dict[str, list[float | None]] = {
             field: [] for field in FORECAST_METRICS
         }
@@ -106,38 +110,49 @@ class SolarForecast:
             else None
             for field, rows in values.items()
         }
-        if totals["tomorrow"] is None:
+        tomorrow = dt_util.as_local(now).date() + timedelta(days=1)
+        if self._hourly_day != tomorrow or totals["tomorrow"] is None:
+            self._hourly_day = tomorrow if totals["tomorrow"] is not None else None
             self.hourly_tomorrow = []
-            self._refresh_at = None
-        else:
-            await self._update_hours(now)
+            self.hourly_updated_at = self._refresh_at = None
+            if self._task and not self._task.done():
+                self._task.cancel()
+        if (
+            not self._closed
+            and self._hourly_day
+            and (self._task is None or self._task.done())
+            and (self._refresh_at is None or now >= self._refresh_at)
+            and all("entry" in source for source in self.sources)
+            and self.hass.services.has_service(FORECAST_SOLAR, FORECAST_ACTION)
+        ):
+            self._refresh_at = now + _REFERENCE_AGE
+            self._task = entry.async_create_background_task(
+                self.hass,
+                self._update_hours(tomorrow),
+                "Open HEMS hourly solar forecast",
+            )
         return totals
 
-    async def _update_hours(self, now: datetime) -> None:
-        if not all("entry" in source for source in self.sources) or not (
-            self.hass.services.has_service(FORECAST_SOLAR, FORECAST_ACTION)
-        ):
-            self.hourly_tomorrow = []
-            return
+    async def async_close(self) -> None:
+        self._closed = True
+        if self._task:
+            self._task.cancel()
+            await gather(self._task, return_exceptions=True)
 
-        tomorrow = dt_util.as_local(now).date() + timedelta(days=1)
-        if self._hourly_day == tomorrow and self._refresh_at and now < self._refresh_at:
-            return
-        self._hourly_day = tomorrow
-        self._refresh_at = now + _REFERENCE_AGE
+    async def _update_hours(self, tomorrow: date) -> None:
         series = await gather(
             *(self._get_hours(source["entry"], tomorrow) for source in self.sources)
         )
-        self.hourly_tomorrow = []
-        if all(series):
-            for start in sorted(set().union(*series)):
-                wh = sum(hours.get(start, 0) for hours in series)
-                self.hourly_tomorrow.append(
-                    {
-                        "start": dt_util.as_local(start).isoformat(),
-                        "power_w": round(wh, 2),
-                    }
-                )
+        if self._closed or self._hourly_day != tomorrow or not all(series):
+            return
+        self.hourly_tomorrow = [
+            {
+                "start": dt_util.as_local(start).isoformat(),
+                "power_w": round(sum(hours.get(start, 0) for hours in series), 2),
+            }
+            for start in sorted(set().union(*series))
+        ]
+        self.hourly_updated_at = dt_util.utcnow()
 
     async def _get_hours(self, entry_id: str, tomorrow: date) -> dict[datetime, float]:
         try:
@@ -149,6 +164,14 @@ class SolarForecast:
                     blocking=True,
                     return_response=True,
                 )
-        except (HomeAssistantError, TimeoutError):
+            return _periods(response, tomorrow)
+        except (
+            HomeAssistantError,
+            TimeoutError,
+            OSError,
+            TypeError,
+            ValueError,
+            OverflowError,
+            AttributeError,
+        ):
             return {}
-        return _periods(response, tomorrow)

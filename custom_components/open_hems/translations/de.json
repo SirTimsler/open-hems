@@ -30,6 +30,9 @@
       }
     },
     "error": {
+      "battery_soc": "Der aktive Batteriezyklus braucht einen Ladezustand.",
+      "battery_power": "Für die PV-Freigabe braucht die Batterie die PV-Leistung, für die Überschussschwelle zusätzlich Netz- und Batterieleistung.",
+      "cost_grid": "Die aktive Kostenerfassung benötigt die Netzleistung.",
       "duplicate_pv_source": "Jede PV-Entität darf nur einmal gewählt werden.",
       "invalid_pv_unit": "Wähle Leistungssensoren in Watt oder Kilowatt."
     },
@@ -88,12 +91,16 @@
       "shared_switch": "Verwende jeden Schalter nur in einer der Gruppen Lastabwurf, Ladestation oder Tarif.",
       "wallbox_inputs": "Wähle Ladefreigabe, Ladeanforderung, einen A-Sollwert und einen eigenen Ladestromsensor je verwendeter Phase. Prüfe den zulässigen Strombereich.",
       "tariff_source": "Wähle einen Tarifsensor oder eine öffentliche HTTPS-URL ohne Anmeldedaten.",
+      "output_conflict": "Ein anderer aktiver Open-HEMS-Eintrag steuert bereits diesen Ausgang. Prüfe die Zuordnung im Open-HEMS-Panel.",
       "workspace": "Diese Änderung betrifft bereits eingerichtete Lasten. Prüfe die Phasenzuordnung unter Open HEMS → Konfiguration."
     }
   },
   "entity": {
     "sensor": {
       "forecast_tomorrow": { "name": "PV-Ertrag morgen" },
+      "lifetime_price_coverage": {"name": "Anteil bewerteter Netzenergie"},
+      "lifetime_reference_coverage": {"name": "Abdeckung des Kostenvergleichs"},
+      "lifetime_comparable_saving": {"name": "Ersparnis in vergleichbaren Zeiträumen kumuliert"},
       "lifetime_cost": { "name": "Stromkosten kumuliert" },
       "lifetime_pv_saving": { "name": "Ersparnis PV und Batterie kumuliert" },
       "lifetime_shift_saving": { "name": "Ersparnis durch Lastverschiebung kumuliert" },

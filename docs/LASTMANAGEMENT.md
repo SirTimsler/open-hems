@@ -18,6 +18,8 @@ Für den Hausanschluss eignen sich vorhandene Messwerte, etwa vom Fronius Smart 
 
 Eine eingerichtete Eingangsfreigabe kann Ladestation und Tarifverbraucher auch bei günstigen Preisen pausieren. Dies gilt auch, wenn der erforderliche Eingangszustand fehlt. Die Sicherung und die für den Anschluss zulässige Schutz- und Steuereinrichtung übernehmen die elektrische Absicherung. Bei Kommunikationsausfall muss die Ladestation vor Ort auf einen sicheren Wert begrenzen oder die Ladung unterbrechen können. [WV-CH 2025, Kap. 12.1](https://www.strom.ch/de/media/13359/download#page=41)
 
+Unter **Aktive Regeln** siehst du auch, wenn eine erfüllte Regel wegen der Phasengrenze, der Mindestlaufzeit oder der Mindestpause noch nicht schalten darf. Bei einer Planungsgrenze von 23 A und einem Bezug von 20 A auf L1 bleibt ein zusätzlicher Verbraucher mit 5 A auf L1 ausgeschaltet. Vorschau und Systemübersicht nennen die Phasengrenze als Grund.
+
 ## Ladestation
 
 Binde die Station möglichst über ihre bestehende Home-Assistant-Integration ein. Open HEMS verwaltet eine Ladestation pro Integrationseintrag und benötigt folgende Entitäten.
@@ -29,6 +31,8 @@ Binde die Station möglichst über ihre bestehende Home-Assistant-Integration ei
 | `binary_sensor` oder `input_boolean` | Bestehende Ladeanforderung, etwa eine Entität für angeschlossenes Fahrzeug oder die eigene Ladefreigabe. `on` erlaubt das Laden. |
 | Stromsensoren der Station | Tatsächlich gemessener Ladestrom in A oder mA pro verwendeter Phase. Die Zuordnung L1, L2 und L3 muss am Hausanschluss und an der Station übereinstimmen. |
 
+Die Messungen am Hausanschluss und an der Ladestation müssen je Phase höchstens 15 Sekunden alt sein und dürfen höchstens fünf Sekunden auseinanderliegen. Bei grösserem Versatz pausiert Open HEMS die Ladestation. Die Vorschau und die Systemübersicht zeigen den Grund. Sobald die Messungen wieder zusammenpassen, berechnet Open HEMS den Sollwert erneut.
+
 Gib den zulässigen Mindest- und Höchststrom der Station an. Open HEMS verwendet die kleinste verfügbare Reserve der Ladephasen für den gemeinsamen Sollwert. Wenn der zulässige Ladestrom unter das Minimum fällt, pausiert die Station. Unter **Regeln → Last schalten → Ladestation** legst du die Ladefreigabe fest. Verwende beispielsweise **Tariffenster gleich Aktiv** oder **Tarifstufe gleich Niedertarif**. Vor der Inbetriebnahme lade mit begrenztem Sollwert und prüfe Reduktion, Stopp und Wiederanlauf sowie den lokalen Rückfall bei Ausfall von Home Assistant.
 
 Bei Modbus TCP legst du den Freigabeschalter und die Stromsensoren in der Home-Assistant-Modbus-Integration an. Für den A-Sollwert kannst du eine Template-Number verwenden, die das Rückleseregister anzeigt und über `modbus.write_register` schreibt. Adresse, Einheit, Skalierung und Zugriffsrechte stammen aus der Registertabelle der konkreten Ladestation. Prüfe, ob die Freigabe den Ladevorgang tatsächlich stoppt und die Station vor Ort einen sicheren Rückfall hat. [Home Assistant Modbus](https://www.home-assistant.io/integrations/modbus/) · [Template-Number](https://www.home-assistant.io/integrations/template/#number) · [Modbus-Schreibaktion](https://www.home-assistant.io/actions/modbus.write_register/)
@@ -38,6 +42,8 @@ Bei Modbus TCP legst du den Freigabeschalter und die Stromsensoren in der Home-A
 1. Wähle eine HTTPS-Tarif-API oder einen bestehenden Home-Assistant-Sensor mit Tarifintervallen. Open HEMS zeigt den Preis des aktuellen Intervalls und berechnet aus dem lückenlosen Tagesprofil das günstigste zusammenhängende Fenster. Die Home-Assistant-Zeitzone bestimmt den Kalendertag.
 2. Gib die Dauer in Minuten ein. Optional begrenzt du den Preis jedes verwendeten Intervalls. Zum Beispiel plant Open HEMS für 120 Minuten und höchstens 0.25 CHF/kWh nur Stunden oder Teilstunden ein, die unter oder auf der Grenze liegen.
 3. Ordne unter **Lasten** den Schalter und den Strombedarf zu. Lege die Schaltung unter **Regeln → Last schalten** an. Als Bedingung kannst du **Tariffenster gleich Aktiv** oder bei einem Zweistufentarif **Tarifstufe gleich Niedertarif** wählen.
+
+Bei fehlendem oder lückenhaftem Tagesplan ist das Tariffenster unbekannt. Damit geben weder **gleich Inaktiv** noch **ungleich Aktiv** eine Last frei. Wenn ein vollständiger Tagesplan wegen der Preisobergrenze kein passendes Fenster enthält, ist das Fenster inaktiv. Wer nur zu günstigen Zeiten laden möchte, verwendet **gleich Aktiv**.
 
 Das günstige Tariffenster gilt für den aktuellen Kalendertag und setzt ein lückenloses Tagesprofil voraus. Es kann auch aus dynamischen Stunden- oder Viertelstundenpreisen berechnet werden. Die Tarifstufe verwendet dagegen die Preise des aktiven Saisonplans. Anschlussreserve, Eingangsfreigaben und Ladeanforderung bleiben Teil der Steuerung.
 
