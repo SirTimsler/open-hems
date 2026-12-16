@@ -88,6 +88,7 @@ class DeviceRun:
     attempted: bool = False
     stop_requested: bool = False
     stopping: bool = False
+    interrupted: bool = False
 
 
 class DeviceRules:
@@ -154,6 +155,14 @@ class DeviceRules:
         if run.attempted and run.rule["stop"]:
             self._schedule(run, self._end(run))
 
+    def pause(self) -> None:
+        """Drop queued steps, including cleanup, while the supply is uncertain."""
+        for run in self._runs.values():
+            run.stop_requested = True
+            run.stopping = True
+            run.interrupted = True
+        self._triggered.clear()
+
     async def close(self) -> None:
         """Finish any in-flight step and execute the configured end sequences."""
         runs = tuple(self._runs.values())
@@ -189,6 +198,8 @@ class DeviceRules:
     async def _end(self, run: DeviceRun) -> None:
         # A failed cleanup action should not suppress the remaining cleanup.
         for step in run.rule["stop"]:
+            if run.interrupted or self.controller.supply.paused:
+                return
             if self._valid(step):
                 await self._call(step)
 

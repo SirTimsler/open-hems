@@ -1,0 +1,205 @@
+"""House baseload and battery autonomy. All energies below are in Wh."""
+
+from __future__ import annotations
+
+from collections import deque
+from datetime import UTC, datetime, timedelta
+from itertools import pairwise
+from math import cos, isfinite, pi
+from statistics import median
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.sun import get_astral_event_date
+from homeassistant.util import dt as dt_util
+
+from .const import MAX_FORECAST_AGE
+
+_HOUR = timedelta(hours=1)
+
+
+class BaseLoad:
+    """Keep a time-weighted 15-minute mean of the reconstructed power curve."""
+
+    def __init__(self, config: dict) -> None:
+        self.threshold = config.get("peak_w", 450)
+        self.maximum = 60 * config.get("peak_minutes", 60)
+        self.points: deque[tuple[float, float]] = deque(maxlen=1000)
+        self.peak: float | None = None
+        self.last: float | None = None
+        self.returns: list[tuple[float, float]] = []
+        self.value: float | None = None
+
+    def sample(self, now: datetime, power: float | None) -> float | None:
+        t = now.timestamp()
+        if self.last is not None and (t < self.last or t - self.last > 180):
+            self.points.clear()
+            self.peak = self.last = self.value = None
+            self.returns.clear()
+        if power is None or power < 0 or not isfinite(power):
+            self.returns.clear()
+            return self.value
+        if self.last is not None and t - self.last < 4:
+            return self.value
+        self.last = t
+        reference = (
+            median([v for _, v in list(self.points)[-12:]]) if self.points else power
+        )
+        if (
+            self.peak is None
+            and len(self.points) >= 3
+            and power - reference >= self.threshold
+        ):
+            self.peak = t
+        if self.peak is not None:
+            if t - self.peak >= self.maximum:
+                # A sustained level is a new load, not an indefinitely excluded spike.
+                self.points.clear()
+            elif power - reference <= self.threshold * 0.5:
+                self.returns.append((t, power))
+                if len(self.returns) < 3:
+                    return self.value
+                # Omitting the spike joins its two flanks with a straight segment.
+                self.points.extend(self.returns[:-1])
+            else:
+                self.returns.clear()
+                return self.value
+            self.peak = None
+            self.returns.clear()
+        self.points.append((t, power))
+        cutoff = t - 900
+        while len(self.points) > 1 and self.points[1][0] <= cutoff:
+            self.points.popleft()
+        a, left = self.points[0]
+        if a < cutoff:
+            b, right = self.points[1]
+            self.points[0] = (cutoff, left + (right - left) * (cutoff - a) / (b - a))
+        start = self.points[0][0]
+        if t <= start:
+            self.value = power
+        else:
+            area = 0.0
+            a, left = self.points[0]
+            for b, right in self.points:
+                area += (b - a) * (left + right) / 2
+                a, left = b, right
+            self.value = area / (t - start)
+        return self.value
+
+
+def solar_intervals(
+    hass: HomeAssistant,
+    now: datetime,
+    pv: float | None,
+    forecast: dict,
+    hourly: dict[datetime, float],
+    updated: datetime | None,
+) -> tuple[list[tuple[float, float]], str]:
+    """Build ordered (hours, W) segments. Never move future energy into the night."""
+    if not updated or not timedelta() <= now - updated <= MAX_FORECAST_AGE:
+        hourly = {}
+    local = dt_util.as_local(now)
+    result: list[tuple[float, float]] = []
+    methods = set()
+    live_end = now + timedelta(minutes=5) if pv is not None else now
+    for offset, key in enumerate(("remaining", "tomorrow")):
+        day = local.date() + timedelta(days=offset)
+        start = max(
+            now,
+            datetime.combine(day, datetime.min.time(), local.tzinfo).astimezone(UTC),
+        )
+        end = datetime.combine(
+            day + timedelta(days=1), datetime.min.time(), local.tzinfo
+        ).astimezone(UTC)
+        profile = {s: v for s, v in hourly.items() if start < s + _HOUR and s < end}
+        total = forecast.get(key)
+        full_day = not offset and total is None and not profile
+        if full_day:
+            total = forecast.get("today")
+        edges = {start, end, min(end, max(start, live_end))}
+        dawn = dusk = None
+        if profile:
+            methods.add("hourly")
+            for ts in profile:
+                edges.update((max(start, ts), min(end, ts + _HOUR)))
+        elif total and total > 0:
+            dawn = get_astral_event_date(hass, "sunrise", day)
+            dusk = get_astral_event_date(hass, "sunset", day)
+            if dawn and dusk and dawn < dusk and dusk > start:
+                methods.add("daylight")
+                edges.update(max(start, min(end, x)) for x in (dawn, dusk))
+                hour = start.replace(minute=0, second=0, microsecond=0) + _HOUR
+                while hour < end:
+                    edges.add(hour)
+                    hour += _HOUR
+        rows = []
+        live_wh = 0.0
+        sorted_edges = sorted(edges)
+        for a, b in pairwise(sorted_edges):
+            dt = (b - a) / _HOUR
+            if a < live_end and pv is not None:
+                result.append((dt, pv))
+                live_wh += dt * pv
+                continue
+            midpoint = a + (b - a) / 2
+            if profile:
+                watts = next(
+                    (v for ts, v in profile.items() if ts <= midpoint < ts + _HOUR), 0.0
+                )
+            elif dawn and dusk and dawn < midpoint < dusk:
+                # Integral of the normalised daylight curve over this interval.
+                watts = (
+                    cos(pi * ((a - dawn) / (dusk - dawn)))
+                    - cos(pi * ((b - dawn) / (dusk - dawn)))
+                ) / (2 * dt)
+            else:
+                watts = 0.0
+            rows.append((dt, watts))
+        weighted = sum(dt * w for dt, w in rows)
+        scale = 1.0
+        if total is not None and weighted:
+            scale = max(0, total * 1000 - live_wh) / weighted
+            if full_day:
+                # Only the fraction after the live measurements remains available.
+                scale = total * 1000
+            elif profile:
+                scale = min(1.0, scale)
+        result.extend((dt, w * scale) for dt, w in rows)
+    method = (
+        "mixed"
+        if len(methods) > 1
+        else next(iter(methods), "live" if pv is not None else "none")
+    )
+    return result, method
+
+
+def autonomy(
+    watts: float | None,
+    soc: float | None,
+    cfg: dict,
+    intervals: list[tuple[float, float]],
+) -> float | None:
+    """Hours to reserve at constant demand. After the horizon assume no further PV."""
+    if soc is None or not cfg.get("capacity_kwh") or watts is None or watts <= 0:
+        return None
+    factor = cfg["capacity_kwh"] * 10
+    minimum = cfg.get("reserve_soc", 10)
+    energy = max(0, soc - minimum) * factor
+    capacity = (100 - minimum) * factor
+    efficiency = cfg.get("efficiency", 90) / 100
+    elapsed = 0.0
+    for duration, pv in intervals:
+        if energy <= 0:
+            return elapsed
+        deficit = watts - pv
+        if deficit > 0:
+            hours = energy * efficiency / deficit
+            if hours <= duration:
+                return elapsed + hours
+            energy -= duration * deficit / efficiency
+        elif cfg.get("charge_w", 0) > 0:
+            energy = min(
+                capacity,
+                energy + min(-deficit, cfg["charge_w"]) * efficiency * duration,
+            )
+        elapsed += duration
+    return elapsed + energy * efficiency / watts

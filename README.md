@@ -133,6 +133,10 @@ Konfiguriere unter **Konfiguration → Energiekosten** die kumulativen Zähler f
 
 Unter **Open HEMS → Konfiguration** lassen sich Zuleitung, Regeln, Lasten, Messpunkte, PV-Prognosen, Batterieladung, frei definierbare Berechnungen, Eingänge, Ausgänge und Stromtarife einrichten. Die Gerätegruppen werden in der Übersicht berücksichtigt. Für eine phasenbezogene Steuerung muss die tatsächliche Phasenzuordnung ausdrücklich bestätigt werden. Weitere Informationen findest du in der [Konfigurationsanleitung](docs/KONFIGURATION.md).
 
+### Inselbetrieb und Restlaufzeit
+
+Unter **Zuleitung → Backup / Inselbetrieb** kannst du die Versorgung anhand einer frei wählbaren Hausfrequenz beobachten. Im aktiven Modus pausieren Tarifregeln und reguläre Schaltungen ausserhalb des bestätigten Netzbetriebs. Die Übersicht zeigt die Akkurestlaufzeit mit PV-Prognose und einen Vergleich ohne PV. Im Reiter **Benachrichtigungen** legst du Empfänger und Meldungen fest. Die [Anleitung zum Inselbetrieb](docs/INSELBETRIEB.md) beschreibt Ersatzmessungen, Grundlast und die Freigabe einzelner Verbraucher.
+
 ## Eingänge konfigurieren
 
 | Eingang | Auswahl |

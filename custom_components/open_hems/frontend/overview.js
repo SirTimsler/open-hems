@@ -1,4 +1,5 @@
 const de = {
+  island_approved:"Inselfreigabe aktiv", island_measurement:"Inselmessung oder Grenze fehlt", island_paused:"Inselbetrieb · Freigabe gesperrt",
   overview: "Systemübersicht",
   health: "Systemstatus", infoLabel: "Info zu", infoClose: "Schliessen",
   help: {
@@ -7,7 +8,7 @@ const de = {
     pvGeneration: "Aktuelle Leistung deiner Solaranlage. Wenn mehrere PV-Quellen zugeordnet sind, addiert Open HEMS ihre Leistung.",
     pvSystem: "Zeigt die aktuelle PV-Leistung, den gemessenen Tagesertrag und die Ertragsprognosen.",
     pvYieldToday: "Gemessener Ertrag seit Mitternacht aus den PV-Zählern im Energie-Dashboard von Home Assistant. Der Wert basiert auf den Fünf-Minuten-Daten des Recorders.",
-    houseLoad: "So viel elektrische Leistung verbraucht dein Haushalt gerade. Open HEMS berechnet den Wert aus PV-Leistung, Netzfluss und gegebenenfalls Batterieleistung.",
+    houseLoad: "So viel elektrische Leistung verbraucht dein Haushalt gerade. Open HEMS berechnet den Wert aus PV-Leistung, Netzfluss und gegebenenfalls Batterieleistung. Im aktiven Inselbetrieb gilt die zugeordnete Hausleistung.",
     battery: "Die Prozentzahl zeigt den Ladezustand. Die Leistung darunter zeigt, wie stark die Batterie gerade lädt oder entlädt.",
     grid: "Zeigt, wie viel Leistung du gerade aus dem Stromnetz beziehst oder ins Netz einspeist.",
     forecastToday: "Geschätzte PV-Energie für den ganzen heutigen Tag in kWh. Open HEMS addiert die Tageswerte der zugeordneten Prognosequellen.",
@@ -87,6 +88,7 @@ const de = {
   formula_invalid_result: "Ergebnis ausserhalb des Zahlenbereichs",
   pv_power: "PV-Leistung",
   pv_power_total: "PV-Leistung gesamt",
+  backup_power: "Hausleistung im Inselbetrieb", backup_reading: "Hausmessung", backup_ac: "AC-Schätzung",
   grid_power: "Netzleistung",
   battery_power: "Batterieleistung",
   battery_soc: "Batterie-Ladezustand",
@@ -169,6 +171,7 @@ const de = {
 };
 
 const en = {
+  island_approved:"Approved for island operation", island_measurement:"Island readings or limits missing", island_paused:"Island mode · blocked",
   overview: "System overview",
   health: "System status", infoLabel: "Info about", infoClose: "Close",
   help: {
@@ -177,7 +180,7 @@ const en = {
     pvGeneration: "Current power from your solar system. Open HEMS adds the power of all assigned PV sources.",
     pvSystem: "Shows current solar power, measured energy for today and the production forecasts.",
     pvYieldToday: "Measured energy since midnight from the solar meters in the Home Assistant Energy dashboard, based on five-minute Recorder data.",
-    houseLoad: "Current household power consumption. Open HEMS calculates it from solar production, grid flow and battery power where available.",
+    houseLoad: "Current household power consumption. Open HEMS calculates it from solar production, grid flow and battery power where available. Island mode uses the selected house power source.",
     battery: "The percentage is the state of charge. The power below it shows how fast the battery is charging or discharging.",
     grid: "Shows how much power you are currently drawing from the grid or feeding into it.",
     forecastToday: "Estimated solar energy for all of today in kWh. Open HEMS adds the daily estimates from your assigned forecast sources.",
@@ -257,6 +260,7 @@ const en = {
   formula_invalid_result: "Result outside the numeric range",
   pv_power: "PV power",
   pv_power_total: "Total PV power",
+  backup_power: "House power in island mode", backup_reading: "House meter", backup_ac: "AC estimate",
   grid_power: "Grid power",
   battery_power: "Battery power",
   battery_soc: "Battery state of charge",
@@ -341,7 +345,7 @@ const en = {
 const errors = new Set([
   "stale", "unavailable", "invalid", "command_failed", "unconfirmed",
   "update_failed", "phase_overload", "no_current_price", "api_cached", "api_failed",
-  "measurement_skew", "incomplete_tariff_day", "missing_measurement", "unavailable_output", "imbalance_or_voltage", "phase_confirmation", "service_overload",
+  "island_measurement", "measurement_skew", "incomplete_tariff_day", "missing_measurement", "unavailable_output", "imbalance_or_voltage", "phase_confirmation", "service_overload",
   "battery_missing_measurement", "battery_controls_unavailable", "battery_unconfirmed",
   "battery_grid_measurement_missing", "battery_grid_charge_unavailable",
   "battery_profile_invalid", "battery_profile_unavailable",
@@ -360,6 +364,7 @@ function frontendAsset(path) {
   return asset.href;
 }
 
+const {supplyCard} = await import(frontendAsset("island.js"));
 const template = document.createElement("template");
 template.innerHTML = `
   <style>
@@ -392,6 +397,22 @@ template.innerHTML = `
       overflow: auto;
       font: var(--ha-font-weight-body, 400) var(--ha-font-size-m, 14px)/1.5 var(--hems-text-font);
     }
+    :host([island]) {
+      background-image: repeating-linear-gradient(125deg, transparent 0 40px, rgba(211,35,48,.09) 40px 70px);
+      background-attachment: local;
+    }
+    .supply-card { border-inline-start:4px solid var(--hems-primary); display:grid; gap:9px; margin-block:12px; overflow-wrap:anywhere; }
+    :host([island]) .supply-card { border-inline-start-color:var(--hems-error); }
+    .supply-card p,.supply-card h2 { margin:0; }
+    .supply-head, .decision { display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:space-between; }
+    .duration-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,162px),1fr)); gap:12px; padding-block:10px; border-block:1px solid var(--hems-line); }
+    .duration-grid strong { display:block; font-size:1.2em; font-variant-numeric:tabular-nums; }
+    .supply-card small { display:block; color:var(--hems-muted); font-weight:400; }
+    .decision { padding-block:10px; border-top:1px solid var(--hems-line); }
+    .decision strong { flex:1 1 200px; }
+    @media (max-width:550px) { .decision strong { flex-basis:100%; } .decision button { flex:1; } }
+    .decision button { padding:10px 16px; min-height:44px; font:inherit; cursor:pointer; border:1px solid var(--hems-control-line); background:var(--hems-surface); color:inherit; border-radius:9px; }
+    .decision button:first-of-type { color:var(--hems-on-primary); background:var(--hems-primary); }
     :host([dark]) { color-scheme: dark; }
     .header-actions { margin-inline-start: auto; }
     .header-actions button {
@@ -848,6 +869,7 @@ class OpenHemsOverview extends HTMLElement {
       const previous = this.groupChoices.get(key) ?? group.hasAttribute("data-issue");
       if (group.open !== previous) this.groupChoices.set(key, group.open);
     }
+    this.toggleAttribute("island", !!this.entries?.some(e=>e.supply?.mode==="island"));
     this.navigation.textContent = this.settingsShown ? t.overview : t.settings;
     this.navigation.disabled = !this.entries?.length && !this.settingsShown;
     this.shadowRoot.querySelector("h1").textContent = this.settingsShown ? t.settings : t.overview;
@@ -906,7 +928,7 @@ class OpenHemsOverview extends HTMLElement {
     return card;
   }
 
-  renderPower(entry, summary) {
+  renderPower(entry, summary, supply) {
     const t = this.strings;
     const {house_load, grid_power, battery_power, battery_soc} = summary;
     const batteryDetail = battery_power < 0 ? `${t.chargingWith} ${this.power(-battery_power)}`
@@ -914,7 +936,7 @@ class OpenHemsOverview extends HTMLElement {
         : battery_power === 0 ? t.batteryIdle : null;
     const metrics = element("div", null, "metrics three-metrics");
     metrics.append(
-      this.metric(entry, "houseLoad", this.power(house_load), house_load != null ? t.calculated : null),
+      this.metric(entry, "houseLoad", this.power(house_load), house_load == null ? null : supply?.paused ? (supply.estimated ? t.backup_ac : t.backup_reading) : t.calculated),
       this.metric(entry, "battery", this.percent(battery_soc), batteryDetail),
       this.metric(entry, "grid", this.power(typeof grid_power === "number" ? Math.abs(grid_power) : null), this.gridDirection(grid_power)),
     );
@@ -1082,10 +1104,11 @@ class OpenHemsOverview extends HTMLElement {
     return this.withInfo(card, entry, "energyCosts");
   }
 
-  renderInstallation({ entry, title, groups, group_names = {}, notices, active_rules, energy_costs, pv_forecast, summary }) {
+  renderInstallation({ entry, title, groups, group_names = {}, notices, active_rules, energy_costs, pv_forecast, summary, supply, notifications }) {
     const t = this.strings;
     const installation = element("article", null, "installation");
     if (this.entries.length > 1) installation.append(element("h2", title));
+    if (supply && supply.mode!=="disabled") installation.append(supplyCard(this,entry,supply,notifications));
     const virtual = (role, value, unit, status) => ({role, value, unit, virtual: true, status: status ?? "calculated"});
     const rowsByGroup = {...groups};
     if (summary.wallbox) {
@@ -1125,7 +1148,7 @@ class OpenHemsOverview extends HTMLElement {
     }
     installation.append(this.renderHealth(entry, issues, notices));
     if (summary.mains) installation.append(this.section(t.serviceEntrance, this.renderReserve(entry, summary)));
-    installation.append(this.renderPower(entry, summary));
+    installation.append(this.renderPower(entry, summary, supply));
     if (active_rules) installation.append(this.renderActiveRules(entry, active_rules));
     if (energy_costs) installation.append(this.renderEnergyCosts(entry, energy_costs));
     if (consumers.length) installation.append(this.section(t.consumers, ...consumers));

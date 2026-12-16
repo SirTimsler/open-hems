@@ -44,6 +44,7 @@ from custom_components.open_hems.settings import (
     websocket_import,
     websocket_preview,
     websocket_save,
+    websocket_supply_response,
     websocket_vse_status,
     websocket_vse_test,
 )
@@ -702,7 +703,8 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             source = call.data["config_entry"]
             queries.append(source)
             wh = 1000 if source == "northeast" else 2200
-            return {"wh_period": {tomorrow.isoformat(): wh}}
+            today = tomorrow - timedelta(days=1)
+            return {"wh_period": {today.isoformat(): wh / 2, tomorrow.isoformat(): wh}}
 
         self.hass.services.async_register(
             "forecast_solar",
@@ -774,6 +776,10 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         )
         await coordinator.async_refresh()
         self.assertCountEqual(queries, ["northeast", "southwest"])
+        self.assertEqual(
+            coordinator.forecast.hourly[(tomorrow - timedelta(days=1)).astimezone(UTC)],
+            1600,
+        )
         previous_profile = list(coordinator.forecast.hourly_tomorrow)
         updated = coordinator.forecast.hourly_updated_at
         self.assertIsNotNone(updated)
@@ -3003,6 +3009,359 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.hass.config_entries.async_update_entry(entry, data=core, options=options)
         self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
         return self.hass.data[DOMAIN][entry.entry_id]
+
+    async def test_island_controls_requests_and_solar_runtime(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        switches = []
+        notices = []
+        at = dt_util.utcnow()
+
+        @callback
+        def switch(call):
+            item = call.data["entity_id"]
+            if isinstance(item, list):
+                item = item[0]
+            switches.append((item, call.service))
+            self.hass.states.async_set(item, call.service[5:], timestamp=at.timestamp())
+
+        @callback
+        def notify(call):
+            notices.append(dict(call.data))
+
+        for service in ("turn_on", "turn_off"):
+            self.hass.services.async_register("switch", service, switch)
+        self.hass.services.async_register("notify", "mobile_app_test", notify)
+        for entity in (
+            "switch.heat",
+            "switch.shed",
+            "switch.ev",
+            "switch.extra",
+            "switch.disabled",
+            "binary_sensor.heat",
+            "binary_sensor.ev",
+        ):
+            self.hass.states.async_set(entity, "on")
+        self.hass.states.async_set(
+            "number.ev", 6, {"min": 6, "max": 16, "step": 1, "unit_of_measurement": "A"}
+        )
+        self.hass.states.async_set("sensor.test_grid", "unavailable")
+        draft = _snapshot(entry, self.hass)
+        self.assertIn("notify.mobile_app_test", draft["notify_services"])
+        load = {
+            "id": "heat",
+            "name": "Heat",
+            "switch": "switch.heat",
+            "enabled": True,
+            "request": "binary_sensor.heat",
+            "min_on": 120,
+            "phases": [{"phase": "l1", "maximum": 3}],
+        }
+        workspace = {
+            "island": {
+                "mode": "active",
+                "frequency": "sensor.hz",
+                "capacity_kwh": 10,
+                "reserve_soc": 10,
+                "efficiency": 90,
+                "house_power": "sensor.home",
+                "ac_estimate": True,
+                "battery_soc_entity": "sensor.soc",
+                "charge_w": 2000,
+                "pv_power_entity": ["sensor.pv_backup"],
+                "currents": {"l1": "sensor.island_current"},
+                "voltage": {"l1": "sensor.volts"},
+                "limit_a": 10,
+                "limit_w": 3000,
+                "return_seconds": 15,
+            },
+            "notifications": {
+                "recipients": ["notify.mobile_app_test"],
+                "timeout": 30,
+                "rules": [
+                    {
+                        "id": "entrance",
+                        "name": "Backup",
+                        "enabled": True,
+                        "trigger": "supply:island",
+                        "message": "On battery",
+                    },
+                    {
+                        "id": "tariff",
+                        "name": "Price",
+                        "enabled": True,
+                        "trigger": "rules:heat_rule",
+                    },
+                ],
+            },
+            "loads": [
+                load,
+                {
+                    **load,
+                    "enabled": False,
+                    "id": "ignored",
+                    "name": "Ignored",
+                    "switch": "switch.disabled",
+                },
+            ],
+            "rules": [
+                {
+                    "id": "heat_rule",
+                    "load": "heat",
+                    "name": "Time",
+                    "action": "on",
+                    "enabled": True,
+                    "logic": "any",
+                    "conditions": [
+                        {"source": "window", "op": "eq", "value": "on"},
+                        {
+                            "source": "entity",
+                            "entity": "binary_sensor.heat",
+                            "op": "eq",
+                            "value": "on",
+                        },
+                    ],
+                }
+            ],
+            "device_rules": [
+                {
+                    "id": "extra",
+                    "enabled": True,
+                    "name": "Switch",
+                    "start": [{"entity": "switch.extra", "service": "turn_on"}],
+                    "stop": [],
+                }
+            ],
+        }
+        draft["options"].update(
+            workspace=workspace,
+            grid_limits={
+                "import_positive": True,
+                "l1": "sensor.mains",
+                "shed_switches": ["switch.shed"],
+            },
+            wallbox={
+                "enable_switch": "switch.ev",
+                "request": "binary_sensor.ev",
+                "current_number": "number.ev",
+                "ev_l1": "sensor.ev",
+                "maximum_a": 6,
+            },
+        )
+        connection = MagicMock()
+        await unwrap(websocket_save)(
+            self.hass,
+            connection,
+            {
+                "entry": entry.entry_id,
+                "revision": draft["revision"],
+                "configuration": draft,
+                "confirmations": [],
+                "id": 1,
+            },
+        )
+        connection.send_error.assert_not_called()
+        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        self.assertEqual(coordinator.load.supply.cfg["house_power"], "sensor.home")
+        c = coordinator.load
+        start = dt_util.utcnow()
+
+        async def step(seconds, hz=51, amps=2, house=450):
+            nonlocal at
+            at = start + timedelta(seconds=seconds)
+            for entity, value, unit in [
+                ("hz", hz, "Hz"),
+                ("soc", 55, "%"),
+                ("home", house, "W"),
+                ("island_current", amps, "A"),
+                ("volts", 230, "V"),
+                ("pv_backup", 900, "W"),
+                ("ev", 0, "A"),
+                ("mains", 1, "A"),
+            ]:
+                self.hass.states.async_set(
+                    "sensor." + entity,
+                    value,
+                    {"unit_of_measurement": unit},
+                    timestamp=at.timestamp(),
+                )
+            if seconds >= 15:
+                self.hass.states.async_set(
+                    "sensor.test_grid",
+                    0,
+                    {"unit_of_measurement": "W"},
+                    timestamp=at.timestamp(),
+                )
+            with patch.object(dt_util, "utcnow", return_value=at):
+                await coordinator.async_refresh()
+                await self.hass.async_block_till_done()
+            self.assertTrue(coordinator.last_update_success)
+
+        with patch.object(
+            HomeAssistant, "is_running", new_callable=PropertyMock, return_value=True
+        ):
+            for sec in (0, 5, 10, 15):
+                await step(sec)
+            self.assertCountEqual(
+                switches,
+                [
+                    (s, "turn_off")
+                    for s in ("switch.heat", "switch.shed", "switch.ev", "switch.extra")
+                ],
+            )
+            self.assertEqual(c.supply.state, "island")
+            self.assertEqual(self.get_state(entry, "sensor", "supply_mode"), "island")
+            self.assertEqual(self.get_state(entry, "sensor", "base_load"), "450.0")
+            self.assertEqual(coordinator.data["pv_power"], 900)
+            self.assertGreater(
+                coordinator.data["runtime_base"], coordinator.data["runtime_without_pv"]
+            )
+            self.assertIsNone(coordinator.data["grid_power"])
+            self.assertIsNone(coordinator.data["tariff_window_active"])
+            self.assertIsNone(coordinator.energy_costs.previous)
+            view = overview_snapshot(coordinator, at)
+            self.assertEqual(view["summary"]["house_load"], 450)
+            self.assertFalse(view["summary"]["mains"])
+            points = [
+                row.get("entity") for group in view["groups"].values() for row in group
+            ]
+            self.assertNotIn("sensor.test_grid", points)
+            self.assertIn("sensor.pv_backup", points)
+            self.assertIn("sensor.island_current", points)
+            self.assertEqual(len(view["notifications"]["requests"]), 2)
+            self.assertEqual(len(notices), 3)
+            self.assertIn("On battery", [n["message"] for n in notices])
+            heat = next(n for n in notices if n["message"].startswith("Heat"))
+            approve = heat["data"]["actions"][0]["action"]
+            self.assertNotIn(approve, json.dumps(view))
+            with patch.object(dt_util, "utcnow", return_value=at):
+                self.hass.bus.async_fire(
+                    "mobile_app_notification_action", {"action": approve}
+                )
+                await self.hass.async_block_till_done()
+            self.assertTrue(c.notifications.allowed("heat"))
+            request = next(
+                row
+                for row in view["notifications"]["requests"]
+                if row["name"] == "Ladestation"
+            )
+            with patch.object(dt_util, "utcnow", return_value=at):
+                websocket_supply_response(
+                    self.hass,
+                    connection,
+                    {
+                        "id": 2,
+                        "entry": entry.entry_id,
+                        "approve": False,
+                        "request": request["id"],
+                    },
+                )
+            self.assertEqual(
+                connection.send_result.call_args.args[1], {"accepted": True}
+            )
+            self.assertFalse(c.notifications.respond(request["id"], True, at))
+            await step(20, amps=9)
+            self.assertNotIn(("switch.heat", "turn_on"), switches)
+            await step(25, house=2900)
+            self.assertNotIn(("switch.heat", "turn_on"), switches)
+            await step(30)
+            self.assertIn(("switch.heat", "turn_on"), switches)
+            self.assertNotIn(("switch.ev", "turn_on"), switches)
+            self.hass.states.async_set(
+                "binary_sensor.heat", "off", timestamp=at.timestamp()
+            )
+            await step(35)
+            self.assertEqual(c._state("switch.heat"), "off")
+            self.hass.states.async_set(
+                "binary_sensor.heat", "on", timestamp=at.timestamp() + 1
+            )
+            await step(40)
+            self.assertFalse(c.notifications.allowed("heat"))
+            with patch.object(dt_util, "utcnow", return_value=at):
+                self.hass.bus.async_fire(
+                    "mobile_app_notification_action", {"action": approve}
+                )
+                await self.hass.async_block_till_done()
+            self.assertFalse(c.notifications.allowed("heat"))
+            for t in range(45, 75, 5):
+                await step(t)
+            self.assertEqual(c.notifications.requests["heat"].state, "expired")
+            self.assertEqual(len(notices), 4)
+            self.hass.states.async_set(
+                "binary_sensor.ev", "off", timestamp=at.timestamp()
+            )
+            await step(75)
+            self.hass.states.async_set(
+                "binary_sensor.ev", "on", timestamp=at.timestamp() + 1
+            )
+            await step(80)
+            new_ev = c.notifications.requests[WALLBOX_RULE_TARGET]
+            self.assertTrue(c.notifications.respond(new_ev.nonce, True, at))
+            await step(85)
+            self.assertIn(("switch.ev", "turn_on"), switches)
+            self.assertEqual(c._state("switch.ev"), "on")
+            await step(90, 50)
+            self.assertEqual(c._state("switch.ev"), "off")
+            self.assertFalse(c.notifications.requests)
+            for t in (95, 100):
+                await step(t, 50)
+                self.assertEqual(c.supply.state, "returning")
+            await step(105, 50)
+            self.assertEqual(c.supply.state, "grid")
+            self.assertEqual(coordinator.data["grid_power"], 0)
+            self.assertIsNone(coordinator.data["runtime_base"])
+        self.assertTrue(await self.hass.config_entries.async_unload(entry.entry_id))
+        self.assertIsNone(c.notifications._unsubscribe)
+
+    async def test_island_does_not_issue_battery_hold_on_update_or_unload(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        self.hass.states.async_set("sensor.soc", 65, {"unit_of_measurement": "%"})
+        self.hass.states.async_set(
+            "select.battery",
+            "automatic",
+            {"options": ["automatic", "hold", "charge_only", "discharge_only"]},
+        )
+        self.hass.states.async_set("switch.grid_charge", "off")
+        workspace = {
+            "island": {"mode": "active", "frequency": "sensor.hz"},
+            "battery_cycle": {
+                "enabled": True,
+                "mode_entity": "select.battery",
+                "grid_charge_switch": "switch.grid_charge",
+                "pv_release": "none",
+            },
+        }
+        normal = await self.configure_review(
+            entry,
+            {"battery_cycle": workspace["battery_cycle"]},
+            data={"battery_soc_entity": "sensor.soc"},
+        )
+        with patch.object(normal.load.battery_cycle, "_apply") as shutdown:
+            coordinator = await self.configure_review(
+                entry, workspace, data={"battery_soc_entity": "sensor.soc"}
+            )
+            shutdown.assert_not_awaited()
+        ctl = coordinator.load
+        with (
+            patch.object(
+                HomeAssistant,
+                "is_running",
+                new_callable=PropertyMock,
+                return_value=True,
+            ),
+            patch.object(ctl.battery_cycle, "_apply") as send,
+        ):
+            await coordinator.async_refresh()
+            self.assertTrue(ctl.supply.paused)
+            self.assertTrue(
+                await ctl.async_apply_battery_cycle_config(ctl.battery_cycle.config)
+            )
+            self.assertFalse(
+                await ctl._command("select.battery", "select_option", option="hold")
+            )
+            self.assertTrue(await self.hass.config_entries.async_unload(entry.entry_id))
+            send.assert_not_awaited()
 
     async def test_wallbox_checks_every_phase_and_reports_actual_permission(self):
         entry = await self.add_open_hems()

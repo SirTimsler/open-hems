@@ -59,6 +59,9 @@ _REFERENCE_FIELDS = {
     "output",
     "cost_energy",
     "frequency",
+    "contact",
+    "house_power",
+    "recipients",
     "mode_entity",
     "grid_charge_switch",
     "power",
@@ -104,7 +107,14 @@ def _settings(configuration: dict) -> list[Setting]:
         ),
         *(
             Setting(("options", WORKSPACE, key), key)
-            for key in ("voltage", "frequency", "battery_cycle", "energy_costs")
+            for key in (
+                "voltage",
+                "frequency",
+                "battery_cycle",
+                "energy_costs",
+                "island",
+                "notifications",
+            )
             if key in workspace
         ),
         *(
@@ -259,6 +269,15 @@ def _omit_dependencies(configuration: dict) -> list[dict]:
         costs["enabled"] = False
         omit("energy_costs")
 
+    if not grid_available and not data.get(CONF_GRID_POWER) and workspace.get("island"):
+        workspace["island"]["mode"] = "off"
+    for notice in list(workspace.get("notifications", {}).get("rules", [])):
+        bucket, _, key = notice["trigger"].partition(":")
+        if bucket != "supply" and not any(
+            row["id"] == key for row in workspace.get(bucket, [])
+        ):
+            workspace["notifications"]["rules"].remove(notice)
+            omit("notifications", notice["name"])
     if workspace.get("tariff_mode") == "sensor" and not options.get(TARIFF, {}).get(
         "price_source"
     ):

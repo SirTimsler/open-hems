@@ -366,6 +366,12 @@ class EnergyCosts:
     def _increase(row, key, value):
         row[key] = row.get(key, 0) + value
 
+    def pause(self) -> None:
+        """Never integrate a counter or compare a run across a supply change."""
+        self.previous = self._cursor = None
+        self._series.clear()
+        self.runs.clear()
+
     def update(self, now, house_power, zone, *, grid_power=None):
         if not self.enabled or self._restoring:
             return

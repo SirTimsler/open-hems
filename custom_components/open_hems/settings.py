@@ -77,6 +77,7 @@ _BATTERY_CONTROL_SETTINGS = {
 def async_register_settings(hass: HomeAssistant) -> None:
     hass.data[_SAVE_LOCK] = Lock()
     for handler in (
+        websocket_supply_response,
         websocket_get,
         websocket_save,
         websocket_export,
@@ -101,6 +102,28 @@ def _coordinator(
     return coordinator
 
 
+@websocket_api.websocket_command(
+    {
+        "type": "open_hems/island/respond",
+        vol.Required("entry"): str,
+        vol.Required("request"): str,
+        vol.Required("approve"): bool,
+    }
+)
+@websocket_api.require_admin
+@callback
+def websocket_supply_response(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    coordinator = _coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    ok = coordinator.load.notifications.respond(
+        msg["request"], msg["approve"], dt_util.utcnow()
+    )
+    connection.send_result(msg["id"], {"accepted": ok})
+
+
 def _revision(entry: ConfigEntry) -> str:
     encoded = dumps([dict(entry.data), dict(entry.options)], sort_keys=True)
     return sha256(encoded.encode()).hexdigest()
@@ -114,6 +137,13 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
         "options": deepcopy(dict(entry.options)),
         "phase_warning": PHASE_WARNING,
         "forecast_solar_entries": forecast_entries(hass) if hass else [],
+        "notify_services": sorted(
+            "notify." + key
+            for key in hass.services.async_services().get("notify", {})
+            if key != "send_message"
+        )
+        if hass
+        else [],
         "battery_rules_supported": True,
         "battery_after_upper_soc_supported": True,
         "formulas_supported": True,
@@ -294,6 +324,11 @@ def _validated(
             != _phase_mapping(
                 previous, entry.options.get(GRID_LIMITS, {}), old.get("voltage", {})
             )
+        )
+        changed |= any(
+            workspace.get("island", {}).get(field, {})
+            != old.get("island", {}).get(field, {})
+            for field in ("currents", "voltage")
         )
         if changed:
             if preparing_import:
@@ -626,6 +661,10 @@ def websocket_preview(
         config, price, window = _draft_condition_settings(
             coordinator.load, msg["configuration"]["options"], now, local
         )
+    config.update(
+        supply=coordinator.load.supply.state,
+        tariff_paused=coordinator.load.supply.paused,
+    )
     connection.send_result(
         msg["id"],
         {

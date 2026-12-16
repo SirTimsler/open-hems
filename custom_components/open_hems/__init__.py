@@ -53,6 +53,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     try:
         await coordinator.async_config_entry_first_refresh()
         entries[entry.entry_id] = coordinator
+        coordinator.load.notifications.start()
         if len(entries) == 1:
             integration = async_get_loaded_integration(hass, DOMAIN)
             await async_show_overview(hass, integration.version or "dev")

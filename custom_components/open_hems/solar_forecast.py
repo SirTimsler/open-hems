@@ -58,7 +58,7 @@ def _periods(response: dict | None, tomorrow: date) -> dict[datetime, float]:
 
 
 class SolarForecast:
-    """Expose current totals, plus tomorrow's hourly profile when available."""
+    """Expose current totals, plus today's and tomorrow's hourly profiles."""
 
     def __init__(self, hass: HomeAssistant, core: dict, profiles: list[dict]) -> None:
         self.hass = hass
@@ -72,6 +72,7 @@ class SolarForecast:
         }
         self.sources = profiles or ([legacy] if legacy else [])
         self.hourly_tomorrow: list[dict] = []
+        self.hourly: dict[datetime, float] = {}
         self._hourly_day: date | None = None
         self._refresh_at: datetime | None = None
         self.hourly_updated_at: datetime | None = None
@@ -114,6 +115,7 @@ class SolarForecast:
         if self._hourly_day != tomorrow or totals["tomorrow"] is None:
             self._hourly_day = tomorrow if totals["tomorrow"] is not None else None
             self.hourly_tomorrow = []
+            self.hourly.clear()
             self.hourly_updated_at = self._refresh_at = None
             if self._task and not self._task.done():
                 self._task.cancel()
@@ -145,12 +147,17 @@ class SolarForecast:
         )
         if self._closed or self._hourly_day != tomorrow or not all(series):
             return
+        self.hourly = {
+            start: sum(hours.get(start, 0) for hours in series)
+            for start in sorted(set().union(*series))
+        }
         self.hourly_tomorrow = [
             {
                 "start": dt_util.as_local(start).isoformat(),
-                "power_w": round(sum(hours.get(start, 0) for hours in series), 2),
+                "power_w": round(watts, 2),
             }
-            for start in sorted(set().union(*series))
+            for start, watts in self.hourly.items()
+            if dt_util.as_local(start).date() == tomorrow
         ]
         self.hourly_updated_at = dt_util.utcnow()
 
@@ -164,7 +171,10 @@ class SolarForecast:
                     blocking=True,
                     return_response=True,
                 )
-            return _periods(response, tomorrow)
+            return {
+                **_periods(response, tomorrow - timedelta(days=1)),
+                **_periods(response, tomorrow),
+            }
         except (
             HomeAssistantError,
             TimeoutError,

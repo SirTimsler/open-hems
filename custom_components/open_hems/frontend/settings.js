@@ -1,4 +1,7 @@
 const moduleUrl = new URL(import.meta.url);
+const islandUrl = new URL("island.js",moduleUrl);
+islandUrl.search=moduleUrl.search;
+const {islandSettings,notificationSettings}=await import(islandUrl.href);
 const pickerUrl = new URL("entity-search.js", moduleUrl);
 pickerUrl.search = moduleUrl.search;
 const {entityField, loadEntityPicker} = await import(pickerUrl.href);
@@ -27,7 +30,7 @@ const tabs = [
   ["start", "Start"], ["grid", "Zuleitung"], ["rules", "Regeln"],
   ["loads", "Lasten"], ["measurements", "Messungen"], ["forecasts", "PV-Prognosen"],
   ["efficiency", "Wirkungsgrad"],
-  ["battery", "Batterie"],
+  ["battery", "Batterie"], ["notifications", "Benachrichtigungen"],
   ["inputs", "Eingänge"], ["outputs", "Ausgänge"], ["tariffs", "Stromtarife"], ["costs", "Energiekosten"],
 ];
 const backupMessages = {
@@ -63,6 +66,7 @@ const backupMessages = {
       pv_power_entity:"PV-Leistung", grid_power_entity:"Netzleistung", battery_power_entity:"Batterieleistung",
       battery_soc_entity:"Ladezustand", forecast_power_entity:"PV-Prognoseleistung", forecast_remaining_entity:"PV-Restertrag",
       grid_limits:"Zuleitung", wallbox:"Ladestation", price_source:"Tarifsensor", voltage:"Netzspannungen",
+      island:"Inselbetrieb", notifications:"Benachrichtigungen", recipients:"Empfänger", contact:"Stellungssignal", house_power:"Hausleistung",
       frequency:"Netzfrequenz", battery_cycle:"Batteriesteuerung", energy_costs:"Energiekosten",
       forecasts:"PV-Prognose", points:"Entität", loads:"Last", permissions:"Eingangsfreigabe",
       rules:"Regel", device_rules:"Geräteablauf", battery_rules:"Batterieregel", formulas:"Formel",
@@ -109,6 +113,7 @@ const backupMessages = {
       pv_power_entity:"PV power", grid_power_entity:"Grid power", battery_power_entity:"Battery power",
       battery_soc_entity:"State of charge", forecast_power_entity:"Forecast PV power", forecast_remaining_entity:"Remaining PV forecast",
       grid_limits:"Service entrance", wallbox:"EV charger", price_source:"Tariff sensor", voltage:"Grid voltages",
+      island:"Island operation", notifications:"Notifications", recipients:"Recipients", contact:"Position", house_power:"House power",
       frequency:"Grid frequency", battery_cycle:"Battery control", energy_costs:"Energy costs",
       forecasts:"PV forecast", points:"Entity", loads:"Load", permissions:"Input permission",
       rules:"Rule", device_rules:"Device sequence", battery_rules:"Battery rule", formulas:"Formula",
@@ -153,6 +158,7 @@ const comparisons = [
   ["le", "Kleiner oder gleich (≤)"], ["gt", "Grösser (>)"], ["ge", "Grösser oder gleich (≥)"],
 ];
 const conditionSources = [
+  ["supply", "Versorgungsart"],
   ["entity", "Entität"], ["calculation", "Mehrere Entitäten berechnen"],
   ["price", "Aktueller Strompreis"], ["tariff_level", "Tarifstufe"], ["window", "Tariffenster"], ["time", "Uhrzeit"],
   ["time_range", "Zeitfenster"], ["weekday", "Wochentage"],
@@ -176,6 +182,7 @@ const labels = {
 };
 const energyKeys = ["grid_power_entity", "battery_power_entity", "battery_soc_entity"];
 const controlReasons = {
+  island_paused: "Automatische Steuerung pausiert · Versorgungsart prüfen",
   measurement_skew: "Netz- und Ladestrom liegen mehr als 5 Sekunden auseinander.",
   minimum_on: "Mindestlaufzeit", minimum_off: "Mindestpause",
   phase_limit: "Stromreserve je Aussenleiter reicht nicht", waiting_current: "Wartet auf neue Strommessung",
@@ -296,6 +303,7 @@ const style = `
   .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 10px; align-items: start; }
   label { display: grid; gap: 5px; min-width: 0; }
   label.check { display: flex; gap: 7px; align-items: flex-start; padding: 7px 0; font-weight: 500; }
+  label.check { overflow-wrap:anywhere; }
   label.check input { width: auto; margin-top: 3px; accent-color: var(--hems-primary); }
   input, select {
     box-sizing: border-box;
@@ -662,6 +670,10 @@ export class OpenHemsSettings extends HTMLElement {
           draft.assignments[field.slot] = value;
           next.disabled = !ready();
         };
+        if (field.domain === "notify") {
+          const choices = [["","–"],...(this.config.notify_services || []).map(id=>[id,id])];
+          return this.field(label,{selected:draft.assignments[field.slot]},"selected",choices,{after:update,changeDraft:false});
+        }
         if (field.domain !== "forecast_solar_entry") {
           return entityField(() => this.hass, label, draft.assignments[field.slot] || "", [field.domain], update);
         }
@@ -815,6 +827,10 @@ export class OpenHemsSettings extends HTMLElement {
     clearTimeout(this.rulePreviewTimer);
   }
 
+  tabName(key, name) {
+    return key === "notifications" && this.hass.language && !this.hass.language.startsWith("de") ? "Notifications" : name;
+  }
+
   render() {
     clearInterval(this.vseTimer);
     clearTimeout(this.rulePreviewTimer);
@@ -847,20 +863,20 @@ export class OpenHemsSettings extends HTMLElement {
     const nav = el("nav");
     nav.setAttribute("aria-label", "Konfigurationsreiter");
     for (const [key, name] of tabs) {
-      const btn = this.button(name, () => { this.active = key; this.render(); });
+      const btn = this.button(this.tabName(key,name), () => { this.active = key; this.render(); });
       if (this.active === key) btn.setAttribute("aria-current", "page");
       nav.append(btn);
     }
     this.content.append(nav);
     const page = el("section");
-    page.append(el("h2", tabs.find(([key]) => key === this.active)[1]));
+    page.append(el("h2", this.tabName(...tabs.find(([key]) => key === this.active))));
     const renderers = {
       start: () => this.start(), grid: () => this.grid(), rules: () => this.rules(), loads: () => this.loads(),
       measurements: () => this.points("measurement"), forecasts: () => this.forecasts(),
       efficiency: () => this.efficiency(),
       battery: () => this.batteryCycle(),
       inputs: () => this.points("input"), outputs: () => this.points("output"), tariffs: () => this.tariffs(),
-      costs: () => this.energyCosts(),
+      costs: () => this.energyCosts(), notifications: () => notificationSettings(this),
     };
     page.append(...renderers[this.active]());
     this.content.append(page);
@@ -943,6 +959,7 @@ export class OpenHemsSettings extends HTMLElement {
         this.field("Netzspannung " + phase.toUpperCase(), this.work.voltage, phase, "entity", {after: invalidateAll}),
       ))),
       this.advanced("Lastabwurf bei Überlast", this.entityList(grid, "shed_switches")),
+      ...islandSettings(this, invalidateAll),
     ];
   }
 
@@ -1495,7 +1512,7 @@ export class OpenHemsSettings extends HTMLElement {
     const fields = [this.field("Quelle", condition, "source", conditionSources, {render: true, after: next => {
       for (const key of ["entity", "attribute", "max_age", "end_time", "calculation", "operands"]) delete condition[key];
       condition.op = "eq";
-      condition.value = {window: "on", tariff_level: "low", time: "00:00", time_range: "00:00", weekday: []}[next] ?? "";
+      condition.value = {supply:"island", window: "on", tariff_level: "low", time: "00:00", time_range: "00:00", weekday: []}[next] ?? "";
       if (next === "calculation") {
         condition.calculation = "sum";
         condition.operands = [{}, {}];
@@ -1513,12 +1530,13 @@ export class OpenHemsSettings extends HTMLElement {
       fields.push(this.fields(this.field("Von", condition, "value", "time", {keepEmpty: true}), this.field("Bis", condition, "end_time", "time")));
     } else {
       const types = {
+        supply: [["island","Inselbetrieb"],["grid","Netzbetrieb"],["uncertain","Versorgung unklar"]],
         window: [["on", "Aktiv"], ["off", "Inaktiv"]],
         tariff_level: [["high", "Hochtarif"], ["low", "Niedertarif"]],
         price: "number", calculation: "number", time: "time",
       };
       fields.push(this.fields(
-        this.field("Vergleich", condition, "op", ["window", "tariff_level"].includes(source) ? comparisons.slice(0, 2) : comparisons),
+        this.field("Vergleich", condition, "op", ["window", "tariff_level","supply"].includes(source) ? comparisons.slice(0, 2) : comparisons),
         this.field("Vergleichswert", condition, "value", types[source] || "text", {keepEmpty: true}),
       ));
     }
