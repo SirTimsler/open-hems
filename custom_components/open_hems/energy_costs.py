@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from itertools import pairwise
-from math import isfinite
+from math import isclose, isfinite
 from typing import Any, NamedTuple
 
 import voluptuous as vol
@@ -20,6 +20,7 @@ _WATT_SECONDS_PER_KWH = 3_600_000
 _MAX_SESSION = 24 * 3600
 _FLOW_RETENTION = 4 * _MAX_SESSION
 _DAY_RETENTION = 400
+_MAX_ARCHIVED_MONTHS = 1200
 _EVENT_RETENTION = 2500
 COST_ENERGY_UNITS = {unit: factor for unit, factor in ENERGY_TO_KWH.items() if unit}
 LIFETIME_COST_KEYS = (
@@ -45,6 +46,16 @@ def _day_key(value: str) -> str:
     except ValueError:
         pass
     raise vol.Invalid("Ungültiges Datum in der Kostenhistorie")
+
+
+def _month_key(value: str) -> str:
+    _day_key(f"{value}-01")
+    return value
+
+
+def _measured(row: dict) -> bool:
+    # A missed load comparison alone does not establish a measurement date.
+    return bool(row.get("sampled") or row.get("priced") or row.get("reference_seconds"))
 
 
 _DAY_ROW = vol.Schema(
@@ -98,6 +109,12 @@ _HISTORY = vol.Schema(
             vol.Length(max=_DAY_RETENTION + 2), {vol.All(str, _day_key): _DAY_ROW}
         ),
         vol.Required("archived"): _DAY_ROW,
+        vol.Optional("archived_months", default=dict): vol.All(
+            vol.Length(max=_MAX_ARCHIVED_MONTHS), {vol.All(str, _month_key): _DAY_ROW}
+        ),
+        vol.Optional("first_archived_day", default=None): vol.Any(
+            None, vol.All(str, _day_key)
+        ),
         vol.Required("events"): vol.All([_EVENT], vol.Length(max=_EVENT_RETENTION)),
     }
 )
@@ -105,15 +122,36 @@ _HISTORY = vol.Schema(
 
 def _archive(history: dict, day: str) -> None:
     archived = history["archived"]
-    for key, value in history["days"].pop(day).items():
+    row = history["days"].pop(day)
+    # The monthly index is a breakdown of the archive, never an additional
+    # amount for the lifetime sensors. A month can straddle the retention cut.
+    month = history.setdefault("archived_months", {}).setdefault(day[:7], {})
+    if _measured(row):
+        history["first_archived_day"] = min(
+            day, history.get("first_archived_day") or day
+        )
+    for key, value in row.items():
         archived[key] = archived.get(key, 0) + value
+        month[key] = month.get(key, 0) + value
 
 
 def _normalize_history(history: dict) -> dict:
     """Compact the temporary extra day in backups made before the daily cleanup."""
     if len(history["days"]) > _DAY_RETENTION + 1:
-        _archive(history, min(history["days"]))
+        oldest = min(history["days"])
+        _archive(history, oldest)
         _DAY_ROW(history["archived"])
+        _DAY_ROW(history["archived_months"][oldest[:7]])
+    months = history["archived_months"]
+    first = min((key for key, row in months.items() if _measured(row)), default=None)
+    first_day = history.get("first_archived_day")
+    if len(months) > _MAX_ARCHIVED_MONTHS or first != (first_day and first_day[:7]):
+        raise vol.Invalid("Ungültiger Monatsindex in der Kostenhistorie")
+    for key in ("sampled", "priced", "reference_seconds"):
+        indexed = sum(row.get(key, 0) for row in months.values())
+        total = history["archived"].get(key, 0)
+        if indexed > total and not isclose(indexed, total):
+            raise vol.Invalid("Monatswerte überschreiten die archivierte Messzeit")
     return history
 
 
@@ -318,6 +356,8 @@ class EnergyCosts:
                 "version": 1,
                 "days": self.data["days"],
                 "archived": self.data["archived"],
+                "archived_months": self.data.get("archived_months", {}),
+                "first_archived_day": self.data.get("first_archived_day"),
                 "events": self.data["events"][-_EVENT_RETENTION:],
             }
         )
@@ -326,6 +366,8 @@ class EnergyCosts:
         """Replace the accounting after the restored store has been verified."""
         replacement = {
             **{key: history[key] for key in ("days", "archived", "events")},
+            "archived_months": history.get("archived_months", {}),
+            "first_archived_day": history.get("first_archived_day"),
             "flows": {},
             "pending": [],
         }
@@ -351,6 +393,73 @@ class EnergyCosts:
             for key, value in row.items():
                 totals[key] += value
         return {f"lifetime_{key}": value for key, value in _amounts(totals).items()}
+
+    def savings_details(self, now: datetime, zone: tzinfo) -> dict[str, Any]:
+        """Build a read-only monthly breakdown on demand, at local calendar boundaries."""
+        today = now.astimezone(zone).date().isoformat()
+        first = self.data.get("first_archived_day")
+        months: dict[str, defaultdict[str, float]] = {}
+        indexed: defaultdict[str, float] = defaultdict(float)
+        for month, row in self.data.get("archived_months", {}).items():
+            months[month] = defaultdict(float, row)
+            for key, value in row.items():
+                indexed[key] += value
+        # An older backup can contain totals that no longer have a date.
+        legacy = any(
+            not isclose(value, indexed[key], abs_tol=1e-8)
+            for key, value in self.data["archived"].items()
+        )
+        for day, row in self.data["days"].items():
+            if day > today:
+                continue
+            if _measured(row):
+                first = min(day, first or day)
+            totals = months.setdefault(day[:7], defaultdict(float))
+            for key, value in row.items():
+                totals[key] += value
+
+        rows = []
+        for month, totals in sorted(months.items(), reverse=True):
+            if month > today[:7] or not _measured(totals):
+                continue
+            start = datetime.combine(date.fromisoformat(f"{month}-01"), time.min, zone)
+            end = (
+                now
+                if month == today[:7]
+                else (start + timedelta(days=32)).replace(day=1)
+            )
+            elapsed = end.timestamp() - start.timestamp()
+            comparable = totals["reference_seconds"] > 0
+            amounts = _amounts(totals)
+            # The whole month's bills can only explain the net comparison
+            # when they cover the same intervals, including any export credit.
+            show_bill = (
+                amounts["total_saving"] is not None
+                and amounts["cost"] is not None
+                and isclose(amounts["cost"], totals["reference_net"], abs_tol=1e-8)
+                and abs(totals["sampled"] - totals["priced"]) < 0.01
+            )
+            rows.append(
+                {
+                    "month": month,
+                    **amounts,
+                    "import_cost": totals["import_cost"] if show_bill else None,
+                    "feed_credit": totals["feed_credit"] if show_bill else None,
+                    "reference": totals["reference"] if comparable else None,
+                    "reference_net": totals["reference_net"] if comparable else None,
+                    "pv_shift": totals["pv_shift"] if comparable else None,
+                    "coverage": min(100, 100 * totals["priced"] / elapsed)
+                    if elapsed > 0
+                    else 0,
+                    "estimated_house": totals["estimated_seconds"] > 0,
+                }
+            )
+        return {
+            "as_of": today,
+            "first_day": first,
+            "legacy_archive": legacy,
+            "months": rows,
+        }
 
     def _counter(self, entity: str, stamp: float) -> tuple[float, float | None]:
         state = self.hass.states.get(entity)

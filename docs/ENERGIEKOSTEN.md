@@ -41,6 +41,26 @@ Klappe **Verglichene Laststarts** auf, um Startzeit, Vergleichszeit, Energie und
 
 Die Kachel rechnet mit dem historischen Tarif zum Messzeitpunkt. Wenn du später Preise änderst, gelten die neuen Preise für die folgende Erfassung. Die Beträge werden innerhalb des gewählten Zeitraums nach dem Zeitpunkt der jeweiligen Netzenergie verbucht. Die Liste ordnet Vergleiche nach dem tatsächlichen Start. Ein Vorgang über Mitternacht kann deshalb Beträge an zwei Tagen verändern.
 
+## Monatliche Ersparnis nachvollziehen
+
+Tippe unter **Systemübersicht → Energiekosten & Ersparnis** auf **PV & Batterie**, **Open HEMS** oder **Ersparnis gesamt**. Das Popup zeigt den ersten erfassten Messtag und den Stand beim Öffnen. Die Grafik beginnt mit dem gewählten Beitrag. Über der Grafik kannst du das Jahr und den Beitrag wechseln. Die Monatsliste zeigt alle drei Beträge in CHF, unabhängig von der Auswahl **Heute**, **Monat** oder **Jahr** auf der Übersicht.
+
+Ein Tipp auf einen Balken oder eine Monatszeile öffnet den Rechenweg. Für den Vergleich bewertet Open HEMS den Hausverbrauch mit den jeweils gültigen Bezugspreisen und zieht die effektiven Netzkosten für dieselben Zeiträume ab. Die Netzkosten entsprechen den Bezugskosten abzüglich der Einspeisevergütung. Open HEMS zeigt diese Aufteilung, wenn sie sich für denselben Zeitraum belegen lässt.
+
+Angenommen, der Hausverbrauch hätte bei reinem Netzbezug 57.48 CHF gekostet. Bei 31.20 CHF Bezugskosten und 6.20 CHF Einspeisevergütung betragen die Netzkosten 25.00 CHF. Eine Korrektur um −0.31 CHF berücksichtigt die übliche Startzeit der verschobenen Lasten.
+
+| Rechnung für den Beispielmonat | Betrag |
+| --- | ---: |
+| PV & Batterie | 57.48 − 25.00 − 0.31 = **32.17 CHF** |
+| Open HEMS · Vorteil der tatsächlichen gegenüber der üblichen Startzeit | **2.10 CHF** |
+| Ersparnis gesamt | 32.17 + 2.10 = **34.27 CHF** |
+
+Ohne auswertbare Lastverschiebung bleibt **Open HEMS** offen. Bei vollständiger Basis für den Hausvergleich entspricht die Gesamtersparnis dann dem Beitrag von PV und Batterie. Fehlt der Hausvergleich für einen Teil der bepreisten Zeit, zeigt der Rechenweg die Ersparnis für die vergleichbaren Zeiträume separat. Die Gesamtersparnis bleibt offen.
+
+- Die Zeitabdeckung bezieht sich auf den Kalendermonat, im laufenden Monat bis zum Öffnen der Auswertung. Ein später Messbeginn und Lücken verringern die Abdeckung. Open HEMS rechnet fehlende Zeit nicht hoch.
+- Ein Strich bedeutet, dass der Vergleich fehlt. Ein Punkt auf der Nulllinie steht für einen ermittelten Nullbetrag. Negative Werte liegen unter der Nulllinie. Die Anzeige rundet auf Rappen.
+- Nach rund 400 Tagen behält Open HEMS die Monatssummen und den ersten Messtag beim Archivieren der Tageswerte. Beide bleiben in Sicherungen mit Kostenhistorie erhalten. Liegen aus einer früheren Version nur undatierte Summen vor, zeigt das Popup **Messbeginn unbekannt** und das erste verfügbare Datum der Monatsdaten. Die undatierten Beträge bleiben in den kumulierten Sensoren enthalten.
+
 ## Externe Auswertungen
 
 Für eine Amortisationsrechnung kannst du die kumulierten CHF-Sensoren in Home Assistant verwenden. Neben Stromkosten, PV und Batterie, Lastverschiebung und Gesamtersparnis stehen drei weitere Sensoren zur Verfügung.

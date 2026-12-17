@@ -1,0 +1,364 @@
+// Only the presentation is computed here. All amounts use the cost ledger in Home Assistant.
+const de = {
+  title: "Geschätzte Ersparnis in CHF", close: "Schliessen", start: "Messbeginn", asOf: "Stand",
+  unknownStart: "Messbeginn unbekannt", available: "Monatsdaten ab",
+  legacy: "Ältere Werte liegen nur als Gesamtsumme vor und lassen sich keinem Monat zuordnen.",
+  year: "Jahr", total_saving: "Gesamt", pv_saving: "PV & Batterie", shift_saving: "Open HEMS",
+  chart: "Monatsverlauf in CHF", list: "Monatsauswertung in CHF", month: "Monat",
+  help: "Tippe auf einen Balken oder Monat für den Rechenweg. Ein Strich steht für fehlende Vergleichsdaten.",
+  gap: "Keine Messdaten", costs: "Netzbezug", feed: "Vergütung",
+  loading: "Monatswerte werden geladen …", retry: "Erneut versuchen",
+  error: "Die Monatswerte konnten nicht geladen werden.",
+  empty: "Es liegen noch keine Messintervalle für die Monatsauswertung vor.",
+  missing: "Für diesen Vergleich fehlen im gewählten Jahr die Daten.",
+  noShift: "Keine auswertbaren Lastverschiebungen im gewählten Jahr.",
+  formula: "Rechenweg", reference: "Hausverbrauch zum jeweiligen Bezugspreis",
+  net: "Netzkosten nach Abzug der Einspeisevergütung",
+  correction: "Korrektur auf die übliche Startzeit", shift: "Open HEMS · verschobene Laststarts",
+  shiftInfo: "Open HEMS vergleicht die übliche mit der tatsächlichen Startzeit. Die Korrektur verhindert, dass ein Vorteil doppelt zählt.",
+  basis: "Der Vergleich bewertet denselben Hausverbrauch bei reinem Netzbezug. Im Inselbetrieb betragen die tatsächlichen Netzkosten 0 CHF.",
+  estimated: "Hausverbrauch aus Leistung geschätzt.",
+  coverage: "Zeitraum mit Messung und Preis", comparison: "Davon mit Hausvergleich",
+  partial: "Für einen Teil der bepreisten Zeit fehlt der Hausvergleich. Deshalb bleibt die Gesamtersparnis offen.",
+  comparable: "Nur für vergleichbare Zeiträume", noReference: "Kein Hausvergleich mit gültigem Bezugspreis.",
+  rounding: "Alle Beträge sind Schätzungen. Open HEMS rundet erst für die Anzeige und rechnet Messlücken nicht hoch.",
+};
+
+const en = {
+  title: "Estimated savings in CHF", close: "Close", start: "Measurement start", asOf: "As of",
+  unknownStart: "Measurement start unknown", available: "Monthly data from",
+  legacy: "Older amounts are only available as a combined total and cannot be assigned to individual months.",
+  year: "Year", total_saving: "Total", pv_saving: "PV & battery", shift_saving: "Open HEMS",
+  chart: "Monthly trend in CHF", list: "Monthly breakdown in CHF", month: "Month",
+  help: "Select a bar or a month to see the calculation. A dash means the comparison is unavailable.",
+  gap: "No measurements", costs: "Grid import", feed: "Feed-in credits",
+  loading: "Loading monthly data …", retry: "Try again", error: "Could not load the monthly data.",
+  empty: "No measurement intervals are available for the monthly breakdown yet.",
+  missing: "There is no data for this comparison in the selected year.",
+  noShift: "No load shifts could be compared in the selected year.",
+  formula: "Calculation", reference: "Household use at applicable import rates",
+  net: "Grid costs after feed-in credits",
+  correction: "Adjustment to usual start times", shift: "Open HEMS · shifted load starts",
+  shiftInfo: "Open HEMS compares usual and actual start times. The adjustment prevents double counting.",
+  basis: "The comparison assumes the same household use supplied entirely by the grid. Actual grid costs during island operation are CHF 0.",
+  estimated: "Household consumption estimated from power.",
+  coverage: "Time with measurements and prices", comparison: "Of which with household comparison",
+  partial: "The household comparison is missing for some priced intervals, so total savings are unavailable.",
+  comparable: "Comparable intervals only", noReference: "No household comparison with a valid import rate.",
+  rounding: "Amounts are estimates. Open HEMS rounds only for display and does not extrapolate over gaps.",
+};
+
+const styles = `
+  .savings-dialog {
+    width: min(44rem, calc(100% - 24px));
+    max-height: 90dvh;
+    margin: auto;
+    padding: 0;
+    border: 1px solid var(--hems-line);
+    border-radius: var(--hems-radius);
+    color: var(--hems-ink);
+    background: var(--hems-surface);
+    box-shadow: 0 12px 46px rgb(0 0 0 / 24%);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+    overscroll-behavior: contain;
+    --accent: light-dark(#006b68, #67d8c8);
+    --tint: color-mix(in srgb, var(--accent) 9%, var(--hems-surface));
+    --pad: clamp(12px, 3vw, 24px);
+  }
+  .savings-dialog::backdrop { background: rgb(0 0 0 / 46%); }
+  .savings-dialog button, .savings-dialog select, .savings-dialog summary {
+    font: inherit; color: inherit; cursor: pointer; border: 0; padding: 0; background: transparent;
+  }
+  .savings-dialog :focus-visible { outline: 2px solid var(--hems-focus); outline-offset: -2px; }
+  .savings-head, .savings-tools, .savings-line {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .savings-head {
+    padding: 10px var(--pad); background: var(--hems-surface); position: sticky; top: 0; z-index: 2;
+    border-bottom: 1px solid var(--hems-line);
+  }
+  .savings-head button { font-size: 24px; height: 40px; width: 40px; border-radius: 50%; }
+  .savings-head button:hover, .savings-dialog summary:hover { background: var(--hems-surface-tinted); }
+  .savings-body { padding: 14px var(--pad) 20px; }
+  .savings-body small { display: block; font-size: 12px; }
+  .savings-body p { margin-block: 3px 10px; }
+  .savings-tools { flex-wrap: wrap; margin-top: 14px; font-size: 13px; }
+  .savings-tools select, .savings-dialog .savings-retry {
+    min-height: 38px; border-radius: 8px; padding: 2px 8px;
+    background: var(--hems-surface-tinted); color: var(--hems-ink);
+  }
+  .savings-tabs { display: flex; padding: 3px; border-radius: 10px; background: var(--hems-surface-tinted); }
+  .savings-tabs button { border-radius: 8px; min-height: 34px; padding: 2px 12px; }
+  .savings-tabs [aria-pressed=true] { background: var(--accent); color: var(--hems-surface); }
+  .savings-graph { display: flex; gap: 6px; font-size: 12px; margin: 20px 0; color: var(--hems-muted); }
+  .savings-axis, .savings-bars { height: 122px; position: relative; }
+  .savings-axis { text-align: end; }
+  .savings-axis span { position: absolute; right: 0; transform: translateY(50%); }
+  .savings-bars { display: flex; flex: 1; min-width: 0; margin-bottom: 24px; }
+  .savings-grid { position: absolute; width: 100%; border-top: 1px dashed var(--hems-line); }
+  .savings-zero { border-top: 1px solid var(--hems-muted); }
+  .savings-bars button { flex: 1; position: relative; min-width: 0; border-radius: 5px; }
+  .savings-bars button:hover:enabled { background: var(--tint); }
+  .savings-bars button:disabled { cursor: default; }
+  .savings-bars span { position: absolute; left: 50%; transform: translateX(-50%); }
+  .savings-bar { width: min(62%, 44px); min-height: 2px; border-radius: 4px 4px 0 0; background: var(--accent); }
+  .savings-bar.negative { background: var(--hems-error); border-radius: 0 0 4px 4px; }
+  .savings-bar.zero { width: 8px; height: 8px; border-radius: 50%; margin-bottom: -4px; }
+  .savings-label { top: calc(100% + 5px); white-space: nowrap; }
+  .savings-short { display: none; }
+  .savings-body h3 { font-size: 16px; margin: 0 0 3px; }
+  .savings-row {
+    display: grid; grid-template-columns: 1.15fr 1fr 1fr 1fr; align-items: center;
+    text-align: end; gap: 5px; min-height: 42px; list-style: none;
+  }
+  .savings-row::-webkit-details-marker { display: none; }
+  .savings-row > :first-child { text-align: start; }
+  .savings-row > :last-child { font-weight: 650; }
+  .savings-body .savings-columns { font-size: 12px; color: var(--hems-muted); margin-top: 6px; }
+  .savings-gap { color: var(--hems-muted); padding-block: 10px; font-size: 12px; }
+  .savings-body details, .savings-gap { border-top: 1px solid var(--hems-line); scroll-margin-top: 68px; }
+  .savings-body details[open] > summary { font-weight: 600; color: var(--accent); }
+  .savings-dialog summary > :first-child::before { content: "›"; display: inline-block; font-size: 17px; margin-right: 8px; }
+  .savings-dialog details[open] summary > :first-child::before { transform: rotate(90deg); }
+  .savings-math { padding: 12px 14px; background: var(--tint); border-radius: 10px; margin-bottom: 10px; font-size: 13px; }
+  .savings-line { margin: 4px 0; align-items: baseline; }
+  .savings-line > :last-child { white-space: nowrap; }
+  .savings-math .savings-net { text-align: end; margin-block: 0 6px; color: var(--hems-muted); }
+  .savings-line.sum { font-weight: 650; padding-top: 4px; border-top: 1px solid var(--hems-line); }
+  .savings-math small { margin-top: 7px; color: var(--hems-ink); }
+  .savings-footnote { margin-top: 12px; }
+  @media (max-width: 590px) {
+    .savings-head h2 { font-size: 18px; }
+    .savings-tools { font-size: 12px; }
+    .savings-tabs button { padding: 2px 7px; }
+    .savings-long { display: none; }
+    .savings-short { display: inline; }
+    .savings-graph, .savings-body .savings-columns { font-size: 11px; }
+    .savings-row { font-size: 13px; }
+    .savings-math { font-size: 12px; padding: 10px; }
+  }
+`;
+
+const metrics = ["total_saving", "pv_saving", "shift_saving"];
+
+export function savingsDialog(hass, entry, language, initialMetric, el) {
+  const t = language.startsWith("de") ? de : en;
+  const date = new Intl.DateTimeFormat(language, {day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC"});
+  const shortMonth = new Intl.DateTimeFormat(language, {month: "short", timeZone: "UTC"});
+  const fullMonth = new Intl.DateTimeFormat(language, {month: "long", year: "numeric", timeZone: "UTC"});
+  const amount = new Intl.NumberFormat(language, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const axisNumber = new Intl.NumberFormat(language, {maximumFractionDigits: 2});
+  const percentage = new Intl.NumberFormat(language, {style: "percent", maximumFractionDigits: 1});
+  const money = value => Number.isFinite(value) ? amount.format(value) : "–";
+  const percent = value => percentage.format(value / 100);
+  let metric = initialMetric;
+
+  const dialog = el("dialog", null, "savings-dialog");
+  dialog.setAttribute("aria-labelledby", "savings-title");
+  const heading = el("div", null, "savings-head");
+  const title = el("h2", t.title);
+  title.id = "savings-title";
+  const close = el("button", "×");
+  close.type = "button";
+  close.setAttribute("aria-label", t.close);
+  close.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("click", event => {
+    if (event.target === dialog) dialog.close();
+  });
+  heading.append(title, close);
+  const body = el("div", null, "savings-body");
+  dialog.append(el("style", styles), heading, body);
+
+  function calculation(row) {
+    const box = el("div", null, "savings-math");
+    function line(label, value, operator = "") {
+      const line = el("div", null, operator === "=" ? "savings-line sum" : "savings-line");
+      let formatted = money(value);
+      if (operator === "=") label = "= " + label;
+      else if (operator && value) {
+        const subtract = (operator === "−") !== (value < 0);
+        formatted = (subtract ? "− " : "+ ") + money(Math.abs(value));
+      }
+      line.append(el("span", label), el("span", formatted));
+      box.append(line);
+    }
+    box.append(el("strong", t.formula + " · " + fullMonth.format(new Date(row.month + "-01"))));
+    if (row.reference != null) {
+      line(t.reference, row.reference);
+      line(t.net, row.reference_net, "−");
+      if (row.import_cost != null && row.feed_credit != null) {
+        box.append(el("small", t.costs + " " + money(row.import_cost) + " − " +
+          t.feed + " " + money(row.feed_credit), "savings-net"));
+      }
+      if (row.pv_shift) line(t.correction, row.pv_shift, "+");
+      line(t.pv_saving, row.pv_saving, "=");
+    }
+    if (row.shift_saving != null) line(t.shift, row.shift_saving, row.total_saving == null ? "" : "+");
+    if (row.total_saving != null) line(t.total_saving, row.total_saving, "=");
+    else if (row.comparable_saving != null) {
+      box.append(el("small", t.partial));
+      line(t.comparable, row.comparable_saving);
+    } else box.append(el("small", t.noReference));
+    const coverage = [t.coverage + " " + percent(row.coverage)];
+    if (row.reference_coverage != null) coverage.push(t.comparison + " " + percent(row.reference_coverage));
+    box.append(el("small", coverage.join(" · ")));
+    if (row.estimated_house) box.append(el("small", t.estimated));
+    if (row.reference != null) box.append(el("small", t.basis));
+    if (row.shift_saving != null) box.append(el("small", t.shiftInfo));
+    return box;
+  }
+
+  function monthRow(row, expanded) {
+    const details = el("details");
+    details.name = "savings-month";
+    details.open = expanded;
+    const summary = el("summary", null, "savings-row");
+    const at = new Date(row.month + "-01");
+    const label = [fullMonth.format(at)];
+    summary.append(el("span", shortMonth.format(at)));
+    for (const key of ["pv_saving", "shift_saving", "total_saving"]) {
+      summary.append(el("span", money(row[key])));
+      label.push(t[key] + " " + money(row[key]));
+    }
+    summary.setAttribute("aria-label", label.join(" · "));
+    details.append(summary, calculation(row));
+    return details;
+  }
+
+  function chart(months, rows) {
+    const values = months.map(row => row[metric]).filter(Number.isFinite);
+    if (!values.length) return el("p", metric === "shift_saving" ? t.noShift : t.missing, "savings-graph");
+    const graph = el("div", null, "savings-graph");
+    graph.setAttribute("role", "group");
+    graph.setAttribute("aria-label", t.chart + " · " + t[metric]);
+    const axis = el("div", null, "savings-axis");
+    const bars = el("div", null, "savings-bars");
+    graph.append(axis, bars);
+    // Keep zero on the scale, even when every comparable month was negative.
+    const max = Math.max(0, ...values);
+    const min = Math.min(0, ...values);
+    const target = Math.max(0.01, max / 3, -min / 3);
+    const scale = 10 ** Math.floor(Math.log10(target));
+    const step = Math.ceil(target / scale) * scale;
+    const top = Math.ceil(max / step);
+    const down = Math.ceil(-min / step);
+    const intervals = top + down || 1;
+    const position = value => 100 * (value / step + down) / intervals + "%";
+    for (let i = -down; i <= top; i++) {
+      const grid = el("div", null, i ? "savings-grid" : "savings-grid savings-zero");
+      const tick = el("span", axisNumber.format(i * step || 0));
+      grid.style.bottom = tick.style.bottom = position(i * step);
+      bars.append(grid);
+      axis.append(tick);
+    }
+    axis.style.width = Math.max(...[...axis.children].map(tick => tick.textContent.length)) + "ch";
+    for (const row of months) {
+      const value = row[metric];
+      const at = new Date(row.month + "-01");
+      const column = el("button");
+      column.type = "button";
+      column.title = fullMonth.format(at) + " · " + t[metric] + " · " + money(value) + " CHF";
+      column.setAttribute("aria-label", column.title);
+      const bar = el("span");
+      if (Number.isFinite(value)) {
+        bar.className = "savings-bar" + (value < 0 ? " negative" : value === 0 ? " zero" : "");
+        if (value < 0) bar.style.top = "calc(100% - " + position(0) + ")";
+        else bar.style.bottom = position(0);
+        if (value) bar.style.height = 100 * Math.abs(value) / step / intervals + "%";
+      } else {
+        bar.textContent = "–";
+        bar.style.bottom = position(0);
+      }
+      column.append(bar, el("span", shortMonth.format(at).slice(0, 3), "savings-label savings-long"),
+        el("span", row.month.slice(-2), "savings-label savings-short"));
+      const details = rows.get(row.month);
+      column.disabled = !details;
+      if (details) column.addEventListener("click", () => {
+        details.open = true;
+        details.querySelector("summary").focus({preventScroll: true});
+        details.scrollIntoView({block: "nearest"});
+      });
+      bars.append(column);
+    }
+    return graph;
+  }
+
+  function render(data) {
+    body.replaceChildren();
+    const dates = [];
+    if (data.legacy_archive) dates.push(t.unknownStart);
+    if (data.first_day) dates.push((data.legacy_archive ? t.available : t.start) + " " + date.format(new Date(data.first_day)));
+    dates.push(t.asOf + " " + date.format(new Date(data.as_of)));
+    body.append(el("p", dates.join(" · ")));
+    if (data.legacy_archive) body.append(el("small", t.legacy));
+    if (!data.months.length) {
+      body.append(el("p", t.empty));
+      return;
+    }
+    const tools = el("div", null, "savings-tools");
+    const tabs = el("div", null, "savings-tabs");
+    const year = el("select");
+    year.setAttribute("aria-label", t.year);
+    for (const value of new Set(data.months.map(row => row.month.slice(0, 4)))) {
+      year.append(el("option", value));
+    }
+    const plot = el("div");
+    const list = el("div");
+    const columns = el("div", null, "savings-row savings-columns");
+    for (const label of [t.month, t.pv_saving, t.shift_saving, t.total_saving]) columns.append(el("span", label));
+    tools.append(tabs, year);
+    body.append(tools, plot, el("h3", t.list), el("small", t.help), columns, list, el("small", t.rounding, "savings-footnote"));
+
+    let months;
+    const rows = new Map();
+    function redraw() {
+      for (const tab of tabs.children) tab.setAttribute("aria-pressed", String(tab.dataset.metric === metric));
+      plot.replaceChildren(chart(months, rows));
+    }
+    function showYear() {
+      const entries = data.months.filter(row => row.month.startsWith(year.value + "-"));
+      rows.clear();
+      for (const row of entries) rows.set(row.month, monthRow(row, entries.length === 1));
+      // Leave holes for missing months instead of joining unrelated measurements.
+      months = [];
+      const byMonth = new Map(entries.map(row => [row.month, row]));
+      for (let i = 1; i <= 12; i++) {
+        const month = year.value + "-" + String(i).padStart(2, "0");
+        if (month >= data.first_day.slice(0, 7) && month <= data.as_of.slice(0, 7)) {
+          months.push(byMonth.get(month) || {month});
+        }
+      }
+      list.replaceChildren(...months.slice().reverse().map(row => rows.get(row.month) ||
+        el("div", shortMonth.format(new Date(row.month + "-01")) + " · " + t.gap, "savings-gap")));
+      redraw();
+    }
+    for (const key of metrics) {
+      const tab = el("button", t[key]);
+      tab.type = "button";
+      tab.dataset.metric = key;
+      tab.addEventListener("click", () => {
+        metric = key;
+        redraw();
+      });
+      tabs.append(tab);
+    }
+    year.addEventListener("change", showYear);
+    showYear();
+  }
+
+  async function load() {
+    body.replaceChildren(el("p", t.loading));
+    try {
+      const data = await hass.callWS({type: "open_hems/savings", entry});
+      if (dialog.open) render(data);
+    } catch {
+      const retry = el("button", t.retry, "savings-retry");
+      retry.type = "button";
+      retry.addEventListener("click", load);
+      body.replaceChildren(el("p", t.error), retry);
+    }
+  }
+  load();
+  return dialog;
+}

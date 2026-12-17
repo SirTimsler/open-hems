@@ -65,6 +65,7 @@ const de = {
   energy: "Energiemessung",
   energyCosts: "Energiekosten & Ersparnis", costToday: "Heute", costMonth: "Monat", costYear: "Jahr",
   costNet: "Effektive Stromkosten", costImport: "Netzbezug", costExport: "Einspeisung", costFeed: "Vergütung",
+  monthlySavings: "Monatsauswertung",
   costPv: "PV & Batterie · geschätzt", costShift: "Open HEMS · geschätzt", costTotal: "Ersparnis gesamt · geschätzt",
   costCoverage: "Mit Messwerten und Preisen erfasst", costReferenceCoverage: "Abdeckung des PV-Vergleichs",
   costEstimatedHouse: "Hausverbrauch aus Leistung geschätzt",
@@ -239,6 +240,7 @@ const en = {
   energy: "Energy monitoring",
   energyCosts: "Energy costs & savings", costToday: "Today", costMonth: "Month", costYear: "Year",
   costNet: "Actual energy cost", costImport: "Grid import", costExport: "Export", costFeed: "Credit",
+  monthlySavings: "Monthly breakdown",
   costPv: "PV & battery · estimate", costShift: "Open HEMS · estimate", costTotal: "Total savings · estimate",
   costCoverage: "Covered by meters and prices", costReferenceCoverage: "PV comparison coverage",
   costEstimatedHouse: "Household energy estimated from power",
@@ -368,7 +370,10 @@ function frontendAsset(path) {
   return asset.href;
 }
 
-const {supplyCard} = await import(frontendAsset("island.js"));
+const [{supplyCard}, {savingsDialog}] = await Promise.all([
+  import(frontendAsset("island.js")),
+  import(frontendAsset("savings.js")),
+]);
 const template = document.createElement("template");
 template.innerHTML = `
   <style>
@@ -570,6 +575,30 @@ template.innerHTML = `
     }
     small { color: var(--hems-muted); }
     .metric small { font-size: 12px; font-weight: 550; }
+    .open-savings {
+      display: block;
+      margin-top: 6px;
+      padding: 0;
+      border: 0;
+      font: inherit;
+      font-size: 12px;
+      color: var(--hems-ink);
+      text-align: start;
+      background: transparent;
+      cursor: pointer;
+      text-decoration: underline;
+      text-decoration-color: var(--hems-primary);
+      text-underline-offset: 3px;
+    }
+    .open-savings::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: var(--hems-radius);
+    }
+    .open-savings:hover::after, .open-savings:focus-visible::after {
+      outline: 2px solid var(--hems-focus);
+    }
     .metric-detail { display: block; margin-top: 4px; overflow-wrap: anywhere; }
     .active-rules { margin-top: 12px; padding: 12px; }
     .active-rules h2 { margin: 0 0 6px; }
@@ -756,6 +785,7 @@ class OpenHemsOverview extends HTMLElement {
     clearInterval(this.timer);
     this.timer = undefined;
     this.infoDialog.close();
+    this.savings?.close();
   }
 
   start() {
@@ -859,6 +889,28 @@ class OpenHemsOverview extends HTMLElement {
     node.append(element("small", this.strings[key]), element("strong", value));
     if (detail) node.append(element("small", detail, "metric-detail"));
     return this.withInfo(node, entry, key);
+  }
+
+  savingsMetric(entry, key, value, metric) {
+    const card = this.metric(entry, key, value);
+    const button = element("button", this.strings.monthlySavings + " ›", "open-savings");
+    button.type = "button";
+    button.dataset.focusKey = JSON.stringify([entry, "savings", key]);
+    button.setAttribute("aria-haspopup", "dialog");
+    button.setAttribute("aria-label", [this.strings.monthlySavings, this.strings[key], value].join(" · "));
+    button.addEventListener("click", () => {
+      const dialog = savingsDialog(this._hass, entry, this.language, metric, element);
+      this.savings = dialog;
+      dialog.addEventListener("close", () => {
+        dialog.remove();
+        this.savings = undefined;
+        this.restoreFocus(button.dataset.focusKey);
+      }, {once: true});
+      this.shadowRoot.append(dialog);
+      dialog.showModal();
+    });
+    card.append(button);
+    return card;
   }
 
   restoreFocus(key) {
@@ -1056,9 +1108,9 @@ class OpenHemsOverview extends HTMLElement {
     const metrics = element("div", null, "metrics");
     metrics.append(
       this.metric(entry, "costNet", money(period.cost)),
-      this.metric(entry, "costPv", money(period.pv_saving)),
-      this.metric(entry, "costShift", money(period.shift_saving)),
-      this.metric(entry, "costTotal", money(period.total_saving)),
+      this.savingsMetric(entry, "costPv", money(period.pv_saving), "pv_saving"),
+      this.savingsMetric(entry, "costShift", money(period.shift_saving), "shift_saving"),
+      this.savingsMetric(entry, "costTotal", money(period.total_saving), "total_saving"),
     );
     card.append(metrics);
     if (period.imported != null) {

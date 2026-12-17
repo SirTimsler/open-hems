@@ -40,7 +40,7 @@ from .readings import pv_sources
 from .solar_forecast import FORECAST_SOLAR, SolarForecast, forecast_entries
 from .tariff_source import async_fetch_prices
 from .vse_source import async_catalog
-from .vse_tariffs import Book, TariffError
+from .vse_tariffs import ZONE, Book, TariffError
 from .workspace import (
     CALCULATION_UNITS,
     PHASE_WARNING,
@@ -77,6 +77,7 @@ _BATTERY_CONTROL_SETTINGS = {
 def async_register_settings(hass: HomeAssistant) -> None:
     hass.data[_SAVE_LOCK] = Lock()
     for handler in (
+        websocket_savings,
         websocket_supply_response,
         websocket_get,
         websocket_save,
@@ -100,6 +101,22 @@ def _coordinator(
             msg["id"], "not_found", "Open HEMS ist für diesen Eintrag nicht aktiv."
         )
     return coordinator
+
+
+@websocket_api.websocket_command(
+    {"type": "open_hems/savings", vol.Required("entry"): str}
+)
+@websocket_api.require_admin
+@callback
+def websocket_savings(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Send the monthly history only when the savings dialog is opened."""
+    if coordinator := _coordinator(hass, connection, msg):
+        zone = ZONE if coordinator.load.vse else dt_util.DEFAULT_TIME_ZONE
+        connection.send_result(
+            msg["id"], coordinator.energy_costs.savings_details(dt_util.utcnow(), zone)
+        )
 
 
 @websocket_api.websocket_command(
