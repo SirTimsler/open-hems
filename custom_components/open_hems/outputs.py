@@ -17,6 +17,22 @@ from .workspace import WORKSPACE
 _CLAIMS = f"{DOMAIN}_output_owners"
 
 
+def dispatch_loads(config: Mapping[str, Any]) -> list[dict]:
+    """Only explicit references of an enabled cycle can own PV actuators."""
+    cycle = config.get("battery_cycle", {})
+    if not cycle.get("enabled"):
+        return []
+    refs = {item["load"] for item in cycle.get("dispatch", {}).get("loads", ())}
+    return [
+        row
+        for row in config.get("loads", ())
+        if row["id"] in refs
+        and row.get("enabled")
+        and row["mode"] == "pv"
+        and row.get("control", "profile") != "profile"
+    ]
+
+
 def controlled_outputs(hass: HomeAssistant, options: Mapping[str, Any]) -> set[str]:
     """Collect command targets, including stop actions, never read-only mappings."""
     config = options.get(WORKSPACE, {})
@@ -27,8 +43,10 @@ def controlled_outputs(hass: HomeAssistant, options: Mapping[str, Any]) -> set[s
         wallbox = options.get(WALLBOX, {})
         if wallbox.get("enable_switch"):
             targets.update((wallbox["enable_switch"], wallbox.get("current_number")))
+        for row in dispatch_loads(config):
+            targets.update((row.get("switch"), row.get("output")))
         for load in config.get("loads", ()):
-            if not load["enabled"]:
+            if not load["enabled"] or load["mode"] == "pv":
                 continue
             targets.add(load["switch"])
             if load["mode"] == "symmetric":

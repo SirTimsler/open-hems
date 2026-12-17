@@ -230,7 +230,10 @@ class OpenHemsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 try:
                     validate_battery_sources(cycle, core)
                     validate_cost_source(costs, core)
-                    if workspace.get("island", {}).get("mode", "off") != "off":
+                    if (
+                        cycle.get("dispatch")
+                        or workspace.get("island", {}).get("mode", "off") != "off"
+                    ):
                         validate_workspace(workspace, entry.options, core=core)
                 except vol.Invalid as error:
                     errors["base"] = error.error_type or "workspace"

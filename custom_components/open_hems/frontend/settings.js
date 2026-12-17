@@ -1,4 +1,7 @@
 const moduleUrl = new URL(import.meta.url);
+const pvUrl = new URL("pv-dispatch.js", moduleUrl);
+pvUrl.search = moduleUrl.search;
+const {pvButton, pvLoadCard, pvRule, pvSummary} = await import(pvUrl.href);
 const islandUrl = new URL("island.js",moduleUrl);
 islandUrl.search=moduleUrl.search;
 const {islandSettings,notificationSettings}=await import(islandUrl.href);
@@ -1029,7 +1032,7 @@ export class OpenHemsSettings extends HTMLElement {
       ...this.work.forecasts.flatMap(row => [row.power, row.today, row.remaining, row.tomorrow]), ...phases.map(phase => grid[phase]),
       ...Object.values(this.work.voltage), this.work.frequency, tariff.price_source,
       ...phases.map(phase => wallbox["ev_" + phase]),
-      ...this.work.loads.flatMap(load => load.phases.map(row => row.current)),
+      ...this.work.loads.flatMap(load => [load.power, ...load.phases.map(row => row.current)]),
       ...(this.work.formulas || []).flatMap(formula => formula.tokens.map(token => token.entity)),
       ...Object.values(options.inverter || {}), ...Object.values(options.battery || {}), ...Object.values(options.heating || {}),
       ...[...this.work.rules, ...this.work.device_rules, ...this.work.battery_rules].flatMap(rule => rule.conditions.map(condition => condition.entity)),
@@ -1041,7 +1044,7 @@ export class OpenHemsSettings extends HTMLElement {
       this.work.battery_cycle.mode_entity, this.work.battery_cycle.grid_charge_switch,
       wallbox.enable_switch, wallbox.current_number, ...(grid.shed_switches || []),
       ...(tariff.switches || []), ...this.work.loads.flatMap(load =>
-        [load.switch, load.common_output, ...load.phases.map(row => row.output)])].filter(Boolean))];
+        [load.switch, load.output, load.common_output, ...load.phases.map(row => row.output)])].filter(Boolean))];
   }
 
   forecasts() {
@@ -1078,6 +1081,7 @@ export class OpenHemsSettings extends HTMLElement {
 
   loads() {
     const cards = this.work.loads.map(load => {
+      if (load.mode === "pv") return pvLoadCard(this, load);
       const boxes = [this.fields(
         this.field("Name der Last", load, "name"), this.field("Gruppe", load, "group", this.optionsForGroups()),
         this.field("Last aktiv steuern", load, "enabled", "checkbox"),
@@ -1139,6 +1143,7 @@ export class OpenHemsSettings extends HTMLElement {
     return [
       el("p", "Wähle Ein/Aus, einen gemeinsamen Strom-Sollwert oder unabhängige Sollwerte je Aussenleiter. Aktiviere die Laststeuerung, sobald Messpunkte und Ausgänge korrekt zugeordnet sind."),
       ...cards,
+      ...(this.config.pv_dispatch_supported ? [pvButton(this)] : []),
       this.button("Last hinzufügen", () => this.add(this.work.loads, {name: "", mode: "switch", phases: []})),
       this.advanced("Bestehenden Wallbox-Regler konfigurieren",
         this.fields(
@@ -1166,6 +1171,9 @@ export class OpenHemsSettings extends HTMLElement {
     return [
       el("p", "Ziehe Regeln am Griff nach oben oder unten. Weiter oben hat eine Regel Vorrang. Die Pfeile verschieben sie um eine Position."),
       list,
+      ...(!this.work.battery_cycle.enabled && this.work.loads.some(load => load.mode === "pv")
+        ? [this.button((this.hass.language || "de").startsWith("de") ? "Batteriezyklus für PV-Verteilung einrichten" : "Set up battery cycle for PV allocation",
+          () => { this.active = "battery"; this.render(); })] : []),
       this.box("Regel hinzufügen",
         this.field("Aktion der neuen Regel", choice, "kind", ruleTypes),
         this.button("Regel hinzufügen", () => this.addRule(choice.kind))),
@@ -1249,6 +1257,7 @@ export class OpenHemsSettings extends HTMLElement {
     return [...rows].sort((a, b) => b.priority - a.priority).map(row => {
       const preview = el("div");
       preview.append(el("p", row.name + " · " + (states[row.action] || row.action) + " · " + (reasons[row.reason] || row.reason)));
+      if (row.dispatch) preview.append(el("p", pvSummary(row.dispatch, this.hass.language, reasons)));
       const targets = Object.entries(row.targets || {});
       if (targets.length) preview.append(el("small", targets.map(([phase, amps]) => phase.toUpperCase() + " " + amps + " A").join(" · ")));
       if (row.overridden_by) preview.append(el("small", row.overridden_by));
@@ -1325,7 +1334,8 @@ export class OpenHemsSettings extends HTMLElement {
       if (!details.open || body.childNodes.length) return;
       if (automatic) {
         const mode = batteryModes.find(([key]) => key === this.afterUpperSocMode(rule))[1];
-        body.append(el("p", `Laden bis ${rule.upper_soc ?? 80} % · Danach ${mode} · Neuer Ladezyklus bei ${rule.lower_soc ?? 35} %`));
+        if (this.config.pv_dispatch_supported) body.append(pvRule(this, rule));
+        if (!rule.dispatch) body.append(el("p", `Laden bis ${rule.upper_soc ?? 80} % · Danach ${mode} · Neuer Ladezyklus bei ${rule.lower_soc ?? 35} %`));
         return;
       }
       body.append(this.fields(
@@ -1454,7 +1464,7 @@ export class OpenHemsSettings extends HTMLElement {
     }
     const conditions = this.conditionsEditor(rule);
     if (bucket === "rules") {
-      const targets = [["", "Last auswählen"], ...this.work.loads.map(load => [load.id, load.name])];
+      const targets = [["", "Last auswählen"], ...this.work.loads.filter(load => load.mode !== "pv").map(load => [load.id, load.name])];
       if (this.config.options.wallbox.enable_switch && this.config.wallbox_rule_target) {
         targets.push([this.config.wallbox_rule_target, "Ladestation"]);
       }
@@ -1757,6 +1767,9 @@ export class OpenHemsSettings extends HTMLElement {
           {default: this.afterUpperSocMode(cycle), render: true}),
         el("p", hints[this.afterUpperSocMode(cycle)]),
       ] : [])),
+      ...(this.config.pv_dispatch_supported ? [el("p", (this.hass.language || "de").startsWith("de")
+        ? "Unter Regeln im Batteriezyklus kannst du PV-Verbraucher zuordnen und die Ladeprognose einstellen."
+        : "Use the battery cycle under Rules to select PV loads and configure the charge forecast.")] : []),
       this.box("PV-Freigabe",
         this.field("Zusätzliche PV-Freigabe", cycle, "pv_release", [["thresholds", "Nach PV-Schwellen"], ["none", "Ohne zusätzliche Freigabe"]], {default: "thresholds", render: true}),
         ...(thresholds ? [this.fields(
@@ -2011,7 +2024,7 @@ export class OpenHemsSettings extends HTMLElement {
       ),
       this.box("Übliche Startzeiten",
         el("p", "Ordne einer gesteuerten Last ihren eigenen Energiezähler und die übliche Startzeit zu. Dadurch lässt sich der tatsächliche Start mit der üblichen Zeit desselben Tages vergleichen."),
-        ...this.work.loads.map(load => this.box(load.name || "Last", this.fields(
+        ...this.work.loads.filter(load => load.mode !== "pv").map(load => this.box(load.name || "Last", this.fields(
           this.field("Energiezähler der Last (optional)", load, "cost_energy", "entity"),
           this.field("Übliche Startzeit (optional)", load, "cost_reference_time", "time"),
         ))),

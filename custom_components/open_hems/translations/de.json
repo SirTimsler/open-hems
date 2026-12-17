@@ -32,7 +32,7 @@
     "error": {
       "workspace": "Prüfe die Zuordnung der Netz- und Ersatzmessungen unter Open HEMS → Konfiguration.",
       "battery_soc": "Der aktive Batteriezyklus braucht einen Ladezustand.",
-      "battery_power": "Für die PV-Freigabe braucht die Batterie die PV-Leistung, für die Überschussschwelle zusätzlich Netz- und Batterieleistung.",
+      "battery_power": "Für die PV-Freigabe braucht die Batterie die PV-Leistung. Für die Überschussschwelle und die PV-Verteilung sind auch Netz- und Batterieleistung erforderlich.",
       "cost_grid": "Die aktive Kostenerfassung benötigt die Netzleistung.",
       "duplicate_pv_source": "Jede PV-Entität darf nur einmal gewählt werden.",
       "invalid_pv_unit": "Wähle Leistungssensoren in Watt oder Kilowatt."

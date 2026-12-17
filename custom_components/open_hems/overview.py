@@ -70,6 +70,7 @@ async def async_setup_overview(hass: HomeAssistant) -> None:
                 "island.js",
                 "savings.js",
                 "settings.js",
+                "pv-dispatch.js",
                 "entity-search.js",
                 "vse-view.js",
             )
@@ -86,7 +87,7 @@ async def async_show_overview(hass: HomeAssistant, version: str) -> None:
         hass,
         frontend_url_path=_PANEL_PATH,
         webcomponent_name="open-hems-overview",
-        module_url=f"{_MODULE_PATH}?v={version}-savings1",
+        module_url=f"{_MODULE_PATH}?v={version}-pv1",
         sidebar_title="Open HEMS",
         sidebar_icon="mdi:home-lightning-bolt-outline",
         require_admin=True,
@@ -458,7 +459,7 @@ def overview_snapshot(
         point(
             "loads",
             "enable",
-            item["switch"],
+            item.get("switch"),
             age=None,
             binary=True,
             actuator=True,
@@ -467,6 +468,24 @@ def overview_snapshot(
             load_id=item["id"],
         )
         point("loads", "request", item.get("request"), age=None, load_group=group)
+        if item["mode"] == "pv":
+            point(
+                "loads",
+                "power",
+                item.get("power"),
+                units=POWER_TO_WATTS,
+                load_group=group,
+            )
+            point(
+                "loads",
+                "setpoint",
+                item.get("output"),
+                age=None,
+                actuator=True,
+                load_name=item["name"],
+                load_group=group,
+                load_id=item["id"],
+            )
         if item["mode"] == "symmetric":
             point(
                 "loads",
@@ -532,6 +551,7 @@ def overview_snapshot(
                 "status": cycle.status or "battery_applying",
                 "command_status": cycle.command_status,
                 "rule_name": cycle.mode_rule,
+                "dispatch": load.pv_dispatch.status,
                 "cycle_selected": cycle.enabled
                 and cycle.status is not None
                 and not cycle.mode_rule,
@@ -762,6 +782,11 @@ def overview_snapshot(
                     )
                     for key, row in load.backup.loads.items()
                 )
+            ]
+            + [
+                row["name"]
+                for row in load.pv_dispatch.loads
+                if row["id"] in load.pv_dispatch.pending_off
             ]
             if supply.paused
             else [],

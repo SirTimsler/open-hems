@@ -45,6 +45,7 @@ from .load_management import (
 from .managed_loads import SAMPLE_SKEW, LoadPlan, ManagedLoads
 from .notifications import Notifications
 from .outputs import claim_command_target
+from .pv_dispatch import PVDispatch
 from .readings import input_state, number, reading
 from .tariff_source import TariffSource
 from .vse_source import VseSource
@@ -150,6 +151,7 @@ class LoadController:
             hass, self.workspace.get("island", {}), entry.data, self.phases
         )
         self.notifications = Notifications(self, entry)
+        self.pv_dispatch = PVDispatch(self)
         self.backup = IslandLoads(self)
 
     def _read_currents(self, now: datetime) -> tuple[dict[str, float], datetime | None]:
@@ -317,7 +319,8 @@ class LoadController:
                 ):
                     return False
             elif not (
-                service == "turn_off" and entity_id in self.backup.switches
+                (service == "turn_off" and entity_id in self.backup.switches)
+                or self.pv_dispatch.safe_command(entity_id, service, data.get("value"))
             ) and not self.supply.permits(now):
                 return False
         domain = entity_id.split(".", 1)[0]
@@ -515,7 +518,10 @@ class LoadController:
                     )
                     self._alert = None
                 if self.hass.is_running:
-                    await self.backup.update(now)
+                    await gather(
+                        self.backup.update(now),
+                        self.pv_dispatch.stop(now, "island_paused"),
+                    )
                     self.notifications.rules(now)
                 return {
                     "service_max_current": None,
@@ -636,6 +642,9 @@ class LoadController:
                         grid_block=grid_block,
                         reserved=device_targets(self.hass, self.battery_cycle.outputs),
                     )
+                await self.pv_dispatch.update(
+                    decision_time, device_block_priority, grid_block
+                )
 
             if self.hass.is_running:
                 self.notifications.rules(now)
@@ -753,7 +762,9 @@ class LoadController:
         price, window = self._evaluate_tariff(slots, tariff, now, local)
         return price, window, self._weekly_tariff_level(config, price)
 
-    def preview(self, config: dict, options: dict, now: datetime) -> list[dict]:
+    def preview(
+        self, config: dict, options: dict, now: datetime, *, core: dict | None = None
+    ) -> list[dict]:
         """Calculate rule intent using current inputs without issuing commands."""
         local = dt_util.as_local(now)
         config = with_input_polarities(config)
@@ -791,6 +802,8 @@ class LoadController:
                 if result.increase:
                     can_increase = False
         for load in config["loads"]:
+            if load["mode"] == "pv":
+                continue
             if load["id"] in evaluations:
                 decision, result = evaluations[load["id"]]
             else:
@@ -875,6 +888,19 @@ class LoadController:
                     "overridden_by": mode_rule,
                 }
             )
+            if cycle.get("dispatch"):
+                reason = plan[-1]["reason"]
+                preview = self.pv_dispatch.plan(
+                    config,
+                    grid,
+                    core if core is not None else self._entry.data,
+                    now,
+                    amps,
+                    block=None if reason == "battery_cycle_selected" else reason,
+                    can_increase=can_increase,
+                    preview=True,
+                )
+                plan[-1]["dispatch"] = preview.summary()
         profiles = {
             profile["id"]: profile for profile in cycle.get("discharge_profiles", ())
         }
@@ -924,6 +950,7 @@ class LoadController:
             for item in plan:
                 item.update(action="blocked", reason="island_paused")
                 item.pop("targets", None)
+                item.pop("dispatch", None)
         return plan
 
     async def async_close(self) -> None:
@@ -949,7 +976,10 @@ class LoadController:
                 targets = [load["switch"] for load in self.managed.active]
                 if self.ev_switch:
                     targets.append(self.ev_switch)
-                await self._switch_group(targets, enable=False)
+                await gather(
+                    self._switch_group(targets, enable=False),
+                    self.pv_dispatch.stop(dt_util.utcnow(), "load_disabled"),
+                )
             await self.device_rules.close()
             await self.battery_cycle.close()
             persistent_notification.async_dismiss(self.hass, self._notification_id)

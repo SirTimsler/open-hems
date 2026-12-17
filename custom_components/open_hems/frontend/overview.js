@@ -370,9 +370,10 @@ function frontendAsset(path) {
   return asset.href;
 }
 
-const [{supplyCard}, {savingsDialog}] = await Promise.all([
+const [{supplyCard}, {savingsDialog}, {pvSummary}] = await Promise.all([
   import(frontendAsset("island.js")),
   import(frontendAsset("savings.js")),
+  import(frontendAsset("pv-dispatch.js")),
 ]);
 const template = document.createElement("template");
 template.innerHTML = `
@@ -1332,6 +1333,7 @@ class OpenHemsOverview extends HTMLElement {
       }
       const status = element("td");
       status.append(element("span", t[row.status], errors.has(row.status) ? "warning" : "quiet"));
+      if (row.dispatch) status.append(element("small", pvSummary(row.dispatch, this.language, t)));
       if (row.detail) status.append(element("small", row.detail));
       if (row.command_status) {
         status.append(element("span", t[row.command_status], errors.has(row.command_status) ? "warning" : "quiet"));

@@ -32,7 +32,7 @@
     "error": {
       "workspace": "Check grid and backup measurements in Open HEMS → Configuration.",
       "battery_soc": "The active battery cycle requires a state of charge sensor.",
-      "battery_power": "The battery requires PV power for solar control. The surplus threshold also requires grid and battery power.",
+      "battery_power": "Solar control requires PV power. Both the surplus threshold and PV load allocation also require grid and battery power.",
       "cost_grid": "Active energy cost tracking requires grid power.",
       "duplicate_pv_source": "Each PV entity can only be selected once.",
       "invalid_pv_unit": "Select power sensors in watts or kilowatts."

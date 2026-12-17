@@ -113,12 +113,18 @@ class EnergyReadings(NamedTuple):
     soc: float | None
 
 
-def energy_readings(hass: HomeAssistant, config, now: datetime) -> EnergyReadings:
+def energy_readings(
+    hass: HomeAssistant, config, now: datetime, power_age: timedelta = MAX_SAMPLE_AGE
+) -> EnergyReadings:
     """Read PV, signed powers in watts and battery state of charge in percent."""
-    grid = number(reading(hass, config.get(CONF_GRID_POWER), now), POWER_TO_WATTS)
-    battery = number(reading(hass, config.get(CONF_BATTERY_POWER), now), POWER_TO_WATTS)
+    grid = number(
+        reading(hass, config.get(CONF_GRID_POWER), now, power_age), POWER_TO_WATTS
+    )
+    battery = number(
+        reading(hass, config.get(CONF_BATTERY_POWER), now, power_age), POWER_TO_WATTS
+    )
     return EnergyReadings(
-        pv_power(hass, config, now),
+        pv_power(hass, config, now, power_age),
         -grid if grid is not None and not config.get(CONF_GRID_SIGN, True) else grid,
         -battery
         if battery is not None and not config.get(CONF_BATTERY_SIGN, True)

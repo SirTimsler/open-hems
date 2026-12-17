@@ -139,9 +139,15 @@ class OpenHemsCoordinator(
     ) -> dict[str, float | str | datetime | bool | None]:
         config = self.entry.data
         self._control_started = True
-        load_data = await self.load.async_update(dt_util.utcnow())
         now = dt_util.utcnow()
         forecast = self.forecast.update(now, self.entry)
+        dispatch = self.load.pv_dispatch
+        dispatch.forecast = forecast
+        dispatch.hourly = self.forecast.hourly
+        dispatch.updated = self.forecast.hourly_updated_at
+        dispatch.base = self.baseload.value
+        load_data = await self.load.async_update(now)
+        now = dt_util.utcnow()
         supply = self.load.supply
         pv, grid, battery, soc = supply.readings(now)
 

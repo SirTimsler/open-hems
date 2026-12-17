@@ -3013,6 +3013,224 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
         return self.hass.data[DOMAIN][entry.entry_id]
 
+    async def test_pv_dispatch_meter_feedback_handover_and_island_stop(self):
+        entry = await self.add_open_hems()
+        draft = _snapshot(entry, self.hass)
+        self.assertTrue(draft["pv_dispatch_supported"])
+        draft["data"]["battery_soc_entity"] = "sensor.soc"
+        draft["options"].update(
+            grid_limits={"import_positive": True, "l1": "sensor.mains"},
+            workspace={
+                "loads": [
+                    {
+                        "id": "boiler",
+                        "name": "Boiler",
+                        "mode": "pv",
+                        "control": "feed_in",
+                        "power": "sensor.heat",
+                        "output": "number.feed",
+                        "enabled": True,
+                        "min_power_w": 750,
+                        "max_power_w": 3000,
+                        "step_w": 750,
+                        "phases": [{"phase": "l1", "maximum": 14}],
+                    },
+                    {
+                        "id": "ev",
+                        "name": "Auto",
+                        "mode": "pv",
+                        "control": "amps",
+                        "power": "sensor.ev",
+                        "request": "binary_sensor.plugged",
+                        "output": "number.amps",
+                        "enabled": True,
+                        "min_power_w": 1380,
+                        "max_power_w": 3680,
+                        "step_w": 230,
+                        "phases": [{"phase": "l1", "maximum": 16}],
+                    },
+                    {
+                        "id": "suggestion",
+                        "name": "Nur Planung",
+                        "mode": "pv",
+                        "min_power_w": 2000,
+                    },
+                ],
+                "battery_cycle": {
+                    "enabled": True,
+                    "mode_entity": "select.mode",
+                    "grid_charge_switch": "switch.grid_charge",
+                    "pv_release": "none",
+                    "upper_soc": 80,
+                    "lower_soc": 78,
+                    "after_upper_soc_mode": "automatic",
+                    "dispatch": {
+                        "capacity_kwh": 15.79,
+                        "charge_w": 5000,
+                        "loads": [
+                            {"load": "boiler"},
+                            {"load": "ev"},
+                            {"load": "suggestion"},
+                        ],
+                    },
+                },
+            },
+        )
+        selector = {"options": ["hold", "charge_only", "automatic", "discharge_only"]}
+        states = self.hass.states
+        states.async_set("select.mode", "charge_only", selector)
+        states.async_set("switch.grid_charge", "off")
+        states.async_set("binary_sensor.plugged", "off")
+        attrs = {
+            "number.feed": {
+                "min": -30000,
+                "max": 30000,
+                "step": 1,
+                "unit_of_measurement": "W",
+            },
+            "number.amps": {"min": 0, "max": 16, "step": 1, "unit_of_measurement": "A"},
+        }
+        states.async_set("number.feed", 3000, attrs["number.feed"])
+        states.async_set("number.amps", 0, attrs["number.amps"])
+        calls = []
+        at = dt_util.utcnow()
+
+        @callback
+        def write(call):
+            entity = call.data["entity_id"]
+            value = call.data["value"]
+            calls.append((entity, value))
+            states.async_set(entity, value, attrs[entity], timestamp=at.timestamp())
+
+        @callback
+        def select(call):
+            states.async_set(
+                "select.mode", call.data["option"], selector, timestamp=at.timestamp()
+            )
+
+        self.hass.services.async_register("number", "set_value", write)
+        self.hass.services.async_register("select", "select_option", select)
+        connection = MagicMock()
+        await unwrap(websocket_save)(
+            self.hass,
+            connection,
+            {
+                "entry": entry.entry_id,
+                "revision": draft["revision"],
+                "configuration": draft,
+                "confirmations": [],
+                "id": 1,
+            },
+        )
+        connection.send_error.assert_not_called()
+        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        control = coordinator.load
+        dispatch = control.pv_dispatch
+        self.assertEqual(len(dispatch.loads), 2)
+        self.assertEqual(control.managed.active, [])
+        self.assertNotIn("switch", _snapshot(entry)["options"]["workspace"]["loads"][0])
+        start = dt_util.utcnow()
+
+        async def tick(
+            seconds, *, soc=80, battery=2000, export=0, heat=0, ev=0, mains=1
+        ):
+            nonlocal at
+            at = start + timedelta(seconds=seconds)
+            # The fixture has inverted grid and battery sensors.
+            for entity, value, unit in (
+                ("test_pv", 4000, "W"),
+                ("test_battery", battery, "W"),
+                ("test_grid", export, "W"),
+                ("soc", soc, "%"),
+                ("heat", heat, "W"),
+                ("ev", ev, "W"),
+                ("mains", mains, "A"),
+            ):
+                states.async_set(
+                    "sensor." + entity,
+                    value,
+                    {"unit_of_measurement": unit},
+                    timestamp=at.timestamp(),
+                )
+            with patch.object(dt_util, "utcnow", return_value=at):
+                await control.async_update(at)
+                if control.battery_cycle._task:
+                    await control.battery_cycle._task
+
+        with patch.object(
+            HomeAssistant, "is_running", new_callable=PropertyMock, return_value=True
+        ):
+            await tick(0, soc=44)
+            self.assertEqual(dispatch.status["reason"], "pv_charging")
+            self.assertAlmostEqual(dispatch.status["needed_kwh"], 5.98)
+            self.assertFalse(calls)
+            await tick(5)
+            self.assertEqual(dispatch.status["reason"], "pv_waiting_mode")
+            self.assertFalse(calls)
+            await tick(10)
+            self.assertEqual(calls, [("number.feed", -2000)])
+            # The heater already consumes 1500 W. Only report the residual.
+            await tick(15, heat=1500, battery=500)
+            self.assertEqual(calls[-1], ("number.feed", -500))
+            self.assertEqual(dispatch.status["watts"], 1500)
+            await tick(20, heat=1500, battery=0, export=500, soc=100)
+            self.assertEqual(dispatch.status["signal"], -500)
+            before = calls.copy()
+            with patch.object(dt_util, "utcnow", return_value=at):
+                rows = control.preview(entry.options["workspace"], entry.options, at)
+                self.assertEqual(rows[0]["dispatch"]["signal"], -500)
+                self.assertEqual(calls, before)
+                self.assertIn("dispatch", str(overview_snapshot(coordinator, at)))
+            states.async_set("binary_sensor.plugged", "on", timestamp=at.timestamp())
+            await tick(30, heat=1500, battery=500)
+            self.assertEqual(dispatch.status["reason"], "pv_handover")
+            self.assertEqual(calls[-1], ("number.feed", 3000))
+            await tick(35)
+            self.assertNotIn(("number.amps", 8), calls)
+            await tick(55)
+            self.assertEqual(calls[-1], ("number.amps", 8))
+            await tick(60, ev=1840, battery=160, mains=27)
+            self.assertEqual(calls[-1], ("number.amps", 0))
+            await tick(65)
+            await tick(85, battery=500)
+            self.assertEqual(dispatch.status["reason"], "pv_insufficient")
+            await tick(90)
+            self.assertEqual(calls[-1], ("number.amps", 8))
+            await tick(95, battery="unknown")
+            self.assertEqual(calls[-1], ("number.amps", 0))
+            await tick(100)
+            states.async_set("binary_sensor.plugged", "off", timestamp=at.timestamp())
+            await tick(120)
+            self.assertEqual(calls[-1], ("number.feed", -2000))
+            await tick(125, battery=0, export=-200, heat=1500)
+            self.assertEqual(dispatch.status["reason"], "pv_import")
+            self.assertEqual(calls[-1], ("number.feed", 3000))
+            await tick(130)
+            await tick(150)
+            await tick(155)
+            await tick(340)
+            self.assertIn("boiler", dispatch.retry_after)
+            self.assertEqual(calls[-1], ("number.feed", 3000))
+            states.async_set("binary_sensor.plugged", "on", timestamp=at.timestamp())
+            await tick(360)
+            self.assertEqual(calls[-1], ("number.amps", 8))
+            await tick(365, battery=-100)
+            self.assertEqual(dispatch.status["reason"], "pv_import")
+            self.assertEqual(calls[-1], ("number.amps", 0))
+            states.async_set("binary_sensor.plugged", "off", timestamp=at.timestamp())
+            await tick(650)
+            self.assertEqual(calls[-1], ("number.feed", -2000))
+            control.supply.active = True
+            control.supply.state = "uncertain"
+            with patch.object(control.supply, "update"):
+                await tick(655)
+            self.assertEqual(calls[-1], ("number.feed", 3000))
+            self.assertFalse(
+                await control._command("number.feed", "set_value", value=-1000)
+            )
+            self.assertEqual(dispatch.status["reason"], "island_paused")
+        self.assertTrue(await self.hass.config_entries.async_unload(entry.entry_id))
+
     async def test_island_controls_requests_and_solar_runtime(self):
         self.set_measurements()
         entry = await self.add_open_hems()
