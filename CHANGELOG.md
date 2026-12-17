@@ -2,8 +2,8 @@
 
 ## Noch nicht veröffentlicht
 
-- Optionale Inselerkennung mit Hausfrequenz, Ersatzmessungen und eigener Anzeige ergänzen. Tarifsteuerung und Netzabrechnung während der Insel pausieren.
-- Grundlast über Leistungsspitzen hinweg interpolieren und die Akkurestlaufzeit mit der PV-Prognose für heute und morgen berechnen.
+- Optionale Inselerkennung mit Hausfrequenz, Ersatzmessungen und eigener Anzeige ergänzen. Tarifregeln im Inselbetrieb aussetzen und die Ersparnis für den versorgten Hausverbrauch zum gültigen Bezugspreis weiterberechnen.
+- Grundlast über Leistungsspitzen hinweg interpolieren und die Restlaufzeit bei Grundlast und aktueller Last jeweils mit PV-Prognose anzeigen. Den separaten Vergleich ohne PV entfernen.
 - Gesteuerte Verbraucher bei unklarer Versorgung und Inselbetrieb ausschalten. Neue Bedarfe einzeln freigeben und Benachrichtigungen für Regeln konfigurieren.
 
 - Zeitversatz pro Ladephase prüfen, Ausgänge je Installation reservieren und die stündliche PV-Prognose im Hintergrund abrufen.

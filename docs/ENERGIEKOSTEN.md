@@ -18,6 +18,14 @@ Open HEMS verwendet bei Energiezählern die Meldezeit in Home Assistant. Ein ern
 
 Für Bezug und Einspeisung zählt jeweils der Preis der geflossenen Energie. Bei reinem Bezug reicht der Bezugspreis für die effektiven Kosten. Fehlt er, bleibt der Betrag ohne andere bewertbare Energie unverfügbar. Ein expliziter Tarif von 0 CHF/kWh ist gültig. Bei teilweise bewertbarer Energie zeigt die Kachel den Teilbetrag und den fehlenden Tarif. Ein Vergleich mit reinem Netzbezug erfordert zusätzlich einen gültigen Bezugspreis.
 
+## Ersparnis im Inselbetrieb
+
+Im [bestätigten Inselbetrieb](INSELBETRIEB.md) berechnet Open HEMS den vermiedenen Netzbezug weiter. Für jedes Zeitintervall gilt die versorgte Hausenergie in kWh multipliziert mit dem zu diesem Zeitpunkt gültigen Bezugspreis. Verbraucht das Haus beispielsweise 2 kWh bei 0,30 CHF/kWh, steigen **PV & Batterie** und die Gesamtersparnis bei vollständiger Vergleichsbasis um 0,60 CHF. Für das Intervall fallen 0 CHF Netzkosten an.
+
+Open HEMS integriert die konfigurierte Insel-Hausleistung zwischen zwei Messmeldungen. Fehlt die Leistung, verwendet es den zugeordneten Hausenergiezähler, sofern dieser noch gültige Messwerte liefert. Für die Ersparnis zählen auch Verbrauchsspitzen. Die Grundlast und die PV-Prognose dienen der separaten Laufzeitschätzung.
+
+Die Tarifregeln bleiben pausiert. Der Bezugspreis dient ausschliesslich der Bewertung. Netzseitige Zähler, Einspeisevergütungen und Vergleiche verschobener Laststarts bleiben für Inselzeiten ausser Betracht. Bei Wechsel der Versorgung oder Messquelle beginnt ein neues Messintervall. Fehlen Messwerte oder der Bezugspreis, bleibt die Zeit offen. Der bisher erfasste Betrag bleibt erhalten.
+
 ## Kachel und Berechnung
 
 Wähle in der Systemübersicht **Heute**, **Monat** oder **Jahr**. Die Abdeckung zeigt, für welchen Anteil des Zeitraums Energie und gültige Preise vorliegen. Bei Verwendung der Netzleistung kennzeichnet die Kachel die umgerechneten kWh als Schätzung. Die Auswertung beginnt mit der Einrichtung. Ist die Abdeckung unvollständig, stellen die angezeigten Beträge die erfassten Teilwerte dar. Zähler-Resets, längere Messlücken und Tarifintervalle ohne Preis bleiben offen. Die Rechnung erfasst die verbrauchsabhängigen Kosten. Grundgebühren, Leistungspreise und andere feste Rechnungspositionen können separat anfallen.

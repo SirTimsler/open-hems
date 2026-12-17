@@ -135,7 +135,7 @@ Unter **Open HEMS → Konfiguration** lassen sich Zuleitung, Regeln, Lasten, Mes
 
 ### Inselbetrieb und Restlaufzeit
 
-Unter **Zuleitung → Backup / Inselbetrieb** kannst du die Versorgung anhand einer frei wählbaren Hausfrequenz beobachten. Im aktiven Modus pausieren Tarifregeln und reguläre Schaltungen ausserhalb des bestätigten Netzbetriebs. Die Übersicht zeigt die Akkurestlaufzeit mit PV-Prognose und einen Vergleich ohne PV. Im Reiter **Benachrichtigungen** legst du Empfänger und Meldungen fest. Die [Anleitung zum Inselbetrieb](docs/INSELBETRIEB.md) beschreibt Ersatzmessungen, Grundlast und die Freigabe einzelner Verbraucher.
+Unter **Zuleitung → Backup / Inselbetrieb** kannst du die Versorgung anhand einer frei wählbaren Hausfrequenz beobachten. Im aktiven Modus pausieren Tarifregeln und reguläre Schaltungen ausserhalb des bestätigten Netzbetriebs. Die Übersicht schätzt die Akkurestlaufzeit bei Grundlast und bei aktueller Last. Beide Werte berücksichtigen die PV-Prognose. Im bestätigten Inselbetrieb zählt der gesamte versorgte Hausverbrauch zum gültigen Bezugspreis als Ersparnis durch PV und Batterie. Im Reiter **Benachrichtigungen** legst du Empfänger und Meldungen fest. Die [Anleitung zum Inselbetrieb](docs/INSELBETRIEB.md) beschreibt Ersatzmessungen, Grundlast und die Freigabe einzelner Verbraucher.
 
 ## Eingänge konfigurieren
 

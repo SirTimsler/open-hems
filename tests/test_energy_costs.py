@@ -60,6 +60,127 @@ class EnergyCostsTest(unittest.TestCase):
             value,
         )
 
+    def test_island_uses_supplied_power_including_peaks_at_the_applicable_price(self):
+        self.load.vse = SimpleNamespace(accounting=Mock())
+        self.load.workspace["energy_costs"].update(
+            use_imported_feed=True, fixed_buy_price=0.99
+        )
+        self.load.accounting_prices.return_value = (
+            self.price(0, 30, 0.20),
+            self.price(30, 60, 0.40),
+        )
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        # No grid or house counters are available. The backup sensor sees
+        # a ramp from 600 W to 3000 W, crossing the tariff boundary at 1800 W.
+        costs.update(self.start, 600, UTC, island=True)
+        end = self.start + timedelta(seconds=60)
+        costs.update(end, 3000, UTC, island=True)
+        expected = (1.2 * 0.20 + 2.4 * 0.40) / 120
+        self.load.vse.accounting.assert_not_called()
+        self.assertEqual(costs.island_status, "active")
+        for row in costs.snapshot(end, UTC)["periods"].values():
+            self.assertAlmostEqual(row["pv_saving"], expected)
+            self.assertAlmostEqual(row["total_saving"], expected)
+            self.assertEqual(row["imported"], 0)
+            self.assertEqual(row["exported"], 0)
+            self.assertEqual(row["cost"], 0)
+            self.assertIsNone(row["shift_saving"])
+            self.assertTrue(row["estimated_house"])
+            self.assertFalse(row["estimated_grid"])
+        self.assertFalse(costs.data["flows"])
+        self.assertFalse(costs.runs)
+        self.assertAlmostEqual(
+            costs.lifetime_values()["lifetime_comparable_saving"], expected
+        )
+        self.assertAlmostEqual(
+            costs.lifetime_values()["lifetime_total_saving"], expected
+        )
+        self.assertAlmostEqual(
+            costs.export_history()["days"]["2026-12-12"]["reference"], expected
+        )
+        costs.store.async_delay_save.assert_called()
+
+    def test_island_repeated_reading_missing_power_and_missing_price(self):
+        self.load.workspace["energy_costs"] = {"enabled": True, "grid_source": "power"}
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        self.load.accounting_prices.return_value = (
+            self.price(0, 60, 0.30),
+            self.price(180, 240, 0),
+        )
+
+        def feed(t, power, report=None):
+            now = self.start + timedelta(seconds=t)
+            costs.update(
+                now, power, UTC, grid_power=2000, island=True, house_reported=report
+            )
+            return costs.snapshot(now, UTC)["periods"]["today"]
+
+        feed(-1, 1200, self.start - timedelta(seconds=8))
+        self.assertEqual(costs.island_status, "waiting")
+        feed(0, 1200)
+        self.assertIsNone(feed(30, 1200, self.start)["pv_saving"])
+        self.assertAlmostEqual(feed(60, 1200)["pv_saving"], 0.006)
+        self.assertAlmostEqual(feed(120, 1200)["total_saving"], 0.006)
+        self.assertEqual(costs.island_status, "missing_price")
+        feed(150, None)
+        self.assertEqual(costs.island_status, "missing_house")
+        feed(180, 1200)
+        day = feed(240, 1200)
+        self.assertEqual(costs.island_status, "active")
+        self.assertAlmostEqual(day["pv_saving"], 0.006)
+        self.assertAlmostEqual(day["coverage"], 50)
+        self.assertFalse(day["estimated_grid"])
+        self.assertEqual(day["cost"], 0)
+
+    def test_island_fallback_house_counter_and_return_do_not_bridge_supply_modes(self):
+        self.load.workspace["energy_costs"]["fixed_buy_price"] = 0.25
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        self.tick(costs, 0, imported=10, house=19)
+        self.tick(costs, 60, imported=11, house=21)
+        costs.pause()
+
+        def sample(t, kwh, power=None):
+            now = self.start + timedelta(seconds=t)
+            self.state("sensor.house", kwh, "kWh")
+            self.hass.states["sensor.house"].last_reported = now
+            costs.update(now, power, UTC, island=True)
+            return costs.snapshot(now, UTC)["periods"]["today"]
+
+        sample(90, 23)
+        day = sample(150, 23.5)
+        self.assertAlmostEqual(day["pv_saving"], 0.375)
+        self.assertFalse(day["estimated_house"])
+        sample(160, 24, 600)
+        day = sample(220, 25, 600)
+        self.assertAlmostEqual(day["pv_saving"], 0.3775)
+        costs.pause()
+        # Grid meters may have come back while the house was still islanded.
+        self.state("sensor.import", 50, "kWh")
+        self.state("sensor.export", 7, "kWh")
+        for state in self.hass.states.values():
+            state.last_reported = self.start + timedelta(seconds=210)
+        costs.update(self.start + timedelta(seconds=230), None, UTC)
+        self.tick(costs, 240, imported=51, exported=8, house=26)
+        day = self.tick(costs, 300, imported=52, exported=8, house=27)
+        self.assertAlmostEqual(day["total_saving"], 0.3775)
+        self.assertAlmostEqual(day["imported"], 2)
+        self.assertAlmostEqual(day["exported"], 0)
+        self.assertAlmostEqual(day["cost"], 0.5)
+        self.assertIsNone(costs.island_status)
+
+    def test_island_savings_split_at_midnight_and_restart_after_gap(self):
+        self.start = self.start.replace(hour=23, minute=59, second=30)
+        self.load.workspace["energy_costs"]["fixed_buy_price"] = 0.30
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        for t in (0, 60, 181, 241):
+            now = self.start + timedelta(seconds=t)
+            costs.update(now, 1200, UTC, island=True)
+        self.assertAlmostEqual(
+            costs.snapshot(now, UTC)["periods"]["today"]["pv_saving"], 0.009
+        )
+        self.assertAlmostEqual(costs.lifetime_values()["lifetime_pv_saving"], 0.012)
+        self.assertAlmostEqual(costs.lifetime_values()["lifetime_cost"], 0)
+
     def test_aging_out_daily_details_preserves_cumulative_values(self):
         costs = EnergyCosts(self.hass, self.entry, self.load)
         costs.data["days"]["2025-01-01"] = {

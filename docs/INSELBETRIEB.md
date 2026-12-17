@@ -24,9 +24,15 @@ Inselfrequenz, Bestätigungszeiten und maximales Meldealter sind einstellbar. Be
 
 ## Was beim Wechsel passiert
 
-Im aktiven Modus pausieren ausserhalb des bestätigten Netzbetriebs die regulären Schaltungen, Batterie- und Tarifvorgaben sowie die laufende Netzabrechnung. Es wird keine Energie über die Messlücke hinweg verbucht. Auch kombinierte Regeln mit Preis, Tariffenster oder Hoch- und Niedertarif werden ausgesetzt. Open HEMS gibt keine neue Betriebsart für die Batterie vor. Zuvor gesendete Vorgaben können im Wechselrichter weiter gelten. Prüfe sie am Gerät.
+Im aktiven Modus pausieren ausserhalb des bestätigten Netzbetriebs die regulären Schaltungen, Batterie- und Tarifvorgaben. Auch kombinierte Regeln mit Preis, Tariffenster oder Hoch- und Niedertarif werden ausgesetzt. Open HEMS gibt keine neue Betriebsart für die Batterie vor. Zuvor gesendete Vorgaben können im Wechselrichter weiter gelten. Prüfe sie am Gerät.
 
 Open HEMS fordert das Ausschalten aller aktiv verwalteten Lasten, der gesteuerten Ladestation, der Lastabwurfschalter und der von aktiven Geräteabläufen eingeschalteten Schalter an. Die Netzladefreigabe der Batterie ist davon ausgenommen. Eine fehlende Ausschaltbestätigung erscheint in der Übersicht. Bei Tasten, Zahlenwerten und Auswahlfeldern lässt sich kein allgemeiner Aus-Befehl ableiten. Verwende für unterbrechbare Verbraucher einen tatsächlichen Freigabeschalter.
+
+## Ersparnis im Inselbetrieb
+
+Bei aktivierter Kostenerfassung zählt der gesamte versorgte Hausverbrauch einschliesslich Leistungsspitzen zur Ersparnis durch **PV & Batterie**. Open HEMS bewertet ihn mit dem Bezugspreis, der zur jeweiligen Zeit im Netzbetrieb gegolten hätte. Die Tarifregeln bleiben ausgesetzt. Netzbezug, Einspeisung und reale Netzkosten betragen für diese Zeit null.
+
+Die Berechnung beginnt mit aktuellen Messwerten im bestätigten Inselbetrieb. Vorrang hat die unter **Ersatzmessungen** gewählte Hausleistung. Fehlt sie, kann der unter **Energiekosten** zugeordnete Hausenergiezähler einspringen, sofern er die versorgten Verbraucher weiterhin erfasst. Die [Kostenberechnung](ENERGIEKOSTEN.md#ersparnis-im-inselbetrieb) lässt Zeiten mit unklarer Versorgung, fehlenden Messwerten oder fehlendem Bezugspreis offen.
 
 ## Freigaben und Benachrichtigungen
 
@@ -41,7 +47,7 @@ Open HEMS fordert das Ausschalten aller aktiv verwalteten Lasten, der gesteuerte
 
 Der Home-Assistant-Sensor für die Grundlast steht auch im Netzbetrieb zur Verfügung. Die Berechnung verwendet bis zu 15 Minuten der Hausleistung und gewichtet nach Zeit. Ein Anstieg von mindestens 450 W über den Median der letzten bis zu zwölf bereinigten Werte beginnt standardmässig eine Spitze. Währenddessen bleibt die Schätzung vorläufig. Nach drei Messungen unterhalb der halben Anstiegsschwelle über dem Vergleichswert verbindet Open HEMS den letzten Wert davor linear mit dem ersten Wert danach. Eine anhaltende Änderung zählt nach standardmässig 60 Minuten wieder zur Grundlast. Beide Schwellen sind einstellbar. Der Algorithmus erkennt Leistungsänderungen, keine einzelnen Geräte. Nach einem Neustart oder einer Messlücke von mehr als drei Minuten beginnt die Berechnung neu.
 
-Die Übersicht und drei Laufzeitsensoren zeigen im aktiven Inselbetrieb die **Grundlast mit PV**, die **aktuelle Last mit PV** und die **Grundlast ohne PV**. Grundlage ist die Kapazität bei 100 % multipliziert mit der Differenz zwischen Ladezustand und Mindestladestand in Prozentpunkten, geteilt durch 100.
+Die Übersicht und zwei Laufzeitsensoren zeigen die geschätzte Akkurestlaufzeit bis zur Reserve. **Grundlast** verwendet die berechnete Grundlast des Hauses. **Aktuelle Last** rechnet mit dem momentanen Hausverbrauch einschliesslich Verbrauchsspitzen. Beide Schätzungen berücksichtigen die aktuelle PV-Leistung und die erwartete PV-Erzeugung. Über das Info-Symbol erhältst du eine Erklärung zur jeweiligen Berechnung. Grundlage ist die Kapazität bei 100 % multipliziert mit der Differenz zwischen Ladezustand und Mindestladestand in Prozentpunkten, geteilt durch 100.
 
 1. Für die ersten fünf Minuten zählt die gemessene PV-Leistung, sofern sie aktuell ist. Anschliessend verwendet Open HEMS die stündlichen Prognosen für heute und morgen in zeitlicher Reihenfolge. Die gemessene Erzeugung dieses Zeitraums wird im verbleibenden Tagesbudget berücksichtigt.
 2. Liegen nur Tageswerte vor, verteilt eine angenäherte Tageskurve den erwarteten Ertrag zwischen Sonnenaufgang und Sonnenuntergang am Standort von Home Assistant. Bei einer Gesamtprognose für heute zählt nur der noch bevorstehende Anteil. Eine explizite Restprognose hat Vorrang.

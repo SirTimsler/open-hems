@@ -99,9 +99,8 @@
   "entity": {
     "sensor": {
       "base_load": {"name": "House baseload"},
-      "runtime_base": {"name": "Baseload autonomy with solar"},
-      "runtime_now": {"name": "Current load autonomy with solar"},
-      "runtime_without_pv": {"name": "Baseload autonomy without solar"},
+      "runtime_base": {"name": "Baseload autonomy"},
+      "runtime_now": {"name": "Current load autonomy"},
       "supply_mode": {"name": "Supply mode", "state": {"grid": "Grid", "island": "Island", "uncertain": "Uncertain", "confirming": "Checking island", "returning": "Checking grid"}},
       "forecast_tomorrow": { "name": "Forecast PV energy tomorrow" },
       "lifetime_price_coverage": {"name": "Share of grid energy with a price"},

@@ -182,7 +182,7 @@ async def async_setup_entry(
                 device_class=SensorDeviceClass.DURATION,
                 native_unit_of_measurement=UnitOfTime.HOURS,
             )
-            for k in ("runtime_base", "runtime_now", "runtime_without_pv")
+            for k in ("runtime_base", "runtime_now")
         )
     if load.phases:
         descriptions.extend(_GRID_SENSORS)

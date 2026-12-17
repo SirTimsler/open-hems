@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from itertools import pairwise
 from math import isfinite
 from typing import Any, NamedTuple
@@ -288,6 +288,10 @@ class EnergyCosts:
         self.previous = None
         self._series: dict[str, Samples] = {}
         self._cursor: float | None = None
+        self._island = False
+        self._house_meter = self.config.get("house_energy")
+        self._start: float | None = None
+        self.island_status: str | None = None
         self.runs = {}
         self.dirty = False
         self._restoring = False
@@ -332,8 +336,7 @@ class EnergyCosts:
                 self._next_save = 0
                 return False
             self.data = replacement
-            self.previous = None
-            self.runs.clear()
+            self.pause()
             self.dirty = False
             return True
         finally:
@@ -371,39 +374,79 @@ class EnergyCosts:
         self.previous = self._cursor = None
         self._series.clear()
         self.runs.clear()
+        self.island_status = None
 
-    def update(self, now, house_power, zone, *, grid_power=None):
+    def update(
+        self,
+        now: datetime,
+        house_power: float | None,
+        zone: tzinfo,
+        *,
+        grid_power: float | None = None,
+        island: bool = False,
+        house_reported: datetime | None = None,
+    ) -> None:
         if not self.enabled or self._restoring:
             return
         stamp = now.timestamp()
         local_day = now.astimezone(zone).date()
         self._zone = zone
         self._today = local_day
-        loads = {
-            row["id"]: (
-                self._counter(row["cost_energy"], stamp),
-                self.hass.states.get(row["switch"]),
-            )
-            for row in self.loads
-        }
+        # A dedicated island measurement takes precedence over the normal
+        # house counter. Never join a power sample to a counter or across modes.
+        meter = self.config.get("house_energy")
+        if island and house_power is not None:
+            meter = None
+        if (island, meter) != (self._island, self._house_meter):
+            self.pause()
+            self._island, self._house_meter = island, meter
+        loads = (
+            {}
+            if island
+            else {
+                row["id"]: (
+                    self._counter(row["cost_energy"], stamp),
+                    self.hass.states.get(row["switch"]),
+                )
+                for row in self.loads
+            }
+        )
         previous, self.previous = self.previous, CostSample(stamp, loads)
         if previous is None or not 0 < stamp - previous.stamp <= _SAMPLE_GAP:
             self.runs.clear()
             self._series.clear()
             self._cursor = None
-        elif self.loads:
+            self._start = stamp
+            self.island_status = "waiting" if island else None
+        elif not island and self.loads:
             self._track_runs(previous, loads, stamp)
         points = {}
-        if self.from_power:
-            points["grid"] = (stamp, grid_power)
-        else:
-            for key in ("import_energy", "export_energy"):
-                points[key] = self._counter(self.config[key], stamp)
-        house_meter = self.config.get("house_energy")
+        if not island:
+            if self.from_power:
+                points["grid"] = (stamp, grid_power)
+            else:
+                for key in ("import_energy", "export_energy"):
+                    points[key] = self._counter(self.config[key], stamp)
         points["house"] = (
-            self._counter(house_meter, stamp) if house_meter else (stamp, house_power)
+            self._counter(meter, stamp)
+            if meter
+            else (house_reported.timestamp() if house_reported else stamp, house_power)
         )
         for key, (reported, value) in points.items():
+            # Reports made before the confirmed transition cannot establish
+            # a baseline for the new mode, even if they are still fresh.
+            if self._start is not None and reported < self._start:
+                if island:
+                    # Wait for the first report under the new supply.
+                    return
+                reported, value = self._start, None
+            if island and value is None:
+                self._series.clear()
+                self._cursor = None
+                self.island_status = "missing_house"
+                return
+            if island and self._cursor is None:
+                self.island_status = "waiting"
             self._series.setdefault(key, Samples()).add(reported, value)
 
         # Wait for the common measured interval. Re-reading a state is not a
@@ -411,7 +454,8 @@ class EnergyCosts:
         end = min(series.points[-1][0] for series in self._series.values())
         if self._cursor is not None and end > self._cursor:
             self._account(self._cursor, end)
-            self._book_pending(end)
+            if not island:
+                self._book_pending(end)
         self._cursor = end
         if self.dirty:
             self._prune(stamp)
@@ -427,10 +471,10 @@ class EnergyCosts:
         buy_slots = (
             self.load.accounting_prices(start_time, now) if price is None else ()
         )
-        feed_price = self.config.get("feed_price")
+        feed_price = None if self._island else self.config.get("feed_price")
         sell_slots = (
             vse.accounting(start_time, now, feed=True)
-            if vse and self.config.get("use_imported_feed")
+            if not self._island and vse and self.config.get("use_imported_feed")
             else ()
         )
 
@@ -467,7 +511,21 @@ class EnergyCosts:
         buy_change = len({buy for buy, _ in rates}) > 1
         sell_change = len({sell for _, sell in rates}) > 1
         for (left, right), (buy, sell) in zip(pieces, rates, strict=True):
-            if self.from_power:
+            house, _ = self._series["house"].energy(
+                left, right, power=not self._house_meter
+            )
+            if self._island:
+                # Only verified demand with a contemporaneous reference price
+                # contributes. Unpriced or missing intervals remain gaps.
+                if house is None or house < 0:
+                    self.island_status = "missing_house"
+                    continue
+                if buy is None or not isfinite(house * buy):
+                    self.island_status = "missing_price"
+                    continue
+                self.island_status = "active"
+                imported = exported = 0.0
+            elif self.from_power:
                 imported, exported = self._series["grid"].energy(
                     left, right, power=True
                 )
@@ -478,14 +536,12 @@ class EnergyCosts:
                 exported, _ = self._series["export_energy"].energy(
                     left, right, power=False
                 )
-            house_meter = self.config.get("house_energy")
-            house, _ = self._series["house"].energy(left, right, power=not house_meter)
             estimated_tariff = (
                 not self.from_power
                 and (
                     (bool(imported) and buy_change) or (bool(exported) and sell_change)
                 )
-            ) or (bool(house_meter) and bool(house) and buy_change)
+            ) or (bool(self._house_meter) and bool(house) and buy_change)
             self._record(
                 left,
                 right - left,
@@ -510,7 +566,7 @@ class EnergyCosts:
         ):
             self._increase(day, key, value)
         self.dirty = True
-        if self.from_power:
+        if self.from_power and not self._island:
             self._increase(day, "estimated_grid_seconds", duration)
         if estimated_tariff:
             self._increase(day, "estimated_tariff_seconds", duration)
@@ -538,10 +594,10 @@ class EnergyCosts:
                 day, "reference_net", imported * buy - exported * (sell or 0)
             )
             self._increase(day, "reference_seconds", duration)
-            if not self.config.get("house_energy"):
+            if not self._house_meter:
                 self._increase(day, "estimated_seconds", duration)
         # A hypothetical load shift can reverse the direction of grid flow.
-        if not buy_valid or not sell_valid:
+        if self._island or not buy_valid or not sell_valid:
             return
         slot = self.data["flows"].setdefault(str(int(stamp // _MINUTE)), [0.0] * 6)
         if comparable:

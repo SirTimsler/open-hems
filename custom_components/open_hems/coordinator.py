@@ -156,8 +156,9 @@ class OpenHemsCoordinator(
             export_limit=float(config.get(CONF_EXPORT_LIMIT, DEFAULT_EXPORT_LIMIT)),
         )
 
+        island_sample = supply.house_sample(now)
         if supply.paused:
-            balance["house_load"] = supply.house(now)
+            balance["house_load"] = island_sample[1] if island_sample else None
         washer_progress: float | None = None
         recommended: bool | None = None
         if self._washer_window is not None:
@@ -186,7 +187,7 @@ class OpenHemsCoordinator(
                 self.formula_errors[formula_id] = error
 
         measured_house = balance["house_load"]
-        if supply.paused:
+        if supply.paused and not supply.island:
             self.energy_costs.pause()
         else:
             self.energy_costs.update(
@@ -196,6 +197,8 @@ class OpenHemsCoordinator(
                 else None,
                 ZONE if self.load.vse else dt_util.DEFAULT_TIME_ZONE,
                 grid_power=grid,
+                island=supply.island,
+                house_reported=island_sample[0] if island_sample else None,
             )
         base = self.baseload.sample(now, measured_house)
         intervals = []
@@ -221,9 +224,6 @@ class OpenHemsCoordinator(
             "supply_mode": supply.state,
             "runtime_base": runtime,
             "runtime_now": runtime_now,
-            "runtime_without_pv": autonomy(base, soc, supply.cfg, [])
-            if supply.island
-            else None,
             **load_data,
             **formula_values,
             **self.energy_costs.lifetime_values(),
