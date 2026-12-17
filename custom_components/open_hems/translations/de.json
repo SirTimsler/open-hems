@@ -99,9 +99,8 @@
   "entity": {
     "sensor": {
       "base_load": {"name": "Grundlast"},
-      "runtime_base": {"name": "Restlaufzeit bei Grundlast mit PV"},
-      "runtime_now": {"name": "Restlaufzeit bei aktueller Last mit PV"},
-      "runtime_without_pv": {"name": "Restlaufzeit bei Grundlast ohne PV"},
+      "runtime_base": {"name": "Restlaufzeit bei Grundlast"},
+      "runtime_now": {"name": "Restlaufzeit bei aktueller Last"},
       "supply_mode": {"name": "Versorgungsart", "state": {"grid": "Netzbetrieb", "island": "Inselbetrieb", "uncertain": "Messung unklar", "confirming": "Inselprüfung", "returning": "Netzprüfung"}},
       "forecast_tomorrow": { "name": "PV-Ertrag morgen" },
       "lifetime_price_coverage": {"name": "Anteil bewerteter Netzenergie"},

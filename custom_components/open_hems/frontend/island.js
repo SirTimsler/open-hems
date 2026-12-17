@@ -116,7 +116,7 @@ export function notificationSettings(panel) {
       ...history.map(item=>node("p",new Date(item.at).toLocaleString(panel.hass.language)+" · "+item.name+" · "+status(t,item.state))))];
 }
 
-export function supplyCard(panel, entry, supply, notifications) {
+export function supplyCard(panel, entry, supply, notifications, housePower) {
   const t = translate(panel.language);
   const card = node("section", null, "supply-card metric");
   const state = status(t,supply.mode);
@@ -130,7 +130,13 @@ export function supplyCard(panel, entry, supply, notifications) {
   if (["returning","confirming"].includes(supply.mode)) source.push(t("Noch ","Remaining ")+supply.remaining+" s");
   card.append(node("small",source.join(" · ")));
   if (supply.paused) {
-    card.append(node("p",t("Tarifregeln und Netzabrechnung pausiert.","Tariff rules and grid accounting paused.")));
+    const savings = {
+      active: t("Die Ersparnis wird zum Bezugstarif weiterberechnet.", "Savings continue at the applicable import price."),
+      waiting: t("Für die Ersparnis werden noch Messwerte benötigt.", "Waiting for current readings to calculate savings."),
+      missing_house: t("Für die Ersparnis fehlt der Hausverbrauch.", "Savings need a household consumption reading."),
+      missing_price: t("Für die Ersparnis fehlt der Bezugspreis.", "Savings need an import price."),
+    };
+    card.append(node("p", [t("Tarifregeln pausiert.", "Tariff rules paused."), savings[supply.savings_status]].filter(Boolean).join(" ")));
     if (supply.battery_control) card.append(node("p",t("Batteriesteuerung pausiert. Vorherige Vorgaben am Wechselrichter prüfen.",
       "Battery control paused. Check earlier inverter settings.")));
   }
@@ -141,23 +147,21 @@ export function supplyCard(panel, entry, supply, notifications) {
       const min=Math.floor(hours*60);
       return Math.floor(min/60)+" h "+String(min%60).padStart(2,"0")+" min";
     };
-    const metrics = [
-      [t("Grundlast","Baseload")+(supply.provisional?t(" · vorläufig"," · provisional"):""),panel.power(supply.base_load)],
-      [t("Grundlast mit PV","Baseload with solar"),duration(supply.runtime_base)],
-      [t("Aktuelle Last mit PV","Current load with solar"),duration(supply.runtime_now)],
-      [t("Grundlast ohne PV","Baseload without solar"),duration(supply.runtime_without_pv)],
-    ];
-    for (const [label,value] of metrics) {
-      const slot=node("div");
-      slot.append(node("small",label),node("strong",value));
-      runtime.append(slot);
-    }
+    const base = panel.power(supply.base_load) + (supply.provisional ? t(" · vorläufig", " · provisional") : "");
+    runtime.append(
+      panel.metric(entry, "runtimeBase", duration(supply.runtime_base), base),
+      panel.metric(entry, "runtimeNow", duration(supply.runtime_now), panel.power(housePower)),
+    );
     const method = {
       hourly:t("Stundenprognose","Hourly forecast"), daylight:t("Tageswerte nach Sonnenstand geschätzt","Daylight estimate from daily totals"),
       mixed:t("Stunden- und Tageswerte","Hourly and daily estimates"),live:t("Nur aktuelle PV für 5 min","Only current solar for 5 min"),
       none:t("Keine PV-Daten angerechnet","No solar data applied"),
     };
-    card.append(runtime,node("p",t("Schätzung bis zur Reserve","Estimate to reserve")+" · "+method[supply.pv_method]+t(". Nach Prognoseende ohne PV.",". No PV beyond the forecast.")));
+    const horizon = ["hourly","daylight","mixed"].includes(supply.pv_method)
+      ? t(" · Nach Prognoseende zählt kein weiterer PV-Ertrag.", " · No further solar generation is assumed beyond the forecast.")
+      : "";
+    card.append(node("h3", t("Akkurestlaufzeit bis zur Reserve", "Battery runtime to reserve")), runtime,
+      node("small", (method[supply.pv_method] || method.none) + horizon));
     if (supply.house_entity) card.append(node("small",(supply.estimated?t("AC-Schätzung","AC estimate"):t("Hausmessung","House meter"))+" · "+supply.house_entity));
     if (supply.runtime_base==null) card.append(node("p",t("Für die Schätzung Kapazität, Ladezustand und Hausleistung prüfen.","Check capacity, charge and house power for the estimate.")));
   }

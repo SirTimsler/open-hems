@@ -3075,6 +3075,11 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 "limit_w": 3000,
                 "return_seconds": 15,
             },
+            "energy_costs": {
+                "enabled": True,
+                "feed_price": 0.10,
+                "fixed_buy_price": 0.30,
+            },
             "notifications": {
                 "recipients": ["notify.mobile_app_test"],
                 "timeout": 30,
@@ -3213,13 +3218,27 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.get_state(entry, "sensor", "supply_mode"), "island")
             self.assertEqual(self.get_state(entry, "sensor", "base_load"), "450.0")
             self.assertEqual(coordinator.data["pv_power"], 900)
-            self.assertGreater(
-                coordinator.data["runtime_base"], coordinator.data["runtime_without_pv"]
+            # 4.5 kWh above reserve, 90% discharge efficiency and 450 W load
+            # would give 9 hours before counting the actual solar generation.
+            self.assertGreater(coordinator.data["runtime_base"], 9)
+            self.assertEqual(
+                coordinator.data["runtime_now"], coordinator.data["runtime_base"]
             )
+            self.assertNotIn("runtime_without_pv", coordinator.data)
             self.assertIsNone(coordinator.data["grid_power"])
             self.assertIsNone(coordinator.data["tariff_window_active"])
-            self.assertIsNone(coordinator.energy_costs.previous)
+            self.assertIsNone(coordinator.data["current_tariff"])
             view = overview_snapshot(coordinator, at)
+            self.assertEqual(view["supply"]["savings_status"], "active")
+            self.assertNotIn("runtime_without_pv", view["supply"])
+            self.assertEqual(coordinator.data["lifetime_cost"], 0)
+            self.assertAlmostEqual(
+                coordinator.data["lifetime_pv_saving"], 450 * 5 / 3600000 * 0.30
+            )
+            self.assertAlmostEqual(
+                view["energy_costs"]["periods"]["year"]["total_saving"],
+                450 * 5 / 3600000 * 0.30,
+            )
             self.assertEqual(view["summary"]["house_load"], 450)
             self.assertFalse(view["summary"]["mains"])
             points = [
@@ -3300,6 +3319,8 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             await step(85)
             self.assertIn(("switch.ev", "turn_on"), switches)
             self.assertEqual(c._state("switch.ev"), "on")
+            saved = coordinator.data["lifetime_total_saving"]
+            self.assertGreater(saved, 450 * 75 / 3600000 * 0.30)
             await step(90, 50)
             self.assertEqual(c._state("switch.ev"), "off")
             self.assertFalse(c.notifications.requests)
@@ -3310,6 +3331,9 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(c.supply.state, "grid")
             self.assertEqual(coordinator.data["grid_power"], 0)
             self.assertIsNone(coordinator.data["runtime_base"])
+            self.assertEqual(coordinator.data["lifetime_total_saving"], saved)
+            self.assertEqual(coordinator.data["lifetime_cost"], 0)
+            self.assertIsNone(coordinator.energy_costs.island_status)
         self.assertTrue(await self.hass.config_entries.async_unload(entry.entry_id))
         self.assertIsNone(c.notifications._unsubscribe)
 

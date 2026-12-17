@@ -1,8 +1,10 @@
 const de = {
   island_approved:"Inselfreigabe aktiv", island_measurement:"Inselmessung oder Grenze fehlt", island_paused:"Inselbetrieb · Freigabe gesperrt",
-  overview: "Systemübersicht",
+  overview: "Systemübersicht", runtimeBase: "Grundlast", runtimeNow: "Aktuelle Last",
   health: "Systemstatus", infoLabel: "Info zu", infoClose: "Schliessen",
   help: {
+    runtimeBase: "Die geschätzte Akkurestlaufzeit basiert auf der berechneten Grundlast des Hauses. Open HEMS berücksichtigt die aktuelle PV-Leistung und die erwartete PV-Erzeugung bis zum Ende der verfügbaren Prognose. Kurzzeitige Verbrauchsspitzen werden aus der Grundlast herausgerechnet.",
+    runtimeNow: "So lange reicht der Akku bis zur Reserve, wenn der momentane Hausverbrauch gleich bleibt. Die Schätzung berücksichtigt die aktuelle PV-Leistung und die erwartete PV-Erzeugung.",
     health: "Hier siehst du fehlende oder veraltete Messwerte, Probleme bei der Steuerung und weitere Auffälligkeiten. Über «Details anzeigen» gelangst du zum betroffenen Punkt.",
     activeRules: "Hier stehen Regeln, die gerade eine Last oder die Batterie steuern, sowie Eingänge, die eine Freigabe sperren.",
     pvGeneration: "Aktuelle Leistung deiner Solaranlage. Wenn mehrere PV-Quellen zugeordnet sind, addiert Open HEMS ihre Leistung.",
@@ -16,7 +18,7 @@ const de = {
     phaseReserve: "Zeigt für jede Phase den noch freien Anteil des Nennstroms der Hauptsicherung. Ein negativer Wert bedeutet, dass der gemessene Strom darüber liegt.",
     energyCosts: "Vergleicht Stromkosten und geschätzte Einsparungen für den gewählten Zeitraum. Die Abdeckung zeigt, für welchen Anteil Messwerte und Preise vorliegen.",
     costNet: "Kosten für den Netzbezug abzüglich der Vergütung für eingespeisten Strom im gewählten Zeitraum.",
-    costPv: "Geschätzte Ersparnis durch PV und Batterie. Als Vergleich dient derselbe Verbrauch, wenn die Energie vollständig aus dem Netz käme.",
+    costPv: "Geschätzte Ersparnis durch PV und Batterie. Als Vergleich dient derselbe Verbrauch, wenn die Energie vollständig aus dem Netz käme. Im Inselbetrieb zählt der gesamte versorgte Hausverbrauch zum jeweiligen Bezugspreis.",
     costShift: "Geschätzte Ersparnis durch verschobene Laststarts. Open HEMS vergleicht die Kosten zur tatsächlichen Startzeit mit der üblichen Startzeit.",
     costTotal: "Summe der geschätzten Beiträge von PV, Batterie und Lastverschiebung. Der Wert erscheint, wenn für die bepreisten Messintervalle genügend Vergleichsdaten vorliegen.",
     mains: "Zeigt die zugeordneten Strom-, Spannungs- und Frequenzmesswerte sowie die Ausgänge, die bei einem Lastabwurf geschaltet werden können.",
@@ -172,9 +174,11 @@ const de = {
 
 const en = {
   island_approved:"Approved for island operation", island_measurement:"Island readings or limits missing", island_paused:"Island mode · blocked",
-  overview: "System overview",
+  overview: "System overview", runtimeBase: "Baseload", runtimeNow: "Current load",
   health: "System status", infoLabel: "Info about", infoClose: "Close",
   help: {
+    runtimeBase: "Estimated battery runtime is based on the calculated household baseload. It includes current solar power and expected generation through the available forecast. Short consumption peaks are excluded from the baseload.",
+    runtimeNow: "Estimated time until the battery reaches its reserve if current household consumption stays constant. Includes current solar power and expected solar generation.",
     health: "Shows missing or stale measurements, control problems and other issues. Choose Show details to jump to the affected point.",
     activeRules: "Shows rules currently controlling a load or the battery, and inputs currently blocking permission.",
     pvGeneration: "Current power from your solar system. Open HEMS adds the power of all assigned PV sources.",
@@ -188,7 +192,7 @@ const en = {
     phaseReserve: "Shows how much of the main fuse rating is still available on each phase. A negative value means the measured current exceeds the rating.",
     energyCosts: "Compares energy costs and estimated savings for the selected period. Coverage shows how much of the period has readings and prices.",
     costNet: "Cost of grid imports minus the credit for exported electricity during the selected period.",
-    costPv: "Estimated savings from solar and battery use, compared with supplying the same consumption entirely from the grid.",
+    costPv: "Estimated savings from solar and battery use, compared with supplying the same consumption entirely from the grid. During island operation, all supplied household energy is valued at the applicable import price.",
     costShift: "Estimated savings from shifting load starts. Open HEMS compares costs at the actual and usual start times.",
     costTotal: "Combined estimated savings from solar, the battery and shifting loads. A total is shown when there is enough reference data for the priced intervals.",
     mains: "Shows assigned current, voltage and frequency measurements and the outputs that can be switched for load shedding.",
@@ -404,9 +408,11 @@ template.innerHTML = `
     .supply-card { border-inline-start:4px solid var(--hems-primary); display:grid; gap:9px; margin-block:12px; overflow-wrap:anywhere; }
     :host([island]) .supply-card { border-inline-start-color:var(--hems-error); }
     .supply-card p,.supply-card h2 { margin:0; }
+    .supply-card h3 { margin:4px 0 0; font-size:1.1em; }
     .supply-head, .decision { display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:space-between; }
-    .duration-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,162px),1fr)); gap:12px; padding-block:10px; border-block:1px solid var(--hems-line); }
-    .duration-grid strong { display:block; font-size:1.2em; font-variant-numeric:tabular-nums; }
+    .duration-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+    .duration-grid .metric > strong { font-size:1.2em; }
+    @media (max-width:350px) { .duration-grid { grid-template-columns:1fr; } }
     .supply-card small { display:block; color:var(--hems-muted); font-weight:400; }
     .decision { padding-block:10px; border-top:1px solid var(--hems-line); }
     .decision strong { flex:1 1 200px; }
@@ -1108,7 +1114,7 @@ class OpenHemsOverview extends HTMLElement {
     const t = this.strings;
     const installation = element("article", null, "installation");
     if (this.entries.length > 1) installation.append(element("h2", title));
-    if (supply && supply.mode!=="disabled") installation.append(supplyCard(this,entry,supply,notifications));
+    if (supply && supply.mode!=="disabled") installation.append(supplyCard(this,entry,supply,notifications,summary.house_load));
     const virtual = (role, value, unit, status) => ({role, value, unit, virtual: true, status: status ?? "calculated"});
     const rowsByGroup = {...groups};
     if (summary.wallbox) {

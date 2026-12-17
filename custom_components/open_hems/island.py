@@ -158,18 +158,21 @@ class Supply:
         values = energy_readings(self.hass, self.sources, now)
         return values._replace(grid=None) if self.paused else values
 
-    def house(self, now: datetime) -> float | None:
+    def house_sample(self, now: datetime) -> tuple[datetime, float] | None:
+        """Return the report time as well as the demand on the backed-up side."""
         if not self.island:
             return None
-        value = number(
-            reading(self.hass, self.cfg.get("house_power"), now, self.max_age),
-            POWER_TO_WATTS,
-        )
-        if value is None:
+        state = reading(self.hass, self.cfg.get("house_power"), now, self.max_age)
+        value = number(state, POWER_TO_WATTS)
+        if state is None or value is None:
             return None
         if self.cfg.get("invert"):
             value = -value
-        return value if value >= 0 else None
+        return (state.last_reported, value) if value >= 0 else None
+
+    def house(self, now: datetime) -> float | None:
+        sample = self.house_sample(now)
+        return sample[1] if sample else None
 
     def currents(self, now: datetime) -> dict[str, float]:
         result = {}
