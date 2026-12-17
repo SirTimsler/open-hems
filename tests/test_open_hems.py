@@ -44,6 +44,7 @@ from custom_components.open_hems.settings import (
     websocket_import,
     websocket_preview,
     websocket_save,
+    websocket_savings,
     websocket_supply_response,
     websocket_vse_status,
     websocket_vse_test,
@@ -490,6 +491,8 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             "comparisons": 1,
         }
         costs.data["archived"] = {"priced": 60, "import_cost": 8}
+        costs.data["archived_months"] = {"2020-01": {"priced": 60, "import_cost": 8}}
+        costs.data["first_archived_day"] = "2020-01-02"
         stamp = dt_util.utcnow().timestamp()
         costs.data["events"] = [
             {
@@ -3908,6 +3911,44 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertTrue(stopped.is_set())
                 self.assertTrue(c.forecast._task.done())
+
+    async def test_savings_command_is_admin_only_and_entry_scoped(self):
+        entry = await self.add_open_hems()
+        coordinator = await self.configure_review(
+            entry,
+            {
+                "energy_costs": {
+                    "enabled": True,
+                    "fixed_buy_price": 0.3,
+                    "feed_price": 0.05,
+                }
+            },
+        )
+        costs = coordinator.energy_costs
+        today = dt_util.now().date().isoformat()
+        costs.data["days"][today] = {
+            "priced": 60,
+            "reference_seconds": 60,
+            "reference": 7,
+            "reference_net": 2,
+        }
+        connection = MagicMock()
+        msg = {"id": 44, "entry": entry.entry_id}
+        connection.user.is_admin = False
+        with self.assertRaises(Unauthorized):
+            websocket_savings(self.hass, connection, msg)
+        connection.user.is_admin = True
+        websocket_savings(self.hass, connection, {**msg, "entry": "unknown"})
+        self.assertEqual(connection.send_error.call_args.args[1], "not_found")
+        connection.send_result.assert_not_called()
+        websocket_savings(self.hass, connection, msg)
+        ident, details = connection.send_result.call_args.args
+        self.assertEqual(ident, 44)
+        self.assertEqual(details["first_day"], today)
+        self.assertEqual(details["months"][0]["total_saving"], 5)
+        self.assertNotIn(
+            "months", overview_snapshot(coordinator, dt_util.utcnow())["energy_costs"]
+        )
 
     async def test_full_and_portable_cost_history_around_zurich_midnight(self):
         entry = await self.add_open_hems()

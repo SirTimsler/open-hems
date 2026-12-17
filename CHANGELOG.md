@@ -2,6 +2,8 @@
 
 ## Noch nicht veröffentlicht
 
+- Die Ersparniskacheln öffnen eine Monatsauswertung mit Messbeginn, Jahresauswahl, Grafik und Rechenweg in CHF. Monatssummen und erster Messtag bleiben beim Archivieren und in der Kostensicherung erhalten.
+
 - Optionale Inselerkennung mit Hausfrequenz, Ersatzmessungen und eigener Anzeige ergänzen. Tarifregeln im Inselbetrieb aussetzen und die Ersparnis für den versorgten Hausverbrauch zum gültigen Bezugspreis weiterberechnen.
 - Grundlast über Leistungsspitzen hinweg interpolieren und die Restlaufzeit bei Grundlast und aktueller Last jeweils mit PV-Prognose anzeigen. Den separaten Vergleich ohne PV entfernen.
 - Gesteuerte Verbraucher bei unklarer Versorgung und Inselbetrieb ausschalten. Neue Bedarfe einzeln freigeben und Benachrichtigungen für Regeln konfigurieren.
