@@ -36,7 +36,14 @@ from .load_management import (
     WALLBOX_RULE_TARGET,
     PriceSlot,
 )
-from .readings import BINARY_DOMAINS, POWER_TO_WATTS, fresh, input_state, reading
+from .readings import (
+    BINARY_DOMAINS,
+    POWER_TO_WATTS,
+    fresh,
+    input_state,
+    pv_sources,
+    reading,
+)
 from .solar_forecast import FORECAST_METRICS, FORECAST_SOLAR
 from .vse_source import public_https
 from .vse_tariffs import KINDS
@@ -139,11 +146,19 @@ _FORECAST = vol.Schema(
 _LOAD = vol.Schema(
     {
         **_META,
-        vol.Required("switch"): _SWITCH,
+        vol.Optional("switch"): _SWITCH,
+        vol.Optional("control"): vol.In(
+            ("profile", "switch", "watts", "amps", "feed_in")
+        ),
+        vol.Optional("min_power_w"): bounded(1, 1000000),
+        vol.Optional("max_power_w"): bounded(1, 1000000),
+        vol.Optional("step_w"): bounded(1, 1000000),
+        vol.Optional("output"): _NUMBER,
+        vol.Optional("power"): _SENSOR,
         vol.Optional("enabled", default=False): bool,
         vol.Optional("group"): _ID,
         vol.Optional("mode", default="switch"): vol.In(
-            ("switch", "symmetric", "asymmetric")
+            ("switch", "symmetric", "asymmetric", "pv")
         ),
         vol.Optional("request"): _REQUEST,
         vol.Optional("common_output"): _NUMBER,
@@ -155,7 +170,7 @@ _LOAD = vol.Schema(
         vol.Optional("override_until"): cv.datetime,
         vol.Optional("cost_energy"): _SENSOR,
         vol.Optional("cost_reference_time"): vol.Match(r"^(?:[01]\d|2[0-3]):[0-5]\d$"),
-        vol.Required("phases"): vol.All(
+        vol.Optional("phases", default=list): vol.All(
             [
                 {
                     vol.Required("phase"): vol.In(PHASES),
@@ -164,7 +179,7 @@ _LOAD = vol.Schema(
                     vol.Optional("output"): _NUMBER,
                 }
             ],
-            vol.Length(min=1, max=3),
+            vol.Length(max=3),
         ),
     }
 )
@@ -255,11 +270,36 @@ _BATTERY_RULE = vol.Schema(
         vol.Optional("end_time"): str,
     }
 )
+_DISPATCH = vol.Schema(
+    {
+        vol.Required("loads"): vol.All(
+            [
+                {
+                    vol.Required("load"): _ID,
+                    vol.Optional("priority", default=0): vol.All(
+                        int, vol.Range(min=0, max=10000)
+                    ),
+                }
+            ],
+            vol.Length(min=1, max=40),
+        ),
+        vol.Required("capacity_kwh"): bounded(0.1, 10000),
+        vol.Required("charge_w"): bounded(1, 1000000),
+        vol.Optional("strategy", default="fast"): vol.In(("fast", "optimized")),
+        vol.Optional("deadline", default="16:00"): vol.Match(
+            r"^(?:sunset|(?:[01]\d|2[0-3]):[0-5]\d)$"
+        ),
+        vol.Optional("efficiency", default=95): bounded(1, 100),
+        vol.Optional("reserve_pct", default=15): bounded(0, 100),
+        vol.Optional("margin_w", default=50): bounded(0, 100000),
+    }
+)
 _BATTERY_CYCLE = vol.Schema(
     {
         vol.Optional("enabled", default=False): bool,
         vol.Optional("mode_entity"): domain("select"),
         vol.Optional("grid_charge_switch"): _SWITCH,
+        vol.Optional("dispatch"): _DISPATCH,
         vol.Optional("upper_soc", default=80): bounded(0, 100),
         vol.Optional("lower_soc", default=35): bounded(0, 100),
         vol.Optional("after_upper_soc_mode"): vol.In(BATTERY_MODES),
@@ -455,6 +495,65 @@ def valid_tariff_url(url: str) -> bool:
         return False
 
 
+def _validate_pv_load(load: dict) -> None:
+    name = load["name"]
+    minimum = load.get("min_power_w")
+    control = load.setdefault("control", "profile")
+    if not minimum or minimum > load.get("max_power_w", minimum):
+        raise vol.Invalid(f"{name} · Gültige Mindest- und Maximalleistung angeben.")
+    if load.get("common_output") or any(p.get("output") for p in load["phases"]):
+        raise vol.Invalid(f"{name} · Nur den Ausgang des PV-Verbrauchers zuordnen.")
+    if load.get("cost_energy"):
+        raise vol.Invalid(
+            f"{name} · Der Vergleich mit einer üblichen Startzeit erfordert eine geschaltete Last."
+        )
+    if load.get("override") == "on":
+        raise vol.Invalid(
+            f"{name} · PV-Verbraucher werden nur von der Batteriezyklus-Regel freigegeben."
+        )
+    if control == "profile":
+        if (
+            load["enabled"]
+            or load.get("switch")
+            or load.get("output")
+            or load["phases"]
+            or load.get("power")
+        ):
+            raise vol.Invalid(
+                f"{name} · Ein Planungsprofil hat keine aktiven Ausgänge."
+            )
+        return
+    if not load.get("power"):
+        raise vol.Invalid(f"{name} · Gemessene Wirkleistung des Verbrauchers zuordnen.")
+    if control == "switch":
+        if (
+            not load.get("switch")
+            or load.get("output")
+            or load.get("max_power_w", minimum) != minimum
+        ):
+            raise vol.Invalid(
+                f"{name} · Für eine feste Leistung nur einen Schalter zuordnen."
+            )
+    elif not (load.get("output") and load.get("max_power_w") and load.get("step_w")):
+        raise vol.Invalid(
+            f"{name} · Zahlenwert, Maximalleistung und Schrittweite zuordnen."
+        )
+    if load.get("max_power_w", minimum) > 230 * sum(
+        row["maximum"] for row in load["phases"]
+    ):
+        raise vol.Invalid(
+            f"{name} · Leistung und maximale Phasenströme bei 230 V prüfen."
+        )
+    if control == "amps" and load["phases"]:
+        watts_per_amp = 230 * len(load["phases"])
+        if any(load[key] % watts_per_amp for key in ("min_power_w", "step_w")) or any(
+            load["max_power_w"] > p["maximum"] * watts_per_amp for p in load["phases"]
+        ):
+            raise vol.Invalid(
+                f"{name} · Ganze Ampere bei 230 V je Phase und die Stromgrenzen beachten."
+            )
+
+
 def validate_workspace(
     raw: dict, options: dict, *, core=None, require_phase_confirmation: bool = True
 ) -> dict:
@@ -595,10 +694,26 @@ def validate_workspace(
     legacy = options.get(WALLBOX, {})
     used_outputs = shared | {legacy.get("enable_switch"), legacy.get("current_number")}
     used_currents = set(metering) | {legacy.get(f"ev_{phase}") for phase in PHASES}
+    power_sources = {
+        *pv_sources(core or {}),
+        *(
+            (core or {}).get(key)
+            for key in (CONF_GRID_POWER, CONF_BATTERY_POWER, CONF_BATTERY_SOC)
+        ),
+    }
     for load in config["loads"]:
         phases = load["phases"]
         label = load["name"]
-        if not grid.get("import_positive") or not mains:
+        mode = load["mode"]
+        if mode == "pv":
+            _validate_pv_load(load)
+            if load["control"] == "profile":
+                continue
+        elif not load.get("switch") or load.get("control") or load.get("output"):
+            raise vol.Invalid(
+                f"{label} · Freigabeschalter zuordnen oder PV-Verbraucher wählen."
+            )
+        if not phases or not grid.get("import_positive") or not mains:
             raise vol.Invalid(
                 f"{label}: zuerst Strommessung und Vorzeichen unter Zuleitung bestätigen"
             )
@@ -612,10 +727,20 @@ def validate_workspace(
             raise vol.Invalid(
                 f"{label}: Strom je Aussenleiter muss zur eingestellten Hauptsicherung passen"
             )
-        outputs = [load["switch"]]
+        outputs = [load["switch"]] if load.get("switch") else []
         currents: list[str] = []
-        mode = load["mode"]
-        if mode != "switch":
+        if mode == "pv":
+            if load["power"] in power_sources:
+                raise vol.Invalid(
+                    f"{label} · Einen eigenen Leistungssensor für die Last wählen."
+                )
+            if load.get("output"):
+                outputs.append(load["output"])
+            currents = [
+                load["power"],
+                *(row["current"] for row in phases if row.get("current")),
+            ]
+        elif mode != "switch":
             currents = [row.get("current", "") for row in phases]
             if not all(currents) or any(
                 load["minimum"] > row["maximum"] for row in phases
@@ -666,6 +791,8 @@ def validate_workspace(
     load_ids = {load["id"] for load in config["loads"]}
     if WALLBOX_RULE_TARGET in load_ids:
         raise vol.Invalid("Die Kennung der Ladestation ist reserviert")
+    pv_ids = {load["id"] for load in config["loads"] if load["mode"] == "pv"}
+    load_ids -= pv_ids
     if legacy.get("enable_switch"):
         load_ids.add(WALLBOX_RULE_TARGET)
     for rule in config["rules"]:
@@ -675,6 +802,18 @@ def validate_workspace(
         for action in (*rule["start"], *rule["stop"]):
             _check_device_action(rule["name"], action, used_outputs)
     cycle = config["battery_cycle"]
+    if dispatch := cycle.get("dispatch"):
+        if core is not None:
+            validate_battery_sources(cycle, core)
+        refs = [row["load"] for row in dispatch["loads"]]
+        if len(refs) != len(set(refs)) or not set(refs) <= pv_ids:
+            raise vol.Invalid(
+                "PV-Verteilung · Vorhandene PV-Verbraucher jeweils einmal auswählen."
+            )
+        if cycle["enabled"] and cycle.get("after_upper_soc_mode") != "automatic":
+            raise vol.Invalid(
+                "PV-Verteilung · Nach Erreichen des Ziel-SOC Automatik wählen."
+            )
     if cycle["enabled"]:
         if not cycle.get("mode_entity") or not cycle.get("grid_charge_switch"):
             raise vol.Invalid("Batterie: Betriebsart und Netzladefreigabe zuordnen")
@@ -784,15 +923,15 @@ def validate_battery_sources(cycle: dict, core: dict) -> None:
             "Batterie: Unter Messungen den Ladezustand zuordnen",
             error_type="battery_soc",
         )
-    if cycle.get("pv_release") == "none":
+    if cycle.get("pv_release") == "none" and not cycle.get("dispatch"):
         return
     required = [CONF_PV_POWER]
-    if cycle.get("min_surplus_w"):
+    if cycle.get("min_surplus_w") or cycle.get("dispatch"):
         required.extend((CONF_GRID_POWER, CONF_BATTERY_POWER))
     if not all(core.get(key) for key in required):
         raise vol.Invalid(
             "Batterie: Unter Messungen PV-Leistung und Ladezustand zuordnen. "
-            "Für die Überschussschwelle zusätzlich Netz- und Batterieleistung zuordnen",
+            "Für die Überschussschwelle oder PV-Verteilung auch Netz- und Batterieleistung zuordnen",
             error_type="battery_power",
         )
 

@@ -231,7 +231,10 @@ def _omit_dependencies(configuration: dict) -> list[dict]:
     available_loads = [
         row
         for row in loads
-        if grid_available and (row["mode"] != "asymmetric" or workspace.get("voltage"))
+        if row.get("control") == "profile"
+        or (
+            grid_available and (row["mode"] != "asymmetric" or workspace.get("voltage"))
+        )
     ]
     for row in loads:
         if row not in available_loads:
@@ -251,6 +254,13 @@ def _omit_dependencies(configuration: dict) -> list[dict]:
         ]
 
     cycle = workspace.get("battery_cycle", {})
+    if dispatch := cycle.get("dispatch"):
+        refs = dispatch["loads"]
+        dispatch["loads"] = [ref for ref in refs if ref["load"] in targets]
+        if len(refs) != len(dispatch["loads"]):
+            omit("dispatch")
+        if not dispatch["loads"]:
+            del cycle["dispatch"]
     if "battery_cycle" not in workspace:
         for row in workspace.pop("battery_rules", []):
             omit("battery_rules", row["name"])

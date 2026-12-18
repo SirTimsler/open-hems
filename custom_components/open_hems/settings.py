@@ -173,6 +173,7 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
         "wallbox_rule_target": WALLBOX_RULE_TARGET,
         "flat_rules_supported": True,
         "battery_rule_priorities_supported": True,
+        "pv_dispatch_supported": True,
         "rule_forecast_age_seconds": MAX_FORECAST_AGE.total_seconds(),
         "rule_forecast_entities": [
             item.entity_id
@@ -189,7 +190,7 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
 def _only_battery_control_changed(previous: dict, updated: dict) -> bool:
     old_workspace = previous.get(WORKSPACE, {})
     old_cycle = old_workspace.get("battery_cycle", {})
-    if not old_cycle.get("enabled"):
+    if not old_cycle.get("enabled") or old_cycle.get("dispatch"):
         return False
     new_cycle = updated[WORKSPACE]["battery_cycle"]
     expected_cycle = {
@@ -655,7 +656,7 @@ def websocket_preview(
     checks = msg.get("condition_checks")
     rows, error = [], None
     try:
-        _, options = _validated(
+        core, options = _validated(
             coordinator.entry, msg["configuration"], msg["confirmations"], hass
         )
     except (ValueError, TypeError, KeyError, vol.Invalid) as exc:
@@ -664,7 +665,7 @@ def websocket_preview(
             return
         error = str(exc)
     else:
-        rows = coordinator.load.preview(options[WORKSPACE], options, now)
+        rows = coordinator.load.preview(options[WORKSPACE], options, now, core=core)
     if checks is None:
         connection.send_result(msg["id"], rows)
         return

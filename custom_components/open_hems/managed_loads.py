@@ -86,7 +86,9 @@ class ManagedLoads:
             "reserve_a", DEFAULT_RESERVE
         )
         self.loads = config.get("loads", [])
-        self.active = [load for load in self.loads if load["enabled"]]
+        self.active = [
+            load for load in self.loads if load["enabled"] and load["mode"] != "pv"
+        ]
         self.history: deque[dict] = deque(maxlen=100)
         self.status: dict[str, dict] = {}
 

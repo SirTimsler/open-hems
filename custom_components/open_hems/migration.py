@@ -184,7 +184,7 @@ def migrate_tariff_rules(hass: HomeAssistant, entry: ConfigEntry) -> None:
                 }
             )
 
-        assigned = {load["switch"] for load in loads}
+        assigned = {load.get("switch") for load in loads}
         for switch in switches:
             if switch in assigned:
                 continue
