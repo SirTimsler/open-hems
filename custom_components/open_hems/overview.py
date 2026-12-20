@@ -87,7 +87,7 @@ async def async_show_overview(hass: HomeAssistant, version: str) -> None:
         hass,
         frontend_url_path=_PANEL_PATH,
         webcomponent_name="open-hems-overview",
-        module_url=f"{_MODULE_PATH}?v={version}-pv1",
+        module_url=f"{_MODULE_PATH}?v={version}-pv2",
         sidebar_title="Open HEMS",
         sidebar_icon="mdi:home-lightning-bolt-outline",
         require_admin=True,
@@ -194,6 +194,7 @@ def _active_rules(load: LoadController, now: datetime) -> list[dict]:
                 {
                     "kind": "battery_mode" if cycle.mode_rule else "battery_cycle",
                     "name": cycle.mode_rule,
+                    "tariff_level": cycle.tariff_level,
                     "status": cycle.status,
                     "command_status": cycle.command_status,
                 }
@@ -545,7 +546,9 @@ def overview_snapshot(
                 "name": None,
                 "role": "battery_cycle",
                 "virtual": True,
-                "value": f"battery_phase_{cycle.state.phase}"
+                "value": f"battery_tariff_{cycle.tariff_level}"
+                if cycle.tariff_level
+                else f"battery_phase_{cycle.state.phase}"
                 if cycle.state.phase and not cycle.mode_rule
                 else None,
                 "status": cycle.status or "battery_applying",

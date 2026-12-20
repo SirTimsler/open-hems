@@ -76,6 +76,82 @@ CYCLE = {
 
 
 class DispatchTest(TestCase):
+    def test_tariffs_change_direction_without_losing_pv_priority(self):
+        cycle = CycleState()
+        settings = {
+            **CYCLE,
+            "lower_soc": 40,
+            "tariff_modes": {"high": "automatic", "low": "charge_only"},
+        }
+        for level, soc, mode, phase in (
+            ("low", 60, "charge_only", "charge"),
+            ("high", 60, "automatic", "charge"),
+            ("high", 80, "automatic", "discharge"),
+            ("low", 100, "charge_only", "discharge"),
+            ("low", 70, "charge_only", "discharge"),
+            (None, 70, "charge_only", "discharge"),
+            ("high", 70, "automatic", "discharge"),
+            ("high", 40, "charge_only", "charge"),
+            ("high", None, "hold", "charge"),
+        ):
+            with self.subTest(level=level, soc=soc):
+                result = cycle.step(
+                    settings, 0, soc=soc, pv=None, surplus=None, tariff_level=level
+                )
+                self.assertEqual((result[0], cycle.phase), (mode, phase))
+
+    def test_tariffs_respect_pv_release_and_protection(self):
+        cycle = CycleState()
+        settings = {
+            **CYCLE,
+            "tariff_modes": {"high": "automatic", "low": "charge_only"},
+            "pv_release": "thresholds",
+            "min_pv_w": 500,
+            "combination": "all",
+            "stability_seconds": 5,
+        }
+
+        def step(now, pv, level="high", blocked=None):
+            return cycle.step(
+                settings,
+                now,
+                soc=79,
+                pv=pv,
+                surplus=None,
+                tariff_level=level,
+                blocked=blocked,
+            )[0]
+
+        self.assertEqual(step(0, None), "hold")
+        self.assertEqual(step(5, 0), "discharge_only")
+        self.assertEqual(step(10, 0, "low"), "hold")
+        self.assertEqual(step(15, 1000, "low"), "hold")
+        self.assertEqual(step(20, 1000, "low"), "charge_only")
+        self.assertEqual(step(25, 1000), "automatic")
+        self.assertEqual(step(30, 1000, blocked="input_permission"), "hold")
+        settings["tariff_modes"]["low"] = "hold"
+        self.assertEqual(step(35, 1000, None), "hold")
+        self.assertEqual(step(40, 1000, "low"), "hold")
+
+    def test_tariff_settings_are_optional_and_validate_both_directions(self):
+        raw = {"loads": [HEAT, EV], "battery_cycle": deepcopy(CYCLE)}
+        self.assertNotIn("tariff_modes", validate_workspace(raw, GRID)["battery_cycle"])
+        for invalid in (
+            {},
+            {"low": "charge_only"},
+            {"high": "automatic", "low": "grid_charge"},
+            True,
+        ):
+            raw["battery_cycle"]["tariff_modes"] = invalid
+            with self.subTest(invalid=invalid), self.assertRaises(vol.Invalid):
+                validate_workspace(raw, GRID)
+        raw["battery_cycle"].update(
+            after_upper_soc_mode="hold",
+            tariff_modes={"high": "automatic", "low": "charge_only"},
+        )
+        saved = validate_workspace(raw, GRID)
+        self.assertEqual(validate_workspace(saved, GRID), saved)
+
     def choose(
         self,
         watts,
@@ -282,7 +358,8 @@ class PVGuardTests(TestCase):
             battery_cycle=SimpleNamespace(
                 mode="select.mode",
                 state=CycleState(),
-                status="battery_charging",
+                mode_rule=None,
+                requested_mode="charge_only",
                 command_status=None,
             ),
             _state=lambda key: self.states[key].state,
@@ -321,6 +398,58 @@ class PVGuardTests(TestCase):
             can_increase=True,
         )
 
+    def test_low_tariff_keeps_pv_loads_available_after_reaching_target(self):
+        self.cycle["tariff_modes"] = {"high": "automatic", "low": "charge_only"}
+        battery = self.control.battery_cycle
+        self.publish("sensor.soc", 90, "%")
+        self.publish("sensor.battery", 0, "W")
+        self.publish("sensor.grid", -1600, "W")
+
+        def select(level):
+            battery.requested_mode, _ = battery.state.step(
+                self.cycle,
+                NOW.timestamp(),
+                soc=90,
+                pv=2600,
+                surplus=1600,
+                tariff_level=level,
+            )
+            return self.evaluate()
+
+        self.assertEqual(select("low").selected.signal, -1600)
+        self.assertEqual(battery.requested_mode, "charge_only")
+        self.assertEqual(battery.state.phase, "discharge")
+        self.assertEqual(select("high").reason, "pv_waiting_mode")
+        self.publish("select.mode", "automatic", None)
+        self.assertEqual(select("high").selected.signal, -1600)
+        self.assertEqual(select("low").reason, "pv_waiting_mode")
+        self.publish("select.mode", "charge_only", None)
+        self.assertEqual(select("low").reason, "pv_selected")
+
+    def test_automatic_override_needs_feedback_and_keeps_pv_charge_priority(self):
+        cycle = self.control.battery_cycle
+        cycle.mode_rule = "Gute Prognose"
+        cycle.requested_mode = "automatic"
+        self.publish("sensor.grid", -1600, "W")
+        self.assertEqual(self.evaluate().reason, "pv_waiting_mode")
+        self.publish("select.mode", "automatic", None)
+        self.publish("switch.grid", "on", None)
+        self.assertEqual(self.evaluate().reason, "pv_waiting_mode")
+        self.publish("switch.grid", "off", None)
+        cycle.command_status = "battery_applying"
+        self.assertEqual(self.evaluate().reason, "pv_waiting_mode")
+        cycle.command_status = None
+        self.assertEqual(self.evaluate().selected.signal, -1600)
+        self.config["battery_cycle"]["dispatch"]["loads"][1]["priority"] = 5
+        self.assertEqual(self.evaluate().selected.signal, 6)
+        self.publish("sensor.grid", 0, "W")
+        self.assertEqual(self.evaluate().reason, "pv_charging")
+        self.publish("sensor.battery", 500, "W")
+        self.assertEqual(self.evaluate().reason, "pv_import")
+        for target in ("hold", "discharge_only", "charge_only"):
+            cycle.requested_mode = target
+            self.assertEqual(self.evaluate().reason, "battery_rule_priority")
+
     def test_optimized_hourly_profile_withdraws_early_step_when_clouds_arrive(self):
         self.cycle["dispatch"].update(deadline="16:00", strategy="optimized")
         self.controller.hourly = {
@@ -341,9 +470,9 @@ class PVGuardTests(TestCase):
 
     def test_missing_grid_charge_permission_phase_and_feedback_interlocks(self):
         self.publish("sensor.soc", 85, "%")
+        self.control.battery_cycle.requested_mode = "automatic"
         self.assertEqual(self.evaluate().reason, "pv_waiting_mode")
         self.publish("select.mode", "automatic", None)
-        self.control.battery_cycle.status = "battery_mode_automatic"
         self.publish("switch.grid", "on", None)
         self.assertEqual(self.evaluate().reason, "pv_waiting_mode")
         self.publish("switch.grid", "off", None)
@@ -362,7 +491,7 @@ class PVGuardTests(TestCase):
     def test_watts_fixed_switch_and_wallbox_with_nonzero_minimum(self):
         self.publish("sensor.soc", 85, "%")
         self.publish("select.mode", "automatic", None)
-        self.control.battery_cycle.status = "battery_mode_automatic"
+        self.control.battery_cycle.requested_mode = "automatic"
         self.publish("number.amps", 6, "A", min=6, max=16, step=1)
         self.publish("number.feed_in", 0, "W", min=0, max=3000, step=1)
         heater, ev = self.config["loads"]

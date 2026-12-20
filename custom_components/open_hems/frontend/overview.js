@@ -134,6 +134,10 @@ const de = {
   battery_available_pv: "PV-Überschuss für die Batterie",
   battery_phase_charge: "Ladephase",
   battery_phase_discharge: "Nach Ladegrenze",
+  battery_tariff_high: "Hochtarif",
+  battery_tariff_low: "Niedertarif",
+  battery_tariff_unknown: "Tarifstufe unbekannt",
+  battery_rule_priority: "Eine höhere Batterieregel steuert die Betriebsart",
   battery_charging: "Nur PV-Ladung freigegeben",
   battery_discharging: "Entladen für den Hausverbrauch freigegeben",
   battery_waiting_pv: "Wartet auf PV-Freigabe",
@@ -310,6 +314,10 @@ const en = {
   battery_phase_charge: "Charging phase",
   battery_phase_discharge: "After upper charge threshold",
   battery_charging: "PV charging permitted",
+  battery_tariff_high: "Peak tariff",
+  battery_tariff_low: "Off-peak tariff",
+  battery_tariff_unknown: "Tariff level unknown",
+  battery_rule_priority: "A higher-priority rule controls the battery mode",
   battery_discharging: "Discharge for home consumption permitted",
   battery_waiting_pv: "Waiting for PV availability",
   battery_pv_stabilizing: "Verifying PV availability",
@@ -972,7 +980,7 @@ class OpenHemsOverview extends HTMLElement {
       const heading = element("div");
       const status = element("div");
       heading.append(element("strong", rule.name || t.battery_auto_cycle));
-      heading.append(element("small", [t[`rule_kind_${rule.kind}`], rule.target].filter(Boolean).join(" · ")));
+      heading.append(element("small", [t[`rule_kind_${rule.kind}`], t[`battery_tariff_${rule.tariff_level}`], rule.target].filter(Boolean).join(" · ")));
       if (t[rule.status]) status.append(element("span", t[rule.status], errors.has(rule.status) ? "warning" : "quiet"));
       if (rule.reason && t[rule.reason]) {
         status.append(element("small", t[rule.reason], errors.has(rule.reason) ? "warning" : "quiet"));

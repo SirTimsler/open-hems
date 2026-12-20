@@ -64,6 +64,7 @@ _EXPORT = "open_hems/settings/export"
 _PREVIEW = "open_hems/settings/preview"
 _API_TEST = "open_hems/settings/test_tariff"
 _BATTERY_CONTROL_SETTINGS = {
+    "tariff_modes",
     "after_upper_soc_mode",
     "pv_release",
     "min_pv_w",
@@ -163,6 +164,7 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
         else [],
         "battery_rules_supported": True,
         "battery_after_upper_soc_supported": True,
+        "battery_tariff_modes_supported": True,
         "formulas_supported": True,
         "formula_decimals": {
             "default": DEFAULT_FORMULA_DECIMALS,
@@ -297,7 +299,13 @@ def _validated(
                 else "automatic"
             )
             cycle.setdefault("after_upper_soc_mode", default_mode)
-        if (
+        if known_options and (modes := cycle.get("tariff_modes")):
+            if any(target not in supported for target in modes.values()):
+                raise vol.Invalid(
+                    "Batterie: Der Betriebsart-Selektor unterstützt die gewählte "
+                    "Betriebsart für Hoch- oder Niedertarif nicht."
+                )
+        elif (
             known_options
             and (mode := cycle.get("after_upper_soc_mode"))
             and mode not in supported

@@ -143,6 +143,7 @@ const deviceActions = {
   press: ["button", "Taste auslösen"],
 };
 const batteryModes = [["automatic", "Automatik"], ["hold", "Halten"], ["charge_only", "Nur Laden"], ["discharge_only", "Nur Entladen"]];
+const batteryModesEn = [["automatic", "Automatic"], ["hold", "Hold"], ["charge_only", "Charge only"], ["discharge_only", "Discharge only"]];
 const batteryRulesUnavailable = "Der laufende Open-HEMS-Stand unterstützt Batterieregeln hier noch nicht. Aktualisiere Open HEMS und starte Home Assistant vollständig neu.";
 const days = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
 const ruleTypes = [
@@ -193,6 +194,9 @@ const controlReasons = {
   imbalance_or_voltage: "Schieflastgrenze oder Spannungsmessung prüfen", phase_confirmation: "Zuordnung der Aussenleiter bestätigen",
 };
 const controlReasonsEn = {
+  battery_cycle_selected: "Battery cycle controls the operating mode",
+  battery_rule_priority: "A higher-priority rule controls the battery mode",
+  island_paused: "Control paused until grid operation is confirmed",
   measurement_skew: "Grid and charging current readings are more than 5 seconds apart.",
   minimum_on: "Minimum run time", minimum_off: "Minimum off time", missing_request: "No load request",
   phase_limit: "Insufficient phase headroom", waiting_current: "Waiting for a fresh current measurement",
@@ -1253,7 +1257,9 @@ export class OpenHemsSettings extends HTMLElement {
     if (!rows.length) return [el("p", "Noch keine Regel eingerichtet.")];
     const german = (this.hass?.language || "de").startsWith("de");
     const reasons = german ? reasonLabels : {...reasonLabels, ...controlReasonsEn};
-    const states = {on: german ? "Ein" : "On", off: german ? "Aus" : "Off", sequence: "Ablauf starten", blocked: "Wartet", battery_cycle: "Automatischer Wechsel der Betriebsart", battery_mode: "Betriebsart", battery_profile: "Bei «Nur Entladen» wirksam"};
+    const states = {on: german ? "Ein" : "On", off: german ? "Aus" : "Off", sequence: "Ablauf starten", blocked: german ? "Wartet" : "Waiting", battery_cycle: german ? "Automatischer Wechsel der Betriebsart" : "Automatic mode selection", battery_mode: german ? "Betriebsart" : "Operating mode", battery_profile: "Bei «Nur Entladen» wirksam"};
+    const tariffs = german ? {high:"Hochtarif", low:"Niedertarif", unknown:"Tarifstufe unbekannt"}
+      : {high:"Peak tariff", low:"Off-peak tariff", unknown:"Tariff level unknown"};
     return [...rows].sort((a, b) => b.priority - a.priority).map(row => {
       const preview = el("div");
       preview.append(el("p", row.name + " · " + (states[row.action] || row.action) + " · " + (reasons[row.reason] || row.reason)));
@@ -1270,8 +1276,9 @@ export class OpenHemsSettings extends HTMLElement {
         preview.append(issues);
       }
       if (row.battery_target) {
-        const target = row.battery_watts != null ? `${row.battery_target} · ${row.battery_watts} W` : batteryModes.find(([key]) => key === row.battery_target)?.[1] || row.battery_target;
-        preview.append(el("small", target));
+        const modes = german ? batteryModes : batteryModesEn;
+        const target = row.battery_watts != null ? `${row.battery_target} · ${row.battery_watts} W` : modes.find(([key]) => key === row.battery_target)?.[1] || row.battery_target;
+        preview.append(el("small", [tariffs[row.tariff_level], target].filter(Boolean).join(" · ")));
       }
       for (const [label, steps] of [["Start", row.steps], ["Ende", row.stop_steps]]) {
         if (!steps?.length) continue;
@@ -1334,8 +1341,9 @@ export class OpenHemsSettings extends HTMLElement {
       if (!details.open || body.childNodes.length) return;
       if (automatic) {
         const mode = batteryModes.find(([key]) => key === this.afterUpperSocMode(rule))[1];
+        if (this.config.battery_tariff_modes_supported) body.append(this.batteryTariffs(rule));
         if (this.config.pv_dispatch_supported) body.append(pvRule(this, rule));
-        if (!rule.dispatch) body.append(el("p", `Laden bis ${rule.upper_soc ?? 80} % · Danach ${mode} · Neuer Ladezyklus bei ${rule.lower_soc ?? 35} %`));
+        if (!rule.dispatch && !rule.tariff_modes) body.append(el("p", `Laden bis ${rule.upper_soc ?? 80} % · Danach ${mode} · Neuer Ladezyklus bei ${rule.lower_soc ?? 35} %`));
         return;
       }
       body.append(this.fields(
@@ -1731,6 +1739,36 @@ export class OpenHemsSettings extends HTMLElement {
     }));
   }
 
+  batteryTariffs(cycle) {
+    const german = (this.hass.language || "de").startsWith("de");
+    const t = (de, en) => german ? de : en;
+    const modes = cycle.tariff_modes;
+    const fields = [this.field(t("Tarifabhängige Batteriesteuerung", "Tariff-based battery control"),
+      {enabled: !!modes}, "enabled", "checkbox", {render: true, after: enabled => {
+        if (enabled) cycle.tariff_modes = {high: "automatic", low: "charge_only"};
+        else delete cycle.tariff_modes;
+      }})];
+    if (modes) {
+      const choices = german ? batteryModes : batteryModesEn;
+      fields.push(this.fields(
+        this.field(t("Hochtarif (HT)", "Peak tariff"), modes, "high", choices),
+        this.field(t("Niedertarif (NT)", "Off-peak tariff"), modes, "low", choices),
+      ), el("p", t(
+        "«Automatik» erlaubt PV-Laden und Entladen bis zur unteren SOC-Grenze. «Nur Laden» sperrt die Entladung. Die Netzladung bleibt aus.",
+        "Automatic allows PV charging and discharge down to the lower SOC limit. Charge only blocks discharge. Grid charging stays off.")),
+      el("small", t(
+        "Bei unbekannter Tarifstufe bleibt die Entladung gesperrt. Ausnahmen wie eine Prognoseregel mit Automatik platzierst du über diesem Zyklus.",
+        "An unknown tariff level blocks discharge. Place exceptions such as a forecast rule with Automatic above this cycle.")));
+      if (!cycle.dispatch) fields.push(el("p", t(
+        `Die untere SOC-Grenze von ${cycle.lower_soc ?? 35} % änderst du unter Batterie → Ladezustand.`,
+        `Change the lower SOC limit of ${cycle.lower_soc ?? 35}% under Battery → State of charge.`)));
+      if (!["weekly", "vse"].includes(this.work.tariff_mode)) fields.push(el("p", t(
+        "Wähle unter Stromtarife einen VSE- oder Wochentarif mit zwei Preisstufen.",
+        "Select a VSE or weekly tariff with two price levels under Electricity tariffs."), "error"));
+    }
+    return this.box(t("Kostenoptimierung", "Cost optimization"), ...fields);
+  }
+
   afterUpperSocMode(cycle) {
     if (cycle.after_upper_soc_mode) return cycle.after_upper_soc_mode;
     if (this.savedBatteryCycleEnabled) return "discharge_only";
@@ -1749,7 +1787,11 @@ export class OpenHemsSettings extends HTMLElement {
       discharge_only: "Die Batterie darf bis zur unteren Grenze entladen und wechselt dann zurück zur Ladephase.",
     };
     return [
-      el("p", "An der oberen Ladegrenze wechselt Open HEMS in die gewählte Betriebsart. An der unteren Grenze startet der nächste Ladezyklus."),
+      el("p", cycle.tariff_modes
+        ? ((this.hass.language || "de").startsWith("de")
+          ? "Die Betriebsart legst du unter Regeln → Batteriezyklus nach Ladezustand → Kostenoptimierung fest. Die untere Grenze sperrt die Entladung im Zyklus."
+          : "Set the operating modes under Rules → Battery cycle → Cost optimization. The lower threshold blocks discharge in the cycle.")
+        : "An der oberen Ladegrenze wechselt Open HEMS in die gewählte Betriebsart. An der unteren Grenze startet der nächste Ladezyklus."),
       this.box("Steuerung",
         this.field("PV-Batteriesteuerung aktiv", cycle, "enabled", "checkbox"),
         this.fields(
@@ -1762,7 +1804,7 @@ export class OpenHemsSettings extends HTMLElement {
       this.box("Ladezustand", this.fields(
         this.field("Laden bis (%)", cycle, "upper_soc", "number", {default: 80, min: 0, max: 100}),
         this.field("Neuer Ladezyklus bei (%)", cycle, "lower_soc", "number", {default: 35, min: 0, max: 100}),
-      ), ...(supportsAfterUpperSoc ? [
+      ), ...(supportsAfterUpperSoc && !cycle.tariff_modes ? [
         this.field("Betriebsart nach der Ladegrenze", cycle, "after_upper_soc_mode", batteryModes,
           {default: this.afterUpperSocMode(cycle), render: true}),
         el("p", hints[this.afterUpperSocMode(cycle)]),

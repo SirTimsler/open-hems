@@ -45,7 +45,7 @@
     "step": {
       "init": {
         "title": "Configure Open HEMS",
-        "description": "Choose measurement sources and optional features.",
+        "description": "Open [Open HEMS in the sidebar](/open-hems) and select Configuration to see all tabs. Set up tariff control in the battery cycle under Rules. You can edit the existing settings here.",
         "sections": {
           "grid_limits": {
             "name": "Grid connection and load shedding",
