@@ -124,11 +124,15 @@ export function pvRule(panel, cycle) {
     const input = (label,key,type,options) => panel.field(label,plan,key,type,options);
     const sunset = plan.deadline === "sunset";
     fields.push(
-      note(t("Die obere Ladegrenze ist das Ziel. Die untere Grenze startet den nächsten Ladezyklus. Wähle unter Batterie nach der Ladegrenze Automatik.",
-        "The upper threshold is the target. The lower threshold starts a new charge cycle. Select automatic mode after reaching the target in Battery.")),
+      note(cycle.tariff_modes
+        ? t("Der Ziel-SOC bestimmt den Vorrang der Batterie vor den PV-Verbrauchern. Die Tarifstufe bestimmt die Betriebsart.",
+          "The target SOC sets battery priority over PV loads. The tariff level selects the operating mode.")
+        : t("Die obere Ladegrenze ist das Ziel. Die untere Grenze startet den nächsten Ladezyklus. Wähle unter Batterie nach der Ladegrenze Automatik.",
+          "The upper threshold is the target. The lower threshold starts a new charge cycle. Select automatic mode after reaching the target in Battery.")),
       panel.fields(
         panel.field(t("Ziel-SOC (%)", "Target SOC (%)"), cycle, "upper_soc", "number", {min:0,max:100,default:80}),
-        panel.field(t("Neuer Ladezyklus bei (%)", "Restart charging at (%)"), cycle, "lower_soc", "number", {min:0,max:100,default:35}),
+        panel.field(cycle.tariff_modes ? t("Untere SOC-Grenze (%)", "Lower SOC limit (%)") : t("Neuer Ladezyklus bei (%)", "Restart charging at (%)"),
+          cycle, "lower_soc", "number", {min:0,max:100,default:35}),
         input(t("Ladestrategie", "Charging strategy"), "strategy", [
           ["fast", t("Batterie schnellstmöglich laden", "Charge battery as early as possible")],
           ["optimized", t("Eigenverbrauch optimieren", "Optimize self-consumption")],
@@ -178,6 +182,7 @@ export function pvSummary(row, language, fallback = {}) {
     pv_charging:t("Batterie hat Vorrang","Battery takes priority"),
     pv_profile:t("Empfehlung ohne Ansteuerung","Suggestion only"),
     pv_waiting_mode:t("Warte auf bestätigte Batteriebetriebsart","Waiting for battery mode confirmation"),
+    pv_mode_blocked:t("Batteriebetriebsart sperrt die PV-Verteilung","Battery mode blocks PV allocation"),
     pv_no_draw:t("Keine Leistungsaufnahme, erneute Prüfung in fünf Minuten","No power draw, retry in five minutes"),
     pv_handover:t("Warte auf Abschaltung der anderen Last","Waiting for previous load to stop"),
     pv_import:t("Netzbezug oder Batterieentladung","Grid import or battery discharge"),

@@ -240,7 +240,8 @@ class PVDispatch:
         *,
         block: str | None,
         can_increase: bool,
-        preview: bool = False,
+        preview_mode: str | None = None,
+        preview_override: bool = False,
     ) -> DispatchPlan:
         """Evaluate the selected cycle against one coherent set of meter readings."""
         cycle = config["battery_cycle"]
@@ -259,6 +260,13 @@ class PVDispatch:
         if max(samples) - min(samples) > SAMPLE_SKEW:
             return DispatchPlan("missing_measurement")
         state = self.controller.battery_cycle
+        preview = preview_mode is not None
+        mode = preview_mode if preview else state.requested_mode
+        overridden = preview_override if preview else state.mode_rule is not None
+        if overridden and mode != "automatic":
+            block = block or "battery_rule_priority"
+        # An automatic exception can change the selector without releasing
+        # the energy reserved for the battery's PV target.
         phase = CycleState(
             phase=state.state.phase if state.mode == cycle["mode_entity"] else None
         )
@@ -293,6 +301,8 @@ class PVDispatch:
         charge = self._forecast(cycle, now, soc, pv, base, minimum)
         if block:
             return DispatchPlan(block, charge=charge)
+        if mode not in ("automatic", "charge_only"):
+            return DispatchPlan("pv_mode_blocked", charge=charge)
         if not rows:
             return DispatchPlan(excluded, charge=charge)
         # Recover running power only for the total allocation. During charge
@@ -327,18 +337,10 @@ class PVDispatch:
             )
         if not eligible:
             return DispatchPlan("pv_profile", choice, charge, free)
-        mode = "charge_only" if charging else "automatic"
         if (
             self.controller._state(cycle["mode_entity"]) != mode
             or self.controller._state(cycle["grid_charge_switch"]) != "off"
-            or (
-                not preview
-                and (
-                    state.command_status
-                    or state.status
-                    not in ("battery_charging", "battery_mode_automatic")
-                )
-            )
+            or (not preview and state.command_status)
         ):
             return DispatchPlan("pv_waiting_mode", choice, charge, free)
         if not can_increase and (not choice.running or choice.watts > self.last_watts):
@@ -423,8 +425,6 @@ class PVDispatch:
         if not cycle.get("enabled") or not cycle.get("dispatch"):
             return
         amps, oldest = control._read_currents(now)
-        if control.battery_cycle.mode_rule is not None:
-            block = block or "battery_rule_priority"
         if priority >= cycle["priority"]:
             block = block or "input_permission"
         # A full car or satisfied thermostat must not monopolise a slot

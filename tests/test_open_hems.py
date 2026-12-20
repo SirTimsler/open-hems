@@ -2686,6 +2686,145 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             await tick(6)
             self.assertEqual(calls[-1], "automatic")
 
+    async def test_tariff_cycle_save_reload_transition_and_forecast_exception(self):
+        entry = await self.add_open_hems()
+        draft = _snapshot(entry, self.hass)
+        self.assertTrue(draft["battery_tariff_modes_supported"])
+        states = self.hass.states
+        modes = {"high": "automatic", "low": "charge_only"}
+        selector = {"options": ["automatic", "hold", "charge_only", "discharge_only"]}
+        start = dt_util.as_local(dt_util.utcnow()).replace(
+            hour=6, minute=59, second=0, microsecond=0
+        )
+        states.async_set("select.mode", "charge_only", selector)
+        states.async_set("switch.grid_charge", "off")
+        draft["data"]["battery_soc_entity"] = "sensor.soc"
+        draft["options"]["workspace"] = {
+            "tariff_mode": "weekly",
+            "weekly": [
+                {
+                    "day": start.weekday(),
+                    "start": "00:00",
+                    "end": "07:00",
+                    "price": 0.2,
+                },
+                {
+                    "day": start.weekday(),
+                    "start": "07:00",
+                    "end": "21:00",
+                    "price": 0.3,
+                },
+            ],
+            "battery_cycle": {
+                "enabled": True,
+                "mode_entity": "select.mode",
+                "grid_charge_switch": "switch.grid_charge",
+                "pv_release": "none",
+                "rule_priority": 5,
+                "tariff_modes": modes,
+            },
+            "battery_rules": [
+                {
+                    "id": "forecast",
+                    "name": "Sonne",
+                    "action": "mode",
+                    "enabled": True,
+                    "priority": 10,
+                    "target": "automatic",
+                    "conditions": [
+                        {"source": "tariff_level", "op": "eq", "value": "low"},
+                        {
+                            "source": "entity",
+                            "entity": "sensor.tomorrow",
+                            "op": "gt",
+                            "value": 15,
+                        },
+                    ],
+                }
+            ],
+        }
+        connection = MagicMock()
+        await unwrap(websocket_save)(
+            self.hass,
+            connection,
+            {
+                "id": 1,
+                "entry": entry.entry_id,
+                "revision": draft["revision"],
+                "configuration": draft,
+                "confirmations": [],
+            },
+        )
+        connection.send_error.assert_not_called()
+        stored = _snapshot(entry, self.hass)["options"]["workspace"]
+        self.assertEqual(stored["battery_cycle"]["tariff_modes"], modes)
+        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        load = coordinator.load
+        cycle = load.battery_cycle
+        calls = []
+
+        @callback
+        def select(call):
+            calls.append(call.data["option"])
+            states.async_set("select.mode", calls[-1], selector)
+
+        @callback
+        def disable_grid(_call):
+            calls.append("grid off")
+            states.async_set("switch.grid_charge", "off")
+
+        self.hass.services.async_register("select", "select_option", select)
+        self.hass.services.async_register("switch", "turn_off", disable_grid)
+
+        async def tick(seconds, forecast, soc=60):
+            at = (start + timedelta(seconds=seconds)).astimezone(UTC)
+            with patch.object(dt_util, "utcnow", return_value=at):
+                states.async_set(
+                    "sensor.soc",
+                    soc,
+                    {"unit_of_measurement": "%"},
+                    timestamp=at.timestamp(),
+                )
+                states.async_set(
+                    "sensor.tomorrow",
+                    forecast,
+                    {"unit_of_measurement": "kWh"},
+                    timestamp=at.timestamp(),
+                )
+                before = (cycle.state.phase, len(calls))
+                row = load.preview(stored, entry.options, at)[0]
+                self.assertEqual((cycle.state.phase, len(calls)), before)
+                await load.async_update(at)
+                if cycle._task:
+                    await cycle._task
+                if not cycle.mode_rule:
+                    self.assertEqual(row["battery_target"], cycle.requested_mode)
+                    self.assertEqual(row["tariff_level"], cycle.tariff_level)
+                return row
+
+        with patch.object(
+            HomeAssistant, "is_running", new_callable=PropertyMock, return_value=True
+        ):
+            self.assertEqual((await tick(0, 2))["tariff_level"], "low")
+            self.assertFalse(calls)
+            states.async_set("switch.grid_charge", "on")
+            for second in (5, 10, 15):
+                self.assertEqual((await tick(second, 18))["overridden_by"], "Sonne")
+            self.assertEqual(calls, ["hold", "grid off", "automatic"])
+            await tick(20, "unavailable")
+            self.assertEqual(calls[-1], "charge_only")
+            self.assertEqual((await tick(60, 18))["tariff_level"], "high")
+            self.assertEqual(calls[-1], "automatic")
+            self.assertEqual(cycle.state.phase, "charge")
+            await tick(65, 18, soc=35)
+            self.assertEqual(calls[-1], "charge_only")
+            await tick(70, 18, soc=90)
+            self.assertEqual(calls[-1], "automatic")
+            self.assertEqual((await tick(15 * 3600, 18))["tariff_level"], "unknown")
+            self.assertEqual(calls[-1], "charge_only")
+            snapshot = overview_snapshot(coordinator, dt_util.utcnow())
+            self.assertEqual(snapshot["active_rules"][0]["tariff_level"], "unknown")
+
     async def test_higher_battery_mode_rule_temporarily_overrides_cycle(self):
         entry = await self.add_open_hems()
         mode, grid_charge, soc = (
@@ -3064,6 +3203,7 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
                     "upper_soc": 80,
                     "lower_soc": 78,
                     "after_upper_soc_mode": "automatic",
+                    "rule_priority": 5,
                     "dispatch": {
                         "capacity_kwh": 15.79,
                         "charge_w": 5000,
@@ -3074,6 +3214,24 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
                         ],
                     },
                 },
+                "battery_rules": [
+                    {
+                        "id": "sunny",
+                        "name": "PV morgen",
+                        "action": "mode",
+                        "target": "automatic",
+                        "enabled": True,
+                        "priority": 10,
+                        "conditions": [
+                            {
+                                "source": "entity",
+                                "entity": "sensor.tomorrow",
+                                "op": "gt",
+                                "value": 15,
+                            }
+                        ],
+                    }
+                ],
             },
         )
         selector = {"options": ["hold", "charge_only", "automatic", "discharge_only"]}
@@ -3214,12 +3372,38 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             states.async_set("binary_sensor.plugged", "on", timestamp=at.timestamp())
             await tick(360)
             self.assertEqual(calls[-1], ("number.amps", 8))
+            # A higher automatic rule keeps the running EV and the PV budget.
+            states.async_set(
+                "sensor.tomorrow",
+                18,
+                {"unit_of_measurement": "kWh"},
+                timestamp=at.timestamp(),
+            )
+            await tick(362, ev=1840, battery=160)
+            self.assertEqual(control.battery_cycle.mode_rule, "PV morgen")
+            self.assertEqual(calls[-1], ("number.amps", 8))
+            with patch.object(dt_util, "utcnow", return_value=at):
+                rows = control.preview(entry.options["workspace"], entry.options, at)
+                self.assertEqual(rows[0]["overridden_by"], "PV morgen")
+                self.assertEqual(rows[0]["dispatch"], dispatch.status)
+                self.assertEqual(dispatch.status["reason"], "pv_selected")
             await tick(365, battery=-100)
             self.assertEqual(dispatch.status["reason"], "pv_import")
             self.assertEqual(calls[-1], ("number.amps", 0))
             states.async_set("binary_sensor.plugged", "off", timestamp=at.timestamp())
             await tick(650)
             self.assertEqual(calls[-1], ("number.feed", -2000))
+            states.async_set(
+                "sensor.tomorrow",
+                18,
+                {"unit_of_measurement": "kWh"},
+                timestamp=at.timestamp(),
+            )
+            await tick(652, soc=44, battery=500, export=1000, heat=750)
+            self.assertEqual(control.battery_cycle.mode_rule, "PV morgen")
+            self.assertEqual(control.battery_cycle.state.phase, "charge")
+            self.assertEqual(dispatch.status["reason"], "pv_selected")
+            self.assertEqual(calls[-1], ("number.feed", -1000))
             control.supply.active = True
             control.supply.state = "uncertain"
             with patch.object(control.supply, "update"):

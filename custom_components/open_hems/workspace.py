@@ -299,6 +299,10 @@ _BATTERY_CYCLE = vol.Schema(
         vol.Optional("enabled", default=False): bool,
         vol.Optional("mode_entity"): domain("select"),
         vol.Optional("grid_charge_switch"): _SWITCH,
+        vol.Optional("tariff_modes"): {
+            vol.Required("high"): vol.In(BATTERY_MODES),
+            vol.Required("low"): vol.In(BATTERY_MODES),
+        },
         vol.Optional("dispatch"): _DISPATCH,
         vol.Optional("upper_soc", default=80): bounded(0, 100),
         vol.Optional("lower_soc", default=35): bounded(0, 100),
@@ -810,7 +814,11 @@ def validate_workspace(
             raise vol.Invalid(
                 "PV-Verteilung · Vorhandene PV-Verbraucher jeweils einmal auswählen."
             )
-        if cycle["enabled"] and cycle.get("after_upper_soc_mode") != "automatic":
+        if (
+            cycle["enabled"]
+            and not cycle.get("tariff_modes")
+            and cycle.get("after_upper_soc_mode") != "automatic"
+        ):
             raise vol.Invalid(
                 "PV-Verteilung · Nach Erreichen des Ziel-SOC Automatik wählen."
             )

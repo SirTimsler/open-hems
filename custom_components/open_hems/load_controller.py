@@ -866,39 +866,51 @@ class LoadController:
         if cycle.get("enabled"):
             mode_rule = next(
                 (
-                    rule["name"]
+                    rule
                     for rule, reason in battery_plan
                     if rule["action"] == "mode" and reason is None
                 ),
                 None,
             )
+            inputs = core if core is not None else self._entry.data
+            block = grid_block
+            if cycle["priority"] <= block_priority:
+                block = block or "input_permission"
+            if self.supply.paused:
+                block = "island_paused"
+            target = (
+                mode_rule["target"]
+                if mode_rule
+                else self.battery_cycle.preview_mode(config, inputs, now)
+            )
             plan.append(
                 {
                     "name": "Batteriezyklus nach Ladezustand",
-                    "action": "blocked" if mode_rule else "battery_cycle",
-                    "reason": grid_block
+                    "action": "blocked" if mode_rule or block else "battery_cycle",
+                    "reason": block
                     or (
-                        "input_permission"
-                        if cycle["priority"] <= block_priority
-                        else "battery_rule_priority"
+                        "battery_rule_priority"
                         if mode_rule
                         else "battery_cycle_selected"
                     ),
                     "priority": cycle.get("rule_priority", AUTOMATIC_BATTERY_PRIORITY),
-                    "overridden_by": mode_rule,
+                    "overridden_by": mode_rule["name"] if mode_rule else None,
                 }
             )
+            if cycle.get("tariff_modes") and not block and not mode_rule:
+                plan[-1]["tariff_level"] = config["current_tariff_level"] or "unknown"
+                plan[-1]["battery_target"] = target
             if cycle.get("dispatch"):
-                reason = plan[-1]["reason"]
                 preview = self.pv_dispatch.plan(
                     config,
                     grid,
-                    core if core is not None else self._entry.data,
+                    inputs,
                     now,
                     amps,
-                    block=None if reason == "battery_cycle_selected" else reason,
+                    block=block,
                     can_increase=can_increase,
-                    preview=True,
+                    preview_mode=target,
+                    preview_override=mode_rule is not None,
                 )
                 plan[-1]["dispatch"] = preview.summary()
         profiles = {
