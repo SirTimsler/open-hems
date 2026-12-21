@@ -207,7 +207,7 @@ class EnergyCalculationsTest(unittest.TestCase):
         self.assertEqual(window.progress(True, 150, 10, 15), 0)
 
 
-class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
+class HomeAssistantTestCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.directory = TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -261,6 +261,8 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
         return entry
 
+
+class HomeAssistantIntegrationTest(HomeAssistantTestCase):
     async def test_fresh_setup_does_not_enable_legacy_washer_advisory(self):
         self.set_measurements()
         with patch.object(coordinator_module, "SustainedCondition") as washer:
@@ -1594,6 +1596,76 @@ class HomeAssistantIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("open-hems", panels)
         await self.hass.config_entries.async_remove(entry.entry_id)
         self.assertNotIn("open-hems", panels)
+
+    async def test_discharge_profile_errors_identify_the_field_and_preserve_settings(
+        self,
+    ):
+        entry = await self.add_open_hems()
+        saved = _snapshot(entry)
+        draft = _snapshot(entry)
+        profiles = [{"id": "night", "name": "Nacht", "watts": 300}]
+        draft["options"]["workspace"] = {
+            "battery_cycle": {"discharge_profiles": profiles}
+        }
+        msg = {
+            "id": 1,
+            "entry": entry.entry_id,
+            "configuration": draft,
+            "confirmations": [],
+        }
+        connection = MagicMock()
+        for position, invalid, field in (
+            (1, {"name": ""}, "name"),
+            (2, {"name": "  ", "watts": 400}, "name"),
+            (2, {"watts": 400}, "name"),
+            (2, {"name": "x" * 101, "watts": 400}, "name"),
+            (2, {"name": "Tag"}, "watts"),
+            (2, {"name": "Tag", "watts": 0}, "watts"),
+            (2, {"name": "Tag", "watts": 1000001}, "watts"),
+        ):
+            with self.subTest(position=position, invalid=invalid):
+                profiles.insert(position - 1, {"id": "day", **invalid})
+                connection.reset_mock()
+                unwrap(websocket_preview)(
+                    self.hass, connection, {**msg, "condition_checks": []}
+                )
+                preview = connection.send_result.call_args.args[1]
+                self.assertIn(f"Entladeprofil {position}", preview["error"])
+                self.assertNotIn("discharge_profiles", preview["error"])
+                self.assertEqual(preview["rows"], [])
+                await unwrap(websocket_save)(
+                    self.hass, connection, {**msg, "revision": saved["revision"]}
+                )
+                connection.send_error.assert_called_once_with(
+                    1,
+                    "invalid_config",
+                    preview["error"],
+                    translation_domain=DOMAIN,
+                    translation_key=f"discharge_profile_{field}",
+                    translation_placeholders={"profile": str(position)},
+                )
+                self.assertEqual(
+                    preview["translation_key"], f"discharge_profile_{field}"
+                )
+                self.assertEqual(
+                    preview["translation_placeholders"], {"profile": str(position)}
+                )
+                self.assertEqual(_snapshot(entry), saved)
+                profiles.pop(position - 1)
+
+        profiles.append({"id": "day", "name": "Tag", "watts": 400})
+        connection.reset_mock()
+        await unwrap(websocket_save)(
+            self.hass, connection, {**msg, "revision": saved["revision"]}
+        )
+        connection.send_error.assert_not_called()
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        unwrap(websocket_get)(self.hass, connection, {"id": 2, "entry": entry.entry_id})
+        loaded = connection.send_result.call_args.args[1]
+        self.assertEqual(
+            loaded["options"]["workspace"]["battery_cycle"]["discharge_profiles"],
+            profiles,
+        )
 
     async def test_settings_backup_restores_saved_configuration_only_on_save(self):
         entry = await self.add_open_hems()

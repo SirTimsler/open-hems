@@ -385,6 +385,26 @@ _CONFIG_MESSAGE = {
 }
 
 
+def _validation_error(exc: Exception) -> tuple[str, dict[str, Any]]:
+    """Describe an invalid profile using its visible position in the editor."""
+    if isinstance(exc, vol.Invalid):
+        match exc.path:
+            case ["battery_cycle", "discharge_profiles", int(index), "name"]:
+                key = "discharge_profile_name"
+                hint = "Gib einen Profilnamen mit 1 bis 100 Zeichen ein."
+            case ["battery_cycle", "discharge_profiles", int(index), "watts"]:
+                key = "discharge_profile_watts"
+                hint = "Gib eine maximale Entladeleistung von 1 bis 1’000’000 W ein."
+            case _:
+                return str(exc), {}
+        return f"Batterie → Entladeprofil {index + 1} · {hint}", {
+            "translation_domain": DOMAIN,
+            "translation_key": key,
+            "translation_placeholders": {"profile": str(index + 1)},
+        }
+    return str(exc), {}
+
+
 @websocket_api.websocket_command({"type": _READ, vol.Required("entry"): str})
 @websocket_api.require_admin
 @callback
@@ -430,7 +450,8 @@ async def websocket_save(
                 entry, msg["configuration"], msg["confirmations"], hass
             )
         except (ValueError, TypeError, KeyError, vol.Invalid) as exc:
-            connection.send_error(msg["id"], "invalid_config", str(exc))
+            message, details = _validation_error(exc)
+            connection.send_error(msg["id"], "invalid_config", message, **details)
             return
         previous_data, previous_options = dict(entry.data), dict(entry.options)
         changed = hass.config_entries.async_update_entry(
@@ -595,7 +616,8 @@ def websocket_import(
             entry, configuration, [], hass, preparing_import=True
         )
     except (AttributeError, ValueError, TypeError, KeyError, vol.Invalid) as exc:
-        connection.send_error(msg["id"], "invalid_config", str(exc))
+        message, details = _validation_error(exc)
+        connection.send_error(msg["id"], "invalid_config", message, **details)
         return
     connection.send_result(
         msg["id"],
@@ -662,16 +684,16 @@ def websocket_preview(
         return
     now = dt_util.utcnow()
     checks = msg.get("condition_checks")
-    rows, error = [], None
+    rows, error, details = [], None, {}
     try:
         core, options = _validated(
             coordinator.entry, msg["configuration"], msg["confirmations"], hass
         )
     except (ValueError, TypeError, KeyError, vol.Invalid) as exc:
+        error, details = _validation_error(exc)
         if checks is None:
-            connection.send_error(msg["id"], "invalid_config", str(exc))
+            connection.send_error(msg["id"], "invalid_config", error, **details)
             return
-        error = str(exc)
     else:
         rows = coordinator.load.preview(options[WORKSPACE], options, now, core=core)
     if checks is None:
@@ -700,6 +722,7 @@ def websocket_preview(
             ],
             "rows": rows,
             "error": error,
+            **details,
         },
     )
 

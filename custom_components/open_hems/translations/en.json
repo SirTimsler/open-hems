@@ -45,7 +45,7 @@
     "step": {
       "init": {
         "title": "Configure Open HEMS",
-        "description": "Open [Open HEMS in the sidebar](/open-hems) and select Configuration to see all tabs. Set up tariff control in the battery cycle under Rules. You can edit the existing settings here.",
+        "description": "Open [Open HEMS in the sidebar](/open-hems) and select Configuration. Save your changes in each tab before switching tabs. Set up tariff control in the battery cycle under Rules. You can edit the existing settings here.",
         "sections": {
           "grid_limits": {
             "name": "Grid connection and load shedding",
@@ -94,6 +94,14 @@
       "tariff_source": "Select a tariff sensor or a public HTTPS URL without embedded credentials.",
       "output_conflict": "Another active Open HEMS entry already controls this output. Check the mapping in the Open HEMS panel.",
       "workspace": "This change affects configured loads. Check the phase mapping under Open HEMS → Configuration."
+    }
+  },
+  "exceptions": {
+    "discharge_profile_name": {
+      "message": "Battery → Discharge profile {profile} · Enter a profile name with 1 to 100 characters."
+    },
+    "discharge_profile_watts": {
+      "message": "Battery → Discharge profile {profile} · Enter a maximum discharge power of 1 to 1,000,000 W."
     }
   },
   "entity": {

@@ -36,6 +36,12 @@ const tabs = [
   ["battery", "Batterie"], ["notifications", "Benachrichtigungen"],
   ["inputs", "Eingänge"], ["outputs", "Ausgänge"], ["tariffs", "Stromtarife"], ["costs", "Energiekosten"],
 ];
+const englishTabNames = {
+  start: "Start", grid: "Service entrance", rules: "Rules", loads: "Loads",
+  measurements: "Measurements", forecasts: "PV forecasts", efficiency: "Efficiency",
+  battery: "Battery", notifications: "Notifications", inputs: "Inputs", outputs: "Outputs",
+  tariffs: "Electricity tariffs", costs: "Energy costs",
+};
 const backupMessages = {
   de: {
     title: "Sichern und wiederherstellen",
@@ -48,7 +54,9 @@ const backupMessages = {
     invalidJson: "Die Datei enthält kein gültiges JSON.",
     replaceDraft: "Ungespeicherte Änderungen durch die importierten Einstellungen ersetzen?",
     draftReady: "Import als Entwurf geladen. Prüfe die Einstellungen und speichere danach.",
-    checkPhases: "Import als Entwurf geladen. Bestätige unter Lasten die Aussenleiter und speichere danach.",
+    checkPhases: "Prüfe und bestätige unter Lasten die Zuordnung der Aussenleiter.",
+    saveImport: "Import speichern",
+    importScope: "Dieser Import ersetzt die Einstellungen aller Reiter.",
     withEntities: "Mit Entitätszuordnungen",
     withoutEntities: "Ohne Entitätszuordnungen",
     exportCosts: "Kostenhistorie mitsichern",
@@ -95,7 +103,9 @@ const backupMessages = {
     invalidJson: "The file does not contain valid JSON.",
     replaceDraft: "Replace unsaved changes with the imported settings?",
     draftReady: "Backup loaded as a draft. Review the settings and then save.",
-    checkPhases: "Backup loaded as a draft. Confirm the phase assignments under Loads before saving.",
+    checkPhases: "Check and confirm the phase assignments under Loads.",
+    saveImport: "Save import",
+    importScope: "This import replaces the settings on all tabs.",
     withEntities: "With entity assignments",
     withoutEntities: "Without entity assignments",
     exportCosts: "Include cost history",
@@ -274,7 +284,7 @@ function priorityAfterMove(rows, to, batteryPriority) {
 
 const style = `
   :host { display: block; }
-  nav { display: flex; flex-wrap: wrap; gap: 5px; padding-bottom: 10px; border-bottom: 1px solid var(--hems-line); }
+  nav { position: relative; display: flex; flex-wrap: wrap; gap: 5px; padding-bottom: 10px; border-bottom: 1px solid var(--hems-line); }
   button, input, select { font: inherit; }
   button {
     cursor: pointer;
@@ -345,7 +355,20 @@ const style = `
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 9px 0; }
   .warning { padding: 10px; border-inline-start: 4px solid var(--hems-warning); background: var(--hems-warning-surface); margin: 8px 0; }
   .warning p { color: var(--hems-ink); }
-  .error { color: var(--hems-error); }
+  input[aria-invalid="true"] { border-color: var(--hems-error); outline: 2px solid var(--hems-error); }
+  .error, .discard-dialog .discard {
+    color: var(--hems-error);
+    color: color-mix(in srgb, var(--hems-error) 78%, var(--hems-ink));
+  }
+  small.error { font-size: 0.95em; }
+  legend, .warning, .footer { overflow-wrap: anywhere; }
+  .discard-dialog {
+    box-sizing: border-box; width: min(26rem, calc(100% - 32px)); padding: 18px;
+    background: var(--hems-surface); color: var(--hems-ink); border: 1px solid var(--hems-line);
+    border-radius: var(--hems-radius); box-shadow: 0 12px 36px rgb(0 0 0 / 28%);
+  }
+  .discard-dialog::backdrop { background: rgb(0 0 0 / 47%); }
+  .discard-dialog .actions { justify-content: flex-end; margin: 18px 0 0; }
   details { margin: 8px 0; }
   summary { cursor: pointer; font-weight: 550; }
   .summary { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); }
@@ -438,6 +461,9 @@ export class OpenHemsSettings extends HTMLElement {
   async open(entry) {
     this.entry = entry;
     this.transfer = null;
+    this.savedConfig = null;
+    this.imported = false;
+    this.setMessage("");
     this.costHistory = null;
     this.openRules.clear();
     this.vseCatalog = null;
@@ -455,11 +481,15 @@ export class OpenHemsSettings extends HTMLElement {
       ]);
       if (this.entry === entry) this.apply(result);
     } catch (error) {
-      this.setMessage(error.message || "Konfiguration konnte nicht geladen werden.", true);
+      if (this.entry === entry) this.setMessage(error.message || "Konfiguration konnte nicht geladen werden.", true);
     }
   }
 
   apply(result, {imported = false} = {}) {
+    // Only a server read or successful save can replace the shared baseline.
+    // Each tab edits a fresh copy, including values shared by Rules and Battery.
+    if (!imported) this.savedConfig = result;
+    this.imported = imported;
     this.config = structuredClone(result);
     this.costHistory = imported ? result.cost_history : null;
     delete this.config.cost_history;
@@ -478,18 +508,69 @@ export class OpenHemsSettings extends HTMLElement {
     if (!Array.isArray(data.pv_power_entity)) {
       data.pv_power_entity = data.pv_power_entity ? [data.pv_power_entity] : [];
     }
-    const previous = {};
-    for (const [legacy, field] of [["forecast_power_entity", "power"], ["forecast_remaining_entity", "remaining"]]) {
-      if (data[legacy]) previous[field] = data[legacy];
-      delete data[legacy];
-    }
-    if (Object.keys(previous).length && !work.forecasts.length) {
-      work.forecasts.push({id: "previous-forecast", name: "Bestehende PV-Prognose", ...previous});
-    }
     work.voltage ||= {};
     this.confirmations.clear();
     this.dirty = imported;
     this.render();
+    this.initialState = JSON.stringify(this.payload());
+  }
+
+  get german() {
+    return (this.hass.language || "de").startsWith("de");
+  }
+
+  get activeName() {
+    return this.tabName(...tabs.find(([key]) => key === this.active));
+  }
+
+  async confirmDiscard() {
+    if (this.busy) return false;
+    if (!this.dirty && !this.transfer) return true;
+    const de = this.german;
+    const dialog = el("dialog", null, "discard-dialog");
+    const title = el("h3", de ? "Ungespeicherte Änderungen" : "Unsaved changes");
+    title.id = "discard-title";
+    dialog.setAttribute("aria-labelledby", title.id);
+    const message = this.imported || this.transfer
+      ? (de ? "Beim Wechsel wird der gesamte Importentwurf verworfen." : "Leaving discards the entire pending import.")
+      : (de ? `Beim Wechsel gehen deine Änderungen im Reiter «${this.activeName}» verloren.`
+        : `Leaving discards your changes on the “${this.activeName}” tab.`);
+    const description = el("p", message);
+    description.id = "discard-description";
+    dialog.setAttribute("aria-describedby", description.id);
+    const actions = el("div", null, "actions");
+    const back = this.button(de ? "Zurück" : "Back", () => dialog.close());
+    const discard = this.button(de ? "Änderungen verwerfen" : "Discard changes", () => dialog.close("discard"));
+    discard.className = "discard";
+    actions.append(back, discard);
+    dialog.append(title, description, actions);
+    this.shadowRoot.append(dialog);
+    return new Promise(resolve => {
+      dialog.addEventListener("close", () => {
+        dialog.remove();
+        resolve(dialog.returnValue === "discard");
+      }, {once: true});
+      dialog.showModal();
+    });
+  }
+
+  async switchTab(key) {
+    if (key === this.active) return true;
+    if (!await this.confirmDiscard()) return false;
+    this.active = key;
+    this.vseCatalog = null;
+    this.vseStatus = null;
+    this.vseMessage = "";
+    this.setMessage("");
+    this.apply(this.savedConfig);
+    return true;
+  }
+
+  openSection(key) {
+    if (!this.imported) return this.switchTab(key);
+    this.reviewSection = key;
+    this.render();
+    return true;
   }
 
   setMessage(message, error = false) {
@@ -501,9 +582,54 @@ export class OpenHemsSettings extends HTMLElement {
     }
   }
 
+  profileError(error) {
+    const field = {discharge_profile_name: "name", discharge_profile_watts: "watts"}[error.translation_key];
+    const position = Number(error.translation_placeholders?.profile);
+    if (!field || !Number.isInteger(position) || position < 1) return null;
+    const translated = this.hass.localize?.(
+      `component.open_hems.exceptions.${error.translation_key}.message`, error.translation_placeholders);
+    const fallback = this.german ? (error.message || error.error)
+      : `Battery → Discharge profile ${position} · ` + (field === "name"
+        ? "Enter a profile name with 1 to 100 characters." : "Enter a maximum discharge power of 1 to 1,000,000 W.");
+    return {id: `profile-${position}-${field}`, message: translated || fallback};
+  }
+
+  focusProfile({id, message}) {
+    const input = this.shadowRoot.getElementById(id);
+    if (!input) return false;
+    if (!input.hasAttribute("aria-invalid")) {
+      const hint = el("small", message, "error");
+      hint.id = id + "-error";
+      input.setAttribute("aria-invalid", "true");
+      input.setAttribute("aria-describedby", hint.id);
+      input.after(hint);
+      input.addEventListener("input", () => {
+        input.removeAttribute("aria-invalid");
+        input.removeAttribute("aria-describedby");
+        hint.remove();
+      }, {once: true});
+    }
+    input.focus({preventScroll: true});
+    input.scrollIntoView({block: "center"});
+    return true;
+  }
+
+  profileLink(issue) {
+    return this.button(this.german ? "Zum Feld" : "Go to field", async () => {
+      if (await this.openSection("battery")) this.focusProfile(issue);
+    });
+  }
+
+  showSaveError(error) {
+    const issue = this.profileError(error);
+    if (issue && this.focusProfile(issue)) return;
+    this.setMessage(issue?.message || error.message || "Speichern fehlgeschlagen.", true);
+    if (issue) this.messageNode.append(" ", this.profileLink(issue));
+  }
+
   changed() {
-    this.dirty = true;
-    if (this.saveButton) this.saveButton.disabled = this.busy;
+    this.dirty = this.imported || JSON.stringify(this.payload()) !== this.initialState;
+    if (this.saveButton) this.saveButton.disabled = !this.dirty || this.busy;
     this.setMessage("");
     if (this.rulePreview) {
       this.rulePreview.revision++;
@@ -518,23 +644,30 @@ export class OpenHemsSettings extends HTMLElement {
   }
 
   async save() {
-    if (this.busy) return;
+    if (this.busy || !this.dirty) return;
+    this.setMessage("");
     this.busy = true;
+    this.content.inert = true;
     this.saveButton.disabled = true;
+    let result, failure;
     try {
-      const result = await this.hass.callWS({
+      result = await this.hass.callWS({
         type: "open_hems/settings/save", revision: this.config.revision, ...this.payload(),
         ...(this.costHistory ? {cost_history: this.costHistory} : {}),
       });
-      this.message = "Gespeichert";
-      this.messageError = false;
-      this.apply(result);
     } catch (error) {
-      this.setMessage(error.message || "Speichern fehlgeschlagen.", true);
+      failure = error;
     } finally {
+      this.content.inert = false;
       this.busy = false;
       this.saveButton.disabled = !this.dirty;
     }
+    if (failure) {
+      this.showSaveError(failure);
+      return;
+    }
+    this.setMessage(this.german ? "Gespeichert" : "Saved");
+    this.apply(result);
   }
 
   get backupText() {
@@ -590,7 +723,7 @@ export class OpenHemsSettings extends HTMLElement {
       }
     } catch (error) {
       if (this.entry === entry) {
-        this.setMessage(error instanceof SyntaxError ? t.invalidJson : error.message || t.importFailed, true);
+        this.setMessage(error instanceof SyntaxError ? t.invalidJson : this.profileError(error)?.message || error.message || t.importFailed, true);
       }
     } finally {
       this.busy = false;
@@ -599,19 +732,32 @@ export class OpenHemsSettings extends HTMLElement {
   }
 
   applyImportedSettings(result) {
-    const t = this.backupText;
     this.transfer = null;
     this.vseCatalog = null;
     this.vseStatus = null;
     this.vseMessage = "";
-    const checkPhases = result.options.workspace.loads.some(load => load.mode === "asymmetric" && !load.phase_confirmed);
-    this.message = checkPhases ? t.checkPhases : t.draftReady;
-    if (result.omitted?.length) {
-      this.message += " " + t.discarded + " · " + result.omitted.map(item => this.importSettingName(item)).join(", ");
-    }
-    if (result.cost_history) this.message += " " + t.costsStaged;
-    this.messageError = false;
+    this.setMessage("");
+    this.reviewSection = result.options.workspace.loads.some(load => load.mode === "asymmetric" && !load.phase_confirmed)
+      ? "loads" : "start";
     this.apply(result, {imported: true});
+  }
+
+  importReview() {
+    const t = this.backupText;
+    const review = this.box(t.review, el("strong", t.importScope));
+    if (this.costHistory) review.append(el("p", t.costsStaged));
+    if (this.config.omitted?.length) review.append(el("p",
+      t.discarded + " · " + this.config.omitted.map(item => this.importSettingName(item)).join(", ")));
+    const pending = this.work.loads.some(load => load.mode === "asymmetric" && !load.phase_confirmed);
+    review.append(el("p", pending ? t.checkPhases : t.draftReady),
+      this.field(this.german ? "Bereich prüfen" : "Review section", this, "reviewSection",
+        tabs.map(([key, name]) => [key, this.tabName(key, name)]), {changeDraft: false, render: true}),
+      this.button(t.cancel, async () => {
+        if (!await this.confirmDiscard()) return;
+        this.setMessage("");
+        this.apply(this.savedConfig);
+      }));
+    return review;
   }
 
   importSettingName(setting) {
@@ -632,7 +778,7 @@ export class OpenHemsSettings extends HTMLElement {
       });
       if (this.transfer === transfer && this.isConnected) this.applyImportedSettings(result);
     } catch (error) {
-      this.setMessage(error.message || this.backupText.importFailed, true);
+      this.setMessage(this.profileError(error)?.message || error.message || this.backupText.importFailed, true);
     } finally {
       this.busy = false;
       if (this.isConnected) this.render();
@@ -736,8 +882,8 @@ export class OpenHemsSettings extends HTMLElement {
     const update = value => {
       if (value === "" && !options.keepEmpty) delete object[key];
       else object[key] = value;
-      if (options.changeDraft !== false) this.changed();
       options.after?.(value);
+      if (options.changeDraft !== false) this.changed();
       if (options.render) this.render();
     };
     if (type === "entity") {
@@ -765,6 +911,8 @@ export class OpenHemsSettings extends HTMLElement {
     }
     if (type === "checkbox") input.checked = object[key] ?? options.default ?? false;
     else input.value = object[key] ?? options.default ?? "";
+    if (options.id) input.id = options.id;
+    if (options.required) input.required = true;
     input.addEventListener(options.event || (type === "checkbox" || Array.isArray(type) ? "change" : "input"), () => {
       let value = type === "checkbox" ? input.checked : input.value;
       if ((type === "number" || options.numeric) && value !== "") value = Number(value);
@@ -806,12 +954,11 @@ export class OpenHemsSettings extends HTMLElement {
     });
   }
 
-  add(list, item, tab, created) {
+  add(list, item, created) {
     const id = [...crypto.getRandomValues(new Uint32Array(4))].map(part => part.toString(16).padStart(8, "0")).join("");
     list.push({id, ...item});
     created?.(id);
     this.changed();
-    if (tab) this.active = tab;
     this.render();
   }
 
@@ -825,6 +972,28 @@ export class OpenHemsSettings extends HTMLElement {
     if (current) current.querySelector("input").checked = false;
   }
 
+  phaseConfirmation(load) {
+    const warning = el("div", null, "warning");
+    warning.setAttribute("role", "alert");
+    warning.append(el("p", this.config.phase_warning || fallbackWarning));
+    const confirmation = this.field(this.german ? "Ich habe die physische Zuordnung von L1, L2 und L3 geprüft."
+      : "I have checked the physical assignments of L1, L2 and L3.", load, "phase_confirmed", "checkbox", {
+      after: checked => { if (checked) this.confirmations.add(load.id); else this.confirmations.delete(load.id); },
+    });
+    confirmation.id = "confirm-" + load.id;
+    warning.append(confirmation);
+    return warning;
+  }
+
+  pendingPhases() {
+    // A changed grid mapping must be confirmed before leaving this tab.
+    return this.work.loads.filter(load => load.mode === "asymmetric" &&
+      (!load.phase_confirmed || this.confirmations.has(load.id))).map(load => this.box(load.name,
+        ...load.phases.map(row => el("p", [row.phase.toUpperCase(), this.config.options.grid_limits[row.phase],
+          this.work.voltage[row.phase], row.current, row.output].filter(Boolean).join(" · "))),
+        this.phaseConfirmation(load)));
+  }
+
   connectedCallback() {
     this.scheduleRulePreview();
   }
@@ -835,7 +1004,7 @@ export class OpenHemsSettings extends HTMLElement {
   }
 
   tabName(key, name) {
-    return key === "notifications" && this.hass.language && !this.hass.language.startsWith("de") ? "Notifications" : name;
+    return this.german ? name : englishTabNames[key];
   }
 
   render() {
@@ -861,22 +1030,25 @@ export class OpenHemsSettings extends HTMLElement {
     }
     if (this.entries.length > 1) {
       const current = {entry: this.entry};
-      this.content.append(this.field("Installation", current, "entry",
-        this.entries.map(entry => [entry.entry, entry.title]), {after: id => {
-          if (!this.dirty || window.confirm("Ungespeicherte Änderungen verwerfen?")) this.open(id);
-          else this.render();
-        }}));
+      const selector = this.field("Installation", current, "entry",
+        this.entries.map(entry => [entry.entry, entry.title]), {changeDraft: false, after: async id => {
+          if (await this.confirmDiscard()) this.open(id);
+          else selector.querySelector("select").value = this.entry;
+        }});
+      this.content.append(selector);
     }
     const nav = el("nav");
     nav.setAttribute("aria-label", "Konfigurationsreiter");
     for (const [key, name] of tabs) {
-      const btn = this.button(this.tabName(key,name), () => { this.active = key; this.render(); });
+      const btn = this.button(this.tabName(key,name), () => this.switchTab(key));
       if (this.active === key) btn.setAttribute("aria-current", "page");
       nav.append(btn);
     }
     this.content.append(nav);
+    const selected = nav.querySelector('[aria-current="page"]');
+    nav.scrollLeft = selected.offsetLeft + (selected.offsetWidth - nav.clientWidth) / 2;
     const page = el("section");
-    page.append(el("h2", this.tabName(...tabs.find(([key]) => key === this.active))));
+    page.append(el("h2", this.activeName));
     const renderers = {
       start: () => this.start(), grid: () => this.grid(), rules: () => this.rules(), loads: () => this.loads(),
       measurements: () => this.points("measurement"), forecasts: () => this.forecasts(),
@@ -885,10 +1057,13 @@ export class OpenHemsSettings extends HTMLElement {
       inputs: () => this.points("input"), outputs: () => this.points("output"), tariffs: () => this.tariffs(),
       costs: () => this.energyCosts(), notifications: () => notificationSettings(this),
     };
-    page.append(...renderers[this.active]());
+    if (this.imported) page.append(this.importReview());
+    page.append(...renderers[this.imported ? this.reviewSection : this.active]());
     this.content.append(page);
     const footer = el("div", null, "actions footer");
-    this.saveButton = this.button("Änderungen speichern", () => this.save(), true);
+    const saveLabel = this.imported ? this.backupText.saveImport
+      : this.german ? `«${this.activeName}» speichern` : `Save “${this.activeName}”`;
+    this.saveButton = this.button(saveLabel, () => this.save(), true);
     this.saveButton.disabled = !this.dirty || this.busy;
     this.messageNode = el("span");
     this.messageNode.setAttribute("role", "status");
@@ -935,7 +1110,7 @@ export class OpenHemsSettings extends HTMLElement {
       ["Stromtarife", this.work.tariff_mode === "vse" ? "JSON / VSE-Standard" : this.work.tariff_mode === "weekly" ? "Wochentarif" : this.config.options.tariff.price_url || this.config.options.tariff.price_source ? "Preisquelle zugeordnet" : "Keine Preisquelle", "tariffs"],
     ]) {
       const card = el("div", null, "card");
-      card.append(el("h3", title), el("p", status), this.button("Öffnen", () => { this.active = tab; this.render(); }));
+      card.append(el("h3", title), el("p", status), this.button("Öffnen", () => this.openSection(tab)));
       summary.append(card);
     }
     const groups = this.box("Gerätegruppen");
@@ -946,12 +1121,18 @@ export class OpenHemsSettings extends HTMLElement {
       groups.append(group);
     }
     groups.append(this.button("Gruppe hinzufügen", () => this.add(this.work.groups, {name: ""})));
-    return [intro, summary, this.settingsBackup(), groups, el("small", "Beim Speichern lädt Home Assistant den Eintrag neu. Gesteuerte Lasten können dabei kurz pausieren.")];
+    return [intro, summary, ...(this.imported ? [] : [this.settingsBackup()]), groups,
+      el("small", "Beim Speichern lädt Home Assistant den Eintrag neu. Gesteuerte Lasten können dabei kurz pausieren.")];
   }
 
   grid() {
     const grid = this.config.options.grid_limits;
-    const invalidateAll = () => this.work.loads.forEach(load => this.invalidate(load));
+    const pending = el("div");
+    pending.append(...this.pendingPhases());
+    const invalidateAll = () => {
+      this.work.loads.forEach(load => this.invalidate(load));
+      pending.replaceChildren(...this.pendingPhases());
+    };
     return [
       el("p", "Die gemessenen Netzströme begrenzen die Laststeuerung. Die Spannungsmessung wird zusätzlich für die asymmetrische Regelung verwendet."),
       this.box("Hausanschluss", this.fields(
@@ -967,6 +1148,7 @@ export class OpenHemsSettings extends HTMLElement {
       ))),
       this.advanced("Lastabwurf bei Überlast", this.entityList(grid, "shed_switches")),
       ...islandSettings(this, invalidateAll),
+      pending,
     ];
   }
 
@@ -1033,6 +1215,7 @@ export class OpenHemsSettings extends HTMLElement {
     const {grid_limits: grid, wallbox, tariff} = options;
     if (kind === "measurement") return [...new Set([
       ...data.pv_power_entity, ...energyKeys.map(key => data[key]),
+      data.forecast_power_entity, data.forecast_remaining_entity,
       ...this.work.forecasts.flatMap(row => [row.power, row.today, row.remaining, row.tomorrow]), ...phases.map(phase => grid[phase]),
       ...Object.values(this.work.voltage), this.work.frequency, tariff.price_source,
       ...phases.map(phase => wallbox["ev_" + phase]),
@@ -1052,6 +1235,16 @@ export class OpenHemsSettings extends HTMLElement {
   }
 
   forecasts() {
+    // Migrate legacy sources only when the user edits the forecast settings.
+    const data = this.config.data;
+    const previous = {};
+    for (const [legacy, field] of [["forecast_power_entity", "power"], ["forecast_remaining_entity", "remaining"]]) {
+      if (data[legacy]) previous[field] = data[legacy];
+      delete data[legacy];
+    }
+    if (Object.keys(previous).length && !this.work.forecasts.length) {
+      this.work.forecasts.push({id: "previous-forecast", name: "Bestehende PV-Prognose", ...previous});
+    }
     const entries = this.config.forecast_solar_entries || [];
     const choices = [["", "Einzelne Sensoren"], ...entries.map(entry => [entry.id, entry.title])];
     const rows = this.work.forecasts.map(row => {
@@ -1111,17 +1304,7 @@ export class OpenHemsSettings extends HTMLElement {
         if (load.mode === "asymmetric") phaseFields.push(this.field("Strom-Sollwert " + phase.toUpperCase(), row, "output", "entity", {domains: ["number"], after: () => this.invalidate(load)}));
         boxes.push(this.fields(...phaseFields));
       }
-      if (load.mode === "asymmetric") {
-        const warning = el("div", null, "warning");
-        warning.setAttribute("role", "alert");
-        warning.append(el("p", this.config.phase_warning || fallbackWarning));
-        const confirmation = this.field("Ich habe die physische Zuordnung von L1, L2 und L3 geprüft.", load, "phase_confirmed", "checkbox", {
-          after: checked => { if (checked) this.confirmations.add(load.id); else this.confirmations.delete(load.id); },
-        });
-        confirmation.id = "confirm-" + load.id;
-        warning.append(confirmation);
-        boxes.push(warning);
-      }
+      if (load.mode === "asymmetric") boxes.push(this.phaseConfirmation(load));
       const override = el("div", null, "actions");
       for (const [action, title] of [["on", "30 Minuten freigeben"], ["off", "30 Minuten sperren"], ["", "Handvorgabe aufheben"]]) {
         override.append(this.button(title, () => {
@@ -1177,9 +1360,9 @@ export class OpenHemsSettings extends HTMLElement {
       list,
       ...(!this.work.battery_cycle.enabled && this.work.loads.some(load => load.mode === "pv")
         ? [this.button((this.hass.language || "de").startsWith("de") ? "Batteriezyklus für PV-Verteilung einrichten" : "Set up battery cycle for PV allocation",
-          () => { this.active = "battery"; this.render(); })] : []),
+          () => this.openSection("battery"))] : []),
       this.box("Regel hinzufügen",
-        this.field("Aktion der neuen Regel", choice, "kind", ruleTypes),
+        this.field("Aktion der neuen Regel", choice, "kind", ruleTypes, {changeDraft: false}),
         this.button("Regel hinzufügen", () => this.addRule(choice.kind))),
       this.box("Regelvorschau", el("p", this.rulePreviewText.help), result),
     ];
@@ -1239,7 +1422,9 @@ export class OpenHemsSettings extends HTMLElement {
       const output = JSON.stringify([preview.rows, preview.error]);
       if (output !== view.output) {
         view.output = output;
-        const rows = preview.error ? [el("p", preview.error, "error")] : this.rulePreviewRows(preview.rows);
+        const issue = preview.error && this.profileError(preview);
+        const rows = preview.error ? [el("p", issue?.message || preview.error, "error")] : this.rulePreviewRows(preview.rows);
+        if (issue) rows.push(this.profileLink(issue));
         view.result.replaceChildren(...rows);
       }
     } catch {
@@ -1319,7 +1504,7 @@ export class OpenHemsSettings extends HTMLElement {
         stop: [{service: "select_option", value: "automatic"}],
       },
     };
-    this.add(this.work[bucket], defaults[kind], null, id => this.openRules.add(bucket + ":" + id));
+    this.add(this.work[bucket], defaults[kind], id => this.openRules.add(bucket + ":" + id));
   }
 
   ruleCard(rows, row, index, list) {
@@ -1822,13 +2007,19 @@ export class OpenHemsSettings extends HTMLElement {
         ), el("p", "Die Wattwerte sind Startschwellen. Ordne unter Messungen die PV-Leistung und für den Überschuss zusätzlich die Netz- und Batterieleistung zu.")]
           : [el("p", "Der Wechselrichter lädt in der Ladephase, sobald PV-Energie verfügbar ist. Als Messwert für den Zyklus genügt der Ladezustand.")]),
       ),
-      this.config.battery_rules_supported === true ? this.box("Entladeprofile",
-        el("p", "Lege maximale Entladeleistungen fest. Wann ein Profil gilt, legst du unter Regeln fest."),
-        ...(cycle.discharge_profiles || []).map(profile => this.box(profile.name || "Neues Entladeprofil", this.fields(
-          this.field("Profilname", profile, "name"),
-          this.field("Maximale Entladeleistung (W)", profile, "watts", "number", {min: 1}),
-        ), this.removeButton(cycle.discharge_profiles, profile, "Entladeprofil entfernen"))),
-        this.button("Entladeprofil hinzufügen", () => this.add(cycle.discharge_profiles ||= [], {name: ""})),
+      this.config.battery_rules_supported === true ? this.box(this.german ? "Entladeprofile" : "Discharge profiles",
+        el("p", this.german
+          ? "Gib pro Profil einen Namen und die maximale Entladeleistung ein. Nach dem Speichern kannst du es unter Regeln auswählen."
+          : "Enter a name and maximum discharge power for each profile. Save it before selecting it under Rules."),
+        ...(cycle.discharge_profiles || []).map((profile, index) => this.box(
+          [this.german ? `Entladeprofil ${index + 1}` : `Discharge profile ${index + 1}`, profile.name].filter(Boolean).join(" · "),
+          this.fields(
+            this.field(this.german ? "Profilname" : "Profile name", profile, "name", "text",
+              {id: `profile-${index + 1}-name`, required: true}),
+            this.field(this.german ? "Maximale Entladeleistung (W)" : "Maximum discharge power (W)", profile, "watts", "number",
+              {id: `profile-${index + 1}-watts`, required: true, min: 1, max: 1000000}),
+          ), this.removeButton(cycle.discharge_profiles, profile, this.german ? "Entladeprofil entfernen" : "Remove discharge profile"))),
+        this.button(this.german ? "Entladeprofil hinzufügen" : "Add discharge profile", () => this.add(cycle.discharge_profiles ||= [], {name: ""})),
       ) : this.box("Entladeprofile",
         el("p", batteryRulesUnavailable),
       ),
@@ -2275,7 +2466,7 @@ export class OpenHemsSettings extends HTMLElement {
       }));
       const day = {value: this.previewDay ?? (new Date().getDay() + 6) % 7};
       fields.push(this.box("Tagesvorschau", this.field("Wochentag", day, "value", days.map((name, index) => [index, name]), {
-        numeric: true, render: true, after: value => { this.previewDay = value; },
+        numeric: true, render: true, changeDraft: false, after: value => { this.previewDay = value; },
       }), ...this.work.weekly.filter(row => row.day === day.value).sort((a, b) => a.start.localeCompare(b.start))
         .map(row => el("p", row.start + " – " + row.end + " · " + row.price + " CHF/kWh"))));
     }
