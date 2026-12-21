@@ -177,7 +177,7 @@ _OPTIONS_SCHEMA = vol.Schema(
 class OpenHemsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Configure an Open HEMS installation."""
 
-    VERSION = 5
+    VERSION = 6
 
     @staticmethod
     @callback

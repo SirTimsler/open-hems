@@ -14,6 +14,7 @@ from homeassistant.util import dt as dt_util
 
 from .autonomy import solar_intervals
 from .battery_cycle import CycleState
+from .battery_rules import battery_cycle_block
 from .const import CONF_BATTERY_POWER, CONF_GRID_POWER
 from .load_management import DEFAULT_FUSE, DEFAULT_RESERVE
 from .managed_loads import SAMPLE_SKEW
@@ -425,8 +426,7 @@ class PVDispatch:
         if not cycle.get("enabled") or not cycle.get("dispatch"):
             return
         amps, oldest = control._read_currents(now)
-        if priority >= cycle["priority"]:
-            block = block or "input_permission"
+        block = battery_cycle_block(cycle, priority, block)
         # A full car or satisfied thermostat must not monopolise a slot
         # indefinitely when its request signal remains asserted.
         if self.running:
@@ -498,9 +498,7 @@ class PVDispatch:
                     control._entry.data,
                     at,
                     amps,
-                    block="input_permission"
-                    if priority >= cycle["priority"]
-                    else guard,
+                    block=battery_cycle_block(cycle, priority, guard),
                     can_increase=False,
                 )
                 if (

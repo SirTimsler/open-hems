@@ -14,7 +14,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry
 from homeassistant.helpers.storage import Store
 
-from .battery_rules import has_battery_mode_rule, plan_battery_rules
+from .battery_rules import (
+    battery_cycle_block,
+    has_battery_mode_rule,
+    plan_battery_rules,
+)
 from .const import CONF_BATTERY_SOC, DEFAULT_UPDATE_INTERVAL, DOMAIN
 from .energy import SustainedCondition
 from .readings import PERCENT, energy_readings, number, reading
@@ -356,8 +360,7 @@ class BatteryCycle:
             if grid_block == "missing_measurement"
             else grid_block
         )
-        if self.config["priority"] <= block_priority:
-            blocked = blocked or "input_permission"
+        blocked = battery_cycle_block(self.config, block_priority, blocked)
         mode, self.status, self.surplus = self._evaluate(
             self.state,
             self.config,

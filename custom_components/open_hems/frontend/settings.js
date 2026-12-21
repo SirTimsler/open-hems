@@ -251,7 +251,7 @@ function finiteNumber(value) {
   return Number.isFinite(number) ? number : null;
 }
 
-function priorityAfterMove(rows, to, batteryPriority) {
+function priorityAfterMove(rows, to) {
   const priorities = rows.map(row => row.priority);
   const highest = row => rulePriorityLimit + (row.bucket === "battery_cycle" ? 1 : 0);
   const ceiling = Math.min(highest(rows[to]), (priorities[to - 1] ?? Infinity) - 1);
@@ -274,7 +274,7 @@ function priorityAfterMove(rows, to, batteryPriority) {
   const change = values => values.reduce((total, value, i) => {
     if (i === to || value === priorities[i]) return total;
     const shiftsPermission = rows[i].bucket === "permissions" &&
-      [0, batteryPriority].some(level => (value >= level) !== (priorities[i] >= level));
+      (value >= 0) !== (priorities[i] >= 0);
     return total + Math.abs(value - priorities[i]) + (shiftsPermission ? rulePriorityLimit : 0);
   }, 0);
   const valid = [above, below].filter(values =>
@@ -1356,7 +1356,11 @@ export class OpenHemsSettings extends HTMLElement {
     list.append(...rows.map((row, index) => this.ruleCard(rows, row, index, list)));
     const choice = {kind: "rules"};
     return [
-      el("p", "Ziehe Regeln am Griff nach oben oder unten. Weiter oben hat eine Regel Vorrang. Die Pfeile verschieben sie um eine Position."),
+      el("p", (this.hass.language || "de").startsWith("de")
+        ? "Verschiebe Regeln am Griff oder mit den Pfeilen. Die oberste passende Regel hat Vorrang."
+        : "Drag rules by their handles or use the arrows. The first matching rule takes precedence."),
+      ...(this.work.battery_cycle.enabled && this.work.permissions.length
+        ? [el("p", this.batteryPermissionHint)] : []),
       list,
       ...(!this.work.battery_cycle.enabled && this.work.loads.some(load => load.mode === "pv")
         ? [this.button((this.hass.language || "de").startsWith("de") ? "Batteriezyklus für PV-Verteilung einrichten" : "Set up battery cycle for PV allocation",
@@ -1478,12 +1482,12 @@ export class OpenHemsSettings extends HTMLElement {
     const rows = ruleBuckets.flatMap(bucket => this.work[bucket].map(rule => ({
       bucket, rule, key: bucket + ":" + rule.id,
       priority: rule.priority ?? (bucket === "permissions" ? rulePriorityLimit : 0),
-      tie: bucket === "permissions" ? 2 : bucket === "rules" && rule.action === "off" ? 1 : 0,
+      tie: bucket === "permissions" ? 3 : bucket === "rules" && rule.action === "off" ? 1 : 0,
     })));
     const cycle = this.work.battery_cycle;
     if (cycle.enabled) rows.push({
       bucket: "battery_cycle", rule: cycle, key: "battery-cycle",
-      priority: cycle.rule_priority ?? rulePriorityLimit + 1, tie: 3,
+      priority: cycle.rule_priority ?? rulePriorityLimit + 1, tie: 2,
     });
     return rows.sort((a, b) => b.priority - a.priority || b.tie - a.tie);
   }
@@ -1570,7 +1574,7 @@ export class OpenHemsSettings extends HTMLElement {
     const reordered = rows.slice();
     const [moved] = reordered.splice(from, 1);
     reordered.splice(to, 0, moved);
-    const priorities = priorityAfterMove(reordered, to, this.work.battery_cycle.priority ?? 0);
+    const priorities = priorityAfterMove(reordered, to);
     if (!priorities) return;
     for (const [index, row] of reordered.entries()) {
       if (row.priority === priorities[index]) continue;
@@ -1645,7 +1649,9 @@ export class OpenHemsSettings extends HTMLElement {
   ruleEditor({bucket, rule}) {
     if (bucket === "permissions") {
       return [
-        el("p", "Fehlt die Freigabe, pausieren die darunterstehenden Regeln. Das optionale Meldealter ist für Eingänge mit regelmässigen Aktualisierungen."),
+        el("p", (this.hass.language || "de").startsWith("de")
+          ? "Fehlt die Freigabe, pausieren die darunterstehenden Regeln. Das optionale Meldealter ist für Eingänge mit regelmässigen Aktualisierungen."
+          : "A missing permission pauses the rules below it. Set a maximum age only for inputs that report regularly."),
         this.markRuleCondition(this.box("Bedingung", this.fields(
           this.field("Eingang", rule, "entity", "entity", {domains: binaryDomains, after: () => this.updateConditionValues()}),
           this.field("Erforderlicher Zustand", rule, "state", [["on", "Aktiv"], ["off", "Inaktiv"]], {default: "on"}),
@@ -1961,6 +1967,12 @@ export class OpenHemsSettings extends HTMLElement {
     return Array.isArray(modes) && modes.length && !modes.includes("automatic") ? "discharge_only" : "automatic";
   }
 
+  get batteryPermissionHint() {
+    return (this.hass.language || "de").startsWith("de")
+      ? "Unter «Regeln» gelten für den Batteriezyklus alle Eingangsfreigaben, die über ihm stehen. Fehlt eine davon, pausieren auch die Betriebsartregeln und die PV-Verteilung."
+      : "Only input permissions above the battery cycle in Rules apply to it. A missing permission also pauses mode overrides and PV allocation.";
+  }
+
   batteryCycle() {
     const cycle = this.work.battery_cycle;
     const thresholds = cycle.pv_release !== "none";
@@ -1983,8 +1995,10 @@ export class OpenHemsSettings extends HTMLElement {
           this.field("Fronius Betriebsart", cycle, "mode_entity", "entity", {domains: ["select"], render: supportsAfterUpperSoc}),
           this.field("Fronius Netzladefreigabe", cycle, "grid_charge_switch", "entity", {domains: ["switch"]}),
         ),
-        el("p", "Open HEMS schaltet vor der Ladefreigabe die Netzladung aus und prüft die Rückmeldung von Fronius."),
-        this.field("Prioritätsgrenze für Eingangsfreigaben", cycle, "priority", "number", {default: 0, min: -10000, max: 10000, step: 1}),
+        el("p", (this.hass.language || "de").startsWith("de")
+          ? "Open HEMS schaltet «Netzladen erlauben» aus und wartet vor der Ladefreigabe auf die Bestätigung von Fronius."
+          : "Open HEMS switches off grid charging and waits for Fronius to confirm before allowing the battery to charge."),
+        el("p", this.batteryPermissionHint),
       ),
       this.box("Ladezustand", this.fields(
         this.field("Laden bis (%)", cycle, "upper_soc", "number", {default: 80, min: 0, max: 100}),

@@ -314,7 +314,8 @@ _BATTERY_CYCLE = vol.Schema(
         vol.Optional("min_surplus_w"): bounded(1, 1000000),
         vol.Optional("combination", default="all"): vol.In(("all", "any")),
         vol.Optional("stability_seconds", default=30): bounded(0, 3600),
-        vol.Optional("priority", default=0): _PRIORITY,
+        # Only accepted when reading a workspace saved with the old input gate.
+        vol.Optional("priority"): _PRIORITY,
         vol.Optional("rule_priority"): vol.All(
             vol.Coerce(int), vol.Range(min=-10000, max=AUTOMATIC_BATTERY_PRIORITY)
         ),
@@ -558,11 +559,62 @@ def _validate_pv_load(load: dict) -> None:
             )
 
 
+def battery_cycle_priority(cycle: dict) -> int:
+    """The automatic cycle starts above all rules until the user moves it."""
+    return cycle.get("rule_priority", AUTOMATIC_BATTERY_PRIORITY)
+
+
+def upgrade_battery_order(workspace: dict) -> dict:
+    """Fold the former input threshold into the rule order once, also on import."""
+    cycle = dict(workspace.get("battery_cycle", {}))
+    if "priority" not in cycle:
+        return workspace
+    threshold = cycle.pop("priority")
+    result = {**workspace, "battery_cycle": cycle}
+    if not cycle.get("enabled"):
+        return result
+
+    # Keep the cycle as close to its position as possible. Permissions win
+    # ties, so the lowest previously required permission is an upper bound.
+    old = battery_cycle_priority(cycle)
+    position = old
+    ceiling = AUTOMATIC_BATTERY_PRIORITY
+    for permission in workspace.get("permissions", ()):
+        priority = permission["priority"]
+        if priority >= threshold:
+            ceiling = min(ceiling, priority)
+        else:
+            position = max(position, priority + 1)
+
+    # Never move the cycle above an existing override. When the two old
+    # orders conflict, retain the more restrictive gate.
+    rules = workspace.get("battery_rules", ())
+    for rule in rules:
+        if rule["action"] == "mode" and rule["priority"] > old:
+            ceiling = min(ceiling, rule["priority"] - 1)
+    position = min(position, ceiling)
+    if position != old:
+        cycle["rule_priority"] = position
+    if any(
+        rule["action"] == "mode" and position < rule["priority"] <= old
+        for rule in rules
+    ):
+        # Keep lower modes below the cycle. A stable sort preserves their
+        # relative order even if several now share the cycle's priority.
+        result["battery_rules"] = [
+            {**rule, "priority": position}
+            if rule["action"] == "mode" and position < rule["priority"] <= old
+            else rule
+            for rule in sorted(rules, key=lambda rule: -rule["priority"])
+        ]
+    return result
+
+
 def validate_workspace(
     raw: dict, options: dict, *, core=None, require_phase_confirmation: bool = True
 ) -> dict:
     """Check references, electrical mappings and the weekly time table."""
-    config = _SCHEMA(raw)
+    config = upgrade_battery_order(_SCHEMA(raw))
     island = config.get("island", {})
     if island.get("mode", "off") != "off":
         grid = options.get(GRID_LIMITS, {})

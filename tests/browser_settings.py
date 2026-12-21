@@ -2,15 +2,19 @@
 
 import json
 import os
+from contextlib import asynccontextmanager
 from inspect import isawaitable, unwrap
 from pathlib import Path
 from unittest.mock import MagicMock
 from urllib.parse import urlsplit
 
+from homeassistant.components import frontend
 from playwright.async_api import async_playwright, expect
 
 from custom_components.open_hems.overview import websocket_overview
 from custom_components.open_hems.settings import (
+    _snapshot,
+    _validated,
     websocket_get,
     websocket_import,
     websocket_preview,
@@ -22,9 +26,10 @@ FRONTEND = Path(__file__).resolve().parents[1] / "custom_components/open_hems/fr
 
 
 class SettingsBrowserTest(HomeAssistantTestCase):
-    async def test_tab_drafts_and_profile_validation(self):
-        self.set_measurements()
-        entry = await self.add_open_hems()
+    @asynccontextmanager
+    async def panel(self):
+        panel = self.hass.data[frontend.DATA_PANELS]["open-hems"]
+        module_url = panel.config["_panel_custom"]["module_url"]
         errors, calls = [], []
 
         async def call_ws(message):
@@ -62,7 +67,7 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                     <style>html,body {height:100%;margin:0}</style>
                     <open-hems-overview></open-hems-overview>
                     <script type="module">
-                      import "/overview.js?v=tabs1";
+                      import "PANEL_MODULE_URL";
                       document.querySelector("open-hems-overview").hass = {
                         language:"de-CH", themes:{darkMode:true}, states:{},
                         async callWS(msg) {
@@ -71,7 +76,7 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                           return reply.result;
                         },
                       };
-                    </script>""",
+                    </script>""".replace("PANEL_MODULE_URL", module_url),
                 )
 
         async with async_playwright() as pw:
@@ -88,6 +93,14 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             def button(name):
                 return page.get_by_role("button", name=name, exact=True)
 
+            yield page, button, calls
+            self.assertFalse(errors)
+            await browser.close()
+
+    async def test_tab_drafts_and_profile_validation(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        async with self.panel() as (page, button, calls):
             await button("Konfiguration").click()
             await button("Batterie").click()
             await button("Entladeprofil hinzufügen").click()
@@ -209,5 +222,66 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             await button("Änderungen verwerfen").click()
             await expect(name).to_have_value("Nacht")
             await expect(button("«Batterie» speichern")).to_be_disabled()
-            self.assertFalse(errors)
-            await browser.close()
+
+    async def test_battery_permission_moves_preview_and_saved_order(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        self.hass.states.async_set("sensor.soc", 40, {"unit_of_measurement": "%"})
+        self.hass.states.async_set("switch.grid_charge", "off")
+        self.hass.states.async_set(
+            "select.mode", "hold", {"options": ["charge_only", "hold", "automatic"]}
+        )
+        draft = _snapshot(entry)
+        draft["data"]["battery_soc_entity"] = "sensor.soc"
+        draft["options"]["workspace"] = {
+            "battery_cycle": {
+                "enabled": True,
+                "mode_entity": "select.mode",
+                "grid_charge_switch": "switch.grid_charge",
+                "pv_release": "none",
+            },
+            "permissions": [
+                {"id": "gate", "name": "Freigabe", "entity": "binary_sensor.missing"}
+            ],
+        }
+        core, options = _validated(entry, draft, [], self.hass)
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+
+        async with self.panel() as (page, button, _):
+            await button("Konfiguration").click()
+            await button("Batterie").click()
+            await expect(
+                page.get_by_text("Prioritätsgrenze", exact=False)
+            ).to_have_count(0)
+            await expect(page.get_by_text("Fronius Netzladefreigabe")).to_be_visible()
+            await button("Regeln").click()
+            first = page.locator(".rule-item summary").first
+            active = "Der Batteriezyklus steuert die Betriebsart"
+            blocked = "Eingangsfreigabe fehlt"
+            await expect(first).to_contain_text("Batteriezyklus")
+            await expect(page.get_by_text(active)).to_be_visible()
+            await button("Freigabe · Nach oben").click()
+            await expect(first).to_contain_text("Freigabe")
+            await expect(page.get_by_text(blocked)).to_be_visible()
+            await button("«Regeln» speichern").click()
+            await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            self.assertNotIn("priority", entry.options["workspace"]["battery_cycle"])
+
+            await page.set_viewport_size({"width": 1280, "height": 820})
+            await page.reload()
+            await button("Konfiguration").click()
+            await button("Regeln").click()
+            await expect(first).to_contain_text("Freigabe")
+            await expect(page.get_by_text(blocked)).to_be_visible()
+            await button("Freigabe · Ziehen zum Verschieben").drag_to(
+                page.locator(".rule-item summary").last
+            )
+            await expect(page.get_by_text(active)).to_be_visible()
+            await button("«Regeln» speichern").click()
+            await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            await page.reload()
+            await button("Konfiguration").click()
+            await button("Regeln").click()
+            await expect(first).to_contain_text("Batteriezyklus")
+            await expect(page.get_by_text(active)).to_be_visible()

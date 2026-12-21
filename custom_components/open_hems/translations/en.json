@@ -45,7 +45,7 @@
     "step": {
       "init": {
         "title": "Configure Open HEMS",
-        "description": "Open [Open HEMS in the sidebar](/open-hems) and select Configuration. Save your changes in each tab before switching tabs. Set up tariff control in the battery cycle under Rules. You can edit the existing settings here.",
+        "description": "Open [Open HEMS in the sidebar](/open-hems) and select Configuration. Save your changes in each tab before switching tabs. Set up tariff control in the battery cycle under Rules. Place required input permissions above the battery cycle. You can edit the existing settings here.",
         "sections": {
           "grid_limits": {
             "name": "Grid connection and load shedding",
