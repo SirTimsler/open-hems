@@ -823,7 +823,7 @@ class OpenHemsOverview extends HTMLElement {
 
   async switchPage() {
     if (this.settingsShown) {
-      if (this.settings?.dirty && !window.confirm("Ungespeicherte Änderungen verwerfen?")) return;
+      if (this.settings && !await this.settings.confirmDiscard()) return;
       this.settingsShown = false;
       this.settings = undefined;
       this.render();

@@ -1,6 +1,13 @@
 # Open HEMS konfigurieren
 
-Öffne **Open HEMS → Konfiguration** in der Home-Assistant-Seitenleiste. Die Konfiguration ist für Administratoren sichtbar. Unter **Start** findest du den Einrichtungsstand und kannst Gruppen wie Wechselrichter, Ladestation oder Heizstab anlegen. Änderungen gelten nach **Änderungen speichern**. Home Assistant lädt dabei die Integration neu. Gesteuerte Verbraucher können kurz pausieren.
+Öffne **Open HEMS → Konfiguration** in der Home-Assistant-Seitenleiste. Die Konfiguration ist für Administratoren sichtbar. Unter **Start** findest du den Einrichtungsstand und kannst Gruppen wie Wechselrichter, Ladestation oder Heizstab anlegen.
+
+**Speichere jeden Reiter einzeln.** Die Schaltfläche unten nennt den aktiven Reiter, zum Beispiel **«Batterie» speichern**. Wenn du mit offenen Änderungen wechseln möchtest, hast du zwei Möglichkeiten.
+
+- **Zurück** lässt den Reiter mit deinen Eingaben offen. Du kannst die Änderungen noch prüfen und speichern.
+- **Änderungen verwerfen** öffnet den gewünschten Reiter mit den zuletzt gespeicherten Einstellungen. Der verworfene Entwurf beeinflusst die Regelvorschau nicht.
+
+Auch die Schaltflächen **Öffnen** auf der Startseite, der Wechsel der Installation und die Rückkehr zur Systemübersicht fragen vor dem Verwerfen nach. Schlägt das Speichern fehl, bleiben deine Eingaben erhalten. Beim Speichern kann Home Assistant die Integration neu laden. Gesteuerte Verbraucher können dabei kurz pausieren.
 
 Für die Entitätsauswahl suche nach dem Anzeigenamen oder der Entitäts-ID. Die Auswahl zeigt passende Entitätstypen zum jeweiligen Feld. Farben und Schrift übernimmt Open HEMS vom aktiven Home-Assistant-Theme.
 
@@ -41,7 +48,7 @@ Unter **Konfiguration → Start → Sichern und wiederherstellen** kannst du die
 
 Bei einer Vorlage führt dich der Import durch die Einstellungen mit offenen Zuordnungen. Wähle passende Entitäten oder Forecast.Solar-Einträge und gehe mit **Weiter** zum nächsten Schritt. Dieselbe Entität musst du nur einmal zuordnen. **Einstellung verwerfen** überspringt beispielsweise eine einzelne Formel, Last oder Regel. Open HEMS meldet im Entwurf auch abhängige Einstellungen, die dadurch entfallen oder deaktiviert werden. Beim Verwerfen einer Last entfallen ihre Schaltregeln.
 
-Mit **Entwurf prüfen** übernimmst du die Vorlage in die Konfiguration. Prüfe Zuordnungen und Gerätefunktionen. Bei geänderten asymmetrischen Stromvorgaben bestätigst du unter **Lasten** die Zuordnung der Aussenleiter. Erst **Änderungen speichern** ersetzt die bisherige Konfiguration.
+Mit **Entwurf prüfen** öffnest du den Import im Reiter **Start**. Über **Bereich prüfen** kannst du alle Teile der Sicherung durchsehen und korrigieren. Bei geänderten asymmetrischen Stromvorgaben bestätigst du im Bereich **Lasten** die Zuordnung der Aussenleiter. Erst **Import speichern** ersetzt die Konfiguration aller Reiter gemeinsam. Wenn du über die Reiterleiste wechselst und **Änderungen verwerfen** wählst, entfällt der gesamte Import einschliesslich einer vorgemerkten Kostenhistorie.
 
 Aktiviere **Kostenhistorie mitsichern**, um die Tageswerte, Datenabdeckung, abgeschlossenen Lastvergleiche und kumulierten Beträge zusätzlich zu exportieren. Aktiviere beim Einlesen **Bisherige Kostenhistorie durch die Sicherung ersetzen**, wenn du die Beträge aus der Datei übernehmen willst. Die Historie wird beim Speichern ersetzt. Die Recorder-Messhistorie wird separat über Home Assistant gesichert.
 
@@ -67,7 +74,7 @@ Die Neukonfiguration in Home Assistant prüft benötigte Messungen genauso wie d
 
 ## Prioritäten und Vorschau
 
-Alle Regeln stehen in einer Liste. Ziehe sie am Griff nach oben oder unten oder nutze die Pfeile. Wenn mehrere Regeln dieselbe Last, dasselbe Gerät oder dieselbe Batteriefunktion steuern, hat die oberste passende Regel Vorrang. Bestehende Regeln werden in ihrer bisherigen Prioritätsreihenfolge angezeigt. Bei Lastregeln mit bisher gleicher Priorität steht das Ausschalten vor dem Einschalten. Nach dem Verschieben speicherst du die Reihenfolge mit **Änderungen speichern**.
+Alle Regeln stehen in einer Liste. Ziehe sie am Griff nach oben oder unten oder nutze die Pfeile. Wenn mehrere Regeln dieselbe Last, dasselbe Gerät oder dieselbe Batteriefunktion steuern, hat die oberste passende Regel Vorrang. Bestehende Regeln werden in ihrer bisherigen Prioritätsreihenfolge angezeigt. Bei Lastregeln mit bisher gleicher Priorität steht das Ausschalten vor dem Einschalten. Nach dem Verschieben übernimmst du die Reihenfolge mit **«Regeln» speichern**.
 
 Neue Regeln sind zunächst deaktiviert. Eine neue Last wird erst nach **Last aktiv steuern** von Open HEMS geschaltet. Beim Bearbeiten siehst du direkt an jeder Bedingung, ob sie erfüllt (grün), nicht erfüllt (rot) oder nicht auswertbar (grau) ist. Grau erscheint etwa bei einer fehlenden Entität, einem leeren Vergleichswert oder einer veralteten Messung. Die Statusanzeige aktualisiert sich mit den aktuellen Werten. Unter **Regelvorschau** siehst du automatisch, welche Entscheidungen und Sperren für den Entwurf gelten. Die Vorschau berücksichtigt Phasenreserve, Mindestlaufzeit, Mindestpause, Ladeanforderung und ausstehende Sollwerte. Sie sendet keine Schaltbefehle. Bei einer pausierten Ladestation nennt die Kachel **Aktive Regeln** den Sperrgrund.
 
@@ -112,7 +119,7 @@ Wenn mehrere Geräteabläufe dieselbe Entität oder dasselbe in Home Assistant r
 
 Starte Home Assistant nach einem Update der Integration vollständig neu und öffne danach Open HEMS erneut. So lädt Home Assistant auch die neue Unterstützung für Batterieregeln im Hintergrund.
 
-1. Lege unter **Batterie → Entladeprofile** ein Profil an, zum Beispiel **Grundverbrauch** mit **300 W**.
+1. Lege unter **Batterie → Entladeprofile** ein Profil an, zum Beispiel **Grundverbrauch** mit **300 W**. Wähle **«Batterie» speichern**, bevor du zu **Regeln** wechselst. Fehlt der Name oder ist die maximale Entladeleistung ungültig, nennt die Meldung die Profilnummer und die Ansicht springt zum Eingabefeld.
 2. Füge unter **Regeln → Regel hinzufügen** eine Regel vom Typ **Batterie-Entladeprofil** hinzu und wähle das Profil aus. **Von 22:00 bis 06:00** läuft über Mitternacht. Optional kannst du weitere Bedingungen hinzufügen, etwa ob die Wärmepumpe läuft. Das oberste passende Entladeprofil gewinnt.
 3. Der **Batteriezyklus nach Ladezustand** erscheint beim Aktivieren standardmässig ganz oben. Ziehe eine **Batterie-Betriebsart**-Regel darüber, wenn sie bei erfüllten Bedingungen übernehmen soll. Auch während dieser Zeit merkt sich der Zyklus die zuletzt erreichte Ladezustandsgrenze. Nur die gewinnende Betriebsartregel steuert den Ausgang. Nach ihrer Freigabe setzt Open HEMS den Zyklus in der gespeicherten Phase fort. Fehlende Messwerte ändern die Phase nicht. Die Prioritätsgrenze für Eingangsfreigaben findest du unter **Batterie → Steuerung**. Wenn der Zyklus deaktiviert ist und keine Betriebsartregel greift, gibt Open HEMS die Steuerung bei erfüllten Freigaben an die Fronius-Automatik zurück.
 
@@ -211,7 +218,7 @@ Die Regel benötigt aktuelle Leistungs- und Phasenmessungen innerhalb von 15 Sek
 - **Symmetrisch.** Wähle den gemeinsamen Sollwert in A und den gemessenen Verbraucherstrom je benutztem Aussenleiter. Der kleinste verfügbare Strom bestimmt den gemeinsamen Sollwert.
 - **Asymmetrisch.** Wähle den gemessenen Verbraucherstrom und einen unabhängigen A-Sollwert pro benutztem Aussenleiter. Unter **Zuleitung** müssen die Netzströme und Spannungen aller drei Aussenleiter und die zulässige Schieflast in VA hinterlegt sein.
 
-Bei asymmetrischer Steuerung zeigt die Konfiguration eine Warnung und verlangt die Bestätigung der physischen Zuordnung. L1 am Netz-Messpunkt, L1 an der Verbrauchermessung und der Sollwert für L1 am Verbraucher müssen denselben Aussenleiter betreffen. Dasselbe gilt für L2 und L3. Bei einer Änderung dieser Zuordnung ist die Bestätigung erneut erforderlich.
+Bei asymmetrischer Steuerung zeigt die Konfiguration eine Warnung und verlangt die Bestätigung der physischen Zuordnung. L1 am Netz-Messpunkt, L1 an der Verbrauchermessung und der Sollwert für L1 am Verbraucher müssen denselben Aussenleiter betreffen. Dasselbe gilt für L2 und L3. Änderst du die Zuordnung unter **Zuleitung**, bestätigst du sie vor dem Speichern für jede betroffene Last direkt in diesem Reiter.
 
 Verwende pro Phase einen tatsächlichen, zeitnah aktualisierten Messwert. Open HEMS prüft die Struktur und Aktualität der Zuordnung. Die physische Zuordnung ist an der Anlage zu verifizieren. Der Schieflastvergleich verwendet die aus Netzstrom und Spannung ermittelten Phasenwerte. Werden erforderliche Werte ungültig oder überschreitet der Vorschlag die eingestellten Grenzen, wird der Verbraucher pausiert. Bei Kommunikationsausfall muss die Ladeeinrichtung vor Ort auf einen sicheren Wert begrenzen oder stoppen. [WV-CH 2025, Kapitel 1.6](https://www.strom.ch/de/media/13359/download#page=11) · [Kapitel 12.1](https://www.strom.ch/de/media/13359/download#page=41)
 

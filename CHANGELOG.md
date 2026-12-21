@@ -2,6 +2,8 @@
 
 ## Noch nicht veröffentlicht
 
+- Jeder Reiter speichert seine Änderungen separat. Vor dem Wechsel kannst du zurückkehren oder die Eingaben verwerfen. Bei ungültigen Entladeprofilen führt die Meldung direkt zum Profilnamen oder zur maximalen Entladeleistung.
+
 - Die Ersparniskacheln öffnen eine Monatsauswertung mit Messbeginn, Jahresauswahl, Grafik und Rechenweg in CHF. Monatssummen und erster Messtag bleiben beim Archivieren und in der Kostensicherung erhalten.
 
 - Optionale Inselerkennung mit Hausfrequenz, Ersatzmessungen und eigener Anzeige ergänzen. Tarifregeln im Inselbetrieb aussetzen und die Ersparnis für den versorgten Hausverbrauch zum gültigen Bezugspreis weiterberechnen.
