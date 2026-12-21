@@ -45,7 +45,7 @@
     "step": {
       "init": {
         "title": "Open HEMS konfigurieren",
-        "description": "Öffne [Open HEMS in der Seitenleiste](/open-hems) und wähle Konfiguration. Speichere Änderungen in jedem Reiter vor dem Wechsel. Die Tarifsteuerung der Batterie findest du unter Regeln im Batteriezyklus. Hier kannst du die bisherigen Einstellungen bearbeiten.",
+        "description": "Öffne [Open HEMS in der Seitenleiste](/open-hems) und wähle Konfiguration. Speichere Änderungen in jedem Reiter vor dem Wechsel. Die Tarifsteuerung der Batterie findest du unter Regeln im Batteriezyklus. Ordne benötigte Eingangsfreigaben über dem Batteriezyklus an. Hier kannst du die bisherigen Einstellungen bearbeiten.",
         "sections": {
           "grid_limits": {
             "name": "Hausanschluss und Lastabwurf",

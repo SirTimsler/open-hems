@@ -18,7 +18,7 @@ from homeassistant.util import dt as dt_util
 
 from .battery_cycle import BatteryCycle
 from .battery_rules import (
-    AUTOMATIC_BATTERY_PRIORITY,
+    battery_cycle_block,
     has_battery_mode_rule,
     plan_battery_rules,
 )
@@ -53,6 +53,7 @@ from .vse_tariffs import ZONE
 from .workspace import (
     WORKSPACE,
     Decision,
+    battery_cycle_priority,
     blocked_priority,
     blocking_permissions,
     decide,
@@ -873,9 +874,7 @@ class LoadController:
                 None,
             )
             inputs = core if core is not None else self._entry.data
-            block = grid_block
-            if cycle["priority"] <= block_priority:
-                block = block or "input_permission"
+            block = battery_cycle_block(cycle, block_priority, grid_block)
             if self.supply.paused:
                 block = "island_paused"
             target = (
@@ -893,7 +892,7 @@ class LoadController:
                         if mode_rule
                         else "battery_cycle_selected"
                     ),
-                    "priority": cycle.get("rule_priority", AUTOMATIC_BATTERY_PRIORITY),
+                    "priority": battery_cycle_priority(cycle),
                     "overridden_by": mode_rule["name"] if mode_rule else None,
                 }
             )

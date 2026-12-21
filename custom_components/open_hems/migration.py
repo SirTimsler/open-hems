@@ -14,7 +14,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
 from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX, WALLBOX_RULE_TARGET
-from .workspace import WORKSPACE
+from .workspace import WORKSPACE, upgrade_battery_order
 
 _LOGGER = logging.getLogger(__name__)
 _RETIRED_FIELDS = {
@@ -222,3 +222,11 @@ def migrate_tariff_rules(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if WALLBOX in options:
         options[WALLBOX] = wallbox
     hass.config_entries.async_update_entry(entry, options=options, version=5)
+
+
+def migrate_battery_order(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Replace the separate input threshold with the cycle's visible position."""
+    options = dict(entry.options)
+    if WORKSPACE in options:
+        options[WORKSPACE] = upgrade_battery_order(options[WORKSPACE])
+    hass.config_entries.async_update_entry(entry, options=options, version=6)

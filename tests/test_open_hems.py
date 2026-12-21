@@ -54,6 +54,7 @@ from custom_components.open_hems.workspace import (
     blocked_priority,
     decide,
     evaluate_conditions,
+    upgrade_battery_order,
     weekly_slots,
 )
 
@@ -1065,7 +1066,7 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
             await self.hass.config_entries.async_add(entry)
         dismiss.assert_any_call(self.hass, "open_hems_washing_machine")
         self.assertEqual(entry.state, ConfigEntryState.LOADED)
-        self.assertEqual(entry.version, 5)
+        self.assertEqual(entry.version, 6)
         self.assertEqual(entry.data, _LEGACY_DATA)
         self.assertEqual(self.hass.states.get(actuator).state, "on")
         self.assertIsNone(registry.async_get(diagnostic))
@@ -1077,6 +1078,159 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         self.assertLess(blocked_priority(self.hass, workspace, dt_util.utcnow()), 0)
         self.hass.states.async_set("binary_sensor.test_lock", "off")
         self.assertEqual(blocked_priority(self.hass, workspace, dt_util.utcnow()), 1000)
+
+    async def test_adjacent_battery_priorities_survive_another_save(self):
+        entry = await self.add_open_hems()
+        draft = _snapshot(entry)
+        draft["data"]["battery_soc_entity"] = "sensor.soc"
+        draft["options"]["workspace"] = {
+            "battery_cycle": {
+                "enabled": True,
+                "mode_entity": "select.mode",
+                "grid_charge_switch": "switch.grid_charge",
+                "pv_release": "none",
+                "priority": 1,
+                "rule_priority": -1,
+            },
+            "permissions": [
+                {
+                    "id": "lower",
+                    "name": "Unten",
+                    "entity": "binary_sensor.missing",
+                    "priority": 0,
+                }
+            ],
+            "battery_rules": [
+                {
+                    "id": "mode",
+                    "name": "Automatik",
+                    "action": "mode",
+                    "target": "automatic",
+                    "priority": 1,
+                    "enabled": True,
+                }
+            ],
+        }
+        _, draft["options"] = _validated(
+            entry, draft, [], self.hass, preparing_import=True
+        )
+        _, options = _validated(entry, draft, [], self.hass)
+        workspace = options["workspace"]
+        self.assertEqual(workspace["battery_cycle"]["rule_priority"], 0.5)
+        load = self.hass.data[DOMAIN][entry.entry_id].load
+        row, override = load.preview(
+            workspace, options, dt_util.utcnow(), core=draft["data"]
+        )
+        self.assertEqual(row["overridden_by"], "Automatik")
+        self.assertEqual(override["action"], "battery_mode")
+
+    async def test_battery_input_order_survives_migration_import_and_reload(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        states = self.hass.states
+        states.async_set("sensor.soc", 40, {"unit_of_measurement": "%"})
+        states.async_set("switch.grid_charge", "off")
+        selector = {"options": ["hold", "charge_only", "automatic"]}
+        states.async_set("select.mode", "hold", selector)
+
+        @callback
+        def select(call):
+            states.async_set("select.mode", call.data["option"], selector)
+
+        self.hass.services.async_register("select", "select_option", select)
+        draft = _snapshot(entry)
+        draft["data"]["battery_soc_entity"] = "sensor.soc"
+        draft["options"]["workspace"] = {
+            "battery_cycle": {
+                "enabled": True,
+                "mode_entity": "select.mode",
+                "grid_charge_switch": "switch.grid_charge",
+                "pv_release": "none",
+            },
+            "permissions": [
+                {
+                    "id": "upper",
+                    "name": "Oben",
+                    "entity": "binary_sensor.upper",
+                    "priority": 1,
+                    "max_age": 30,
+                },
+                {
+                    "id": "lower",
+                    "name": "Unten",
+                    "entity": "binary_sensor.lower",
+                    "priority": 0,
+                },
+            ],
+            "battery_rules": [
+                {
+                    "id": "mode",
+                    "name": "Automatik",
+                    "action": "mode",
+                    "target": "automatic",
+                    "priority": 10,
+                    "enabled": True,
+                }
+            ],
+        }
+        core, options = _validated(entry, draft, [], self.hass)
+        # Recreate a v5 save with no explicit cycle position and a threshold of 1.
+        options["workspace"]["battery_cycle"]["priority"] = 1
+        self.assertTrue(await self.hass.config_entries.async_unload(entry.entry_id))
+        self.hass.config_entries.async_update_entry(
+            entry, version=5, data=core, options=options
+        )
+        self.assertTrue(await self.hass.config_entries.async_setup(entry.entry_id))
+        self.assertEqual(entry.version, 6)
+        saved = _snapshot(entry)["options"]["workspace"]
+        self.assertNotIn("priority", saved["battery_cycle"])
+        self.assertEqual(saved["battery_cycle"]["rule_priority"], 1)
+        self.assertEqual(saved["permissions"], options["workspace"]["permissions"])
+        self.assertEqual(saved["battery_rules"][0]["priority"], 1)
+
+        connection = MagicMock()
+        unwrap(websocket_import)(
+            self.hass,
+            connection,
+            {
+                "id": 1,
+                "entry": entry.entry_id,
+                "revision": _snapshot(entry)["revision"],
+                "backup": {
+                    "format": "open_hems",
+                    "version": 1,
+                    "configuration": {"data": core, "options": options},
+                },
+            },
+        )
+        connection.send_error.assert_not_called()
+        imported = connection.send_result.call_args.args[1]["options"]["workspace"]
+        self.assertEqual(imported, saved)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        load = self.hass.data[DOMAIN][entry.entry_id].load
+        cycle = load.battery_cycle
+
+        async def check(now, blocked):
+            row = load.preview(saved, entry.options, now)[0]
+            self.assertEqual(row["priority"], 1)
+            self.assertEqual(row["action"], "blocked" if blocked else "battery_cycle")
+            cycle.update(
+                now, block_priority=load._input_block_priority(now), grid_block=None
+            )
+            if cycle._task:
+                await cycle._task
+            self.assertIsNone(cycle.mode_rule)
+            self.assertEqual(
+                states.get("select.mode").state, "hold" if blocked else "charge_only"
+            )
+            if blocked:
+                self.assertEqual(row["reason"], "input_permission")
+                self.assertEqual(cycle.status, row["reason"])
+
+        await check(dt_util.utcnow(), True)
+        states.async_set("binary_sensor.upper", "on")
+        await check(dt_util.utcnow(), False)  # The missing lower input has no effect.
+        await check(dt_util.utcnow() + timedelta(seconds=31), True)
 
     async def test_migration_removes_legacy_efficiency_and_keeps_battery_settings(self):
         entry = await self.add_open_hems()
@@ -1107,7 +1261,7 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         for store in stores:
             await store.async_save({"sample": 4})
         self.assertTrue(await self.hass.config_entries.async_setup(entry.entry_id))
-        self.assertEqual(entry.version, 5)
+        self.assertEqual(entry.version, 6)
         self.assertNotIn("inverter", entry.options)
         self.assertNotIn("battery", entry.options)
         self.assertNotIn("heating", entry.options)
@@ -1251,7 +1405,7 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         previous["wallbox"] = {**previous["wallbox"], "follow_tariff": True}
         self.hass.config_entries.async_update_entry(entry, options=previous, version=4)
         self.assertTrue(await self.hass.config_entries.async_setup(entry.entry_id))
-        self.assertEqual(entry.version, 5)
+        self.assertEqual(entry.version, 6)
         self.assertNotIn("switches", entry.options["tariff"])
         migrated = entry.options["workspace"]
         load, = migrated["loads"]
@@ -3004,7 +3158,10 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         self.assertEqual(cycle.mode_rule, "Gute Prognose")
         self.assertEqual(self.hass.states.get(mode).state, "automatic")
 
-        await tick(0, block_priority=0)
+        await tick(0, block_priority=4)
+        self.assertEqual(cycle.mode_rule, "Gute Prognose")
+        self.assertEqual(self.hass.states.get(mode).state, "automatic")
+        await tick(0, block_priority=6)
         self.assertIsNone(cycle.mode_rule)
         self.assertEqual(self.hass.states.get(mode).state, "hold")
         await tick(0, grid_block="service_overload")
@@ -3232,6 +3389,20 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         draft["options"].update(
             grid_limits={"import_positive": True, "l1": "sensor.mains"},
             workspace={
+                "permissions": [
+                    {
+                        "id": "upper",
+                        "name": "Oben",
+                        "entity": "binary_sensor.upper",
+                        "priority": 6,
+                    },
+                    {
+                        "id": "lower",
+                        "name": "Unten",
+                        "entity": "binary_sensor.lower",
+                        "priority": 4,
+                    },
+                ],
                 "loads": [
                     {
                         "id": "boiler",
@@ -3310,6 +3481,7 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         states = self.hass.states
         states.async_set("select.mode", "charge_only", selector)
         states.async_set("switch.grid_charge", "off")
+        states.async_set("binary_sensor.upper", "on")
         states.async_set("binary_sensor.plugged", "off")
         attrs = {
             "number.feed": {
@@ -3462,6 +3634,16 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
             await tick(365, battery=-100)
             self.assertEqual(dispatch.status["reason"], "pv_import")
             self.assertEqual(calls[-1], ("number.amps", 0))
+            states.async_set("binary_sensor.upper", "off", timestamp=at.timestamp())
+            await tick(370)
+            self.assertEqual(dispatch.status["reason"], "input_permission")
+            self.assertEqual(control.battery_cycle.requested_mode, "hold")
+            with patch.object(dt_util, "utcnow", return_value=at):
+                rows = control.preview(entry.options["workspace"], entry.options, at)
+                self.assertEqual(rows[0]["dispatch"]["reason"], "input_permission")
+                self.assertEqual(rows[1]["reason"], "input_permission")
+            states.async_set("binary_sensor.upper", "on", timestamp=at.timestamp())
+            await tick(375)
             states.async_set("binary_sensor.plugged", "off", timestamp=at.timestamp())
             await tick(650)
             self.assertEqual(calls[-1], ("number.feed", -2000))
@@ -4499,6 +4681,46 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
 
 
 class WorkspaceCalculationsTest(unittest.TestCase):
+    def test_lowering_legacy_cycle_preserves_mode_order_and_profiles(self):
+        profile = {"id": "profile", "action": "profile", "priority": 3}
+        old = {
+            "battery_cycle": {"enabled": True, "priority": -1},
+            "permissions": [{"priority": -1}],
+            "battery_rules": [
+                {"id": "second", "action": "mode", "priority": 4},
+                profile,
+                {"id": "first", "action": "mode", "priority": 8},
+            ],
+        }
+        new = upgrade_battery_order(old)
+        self.assertEqual(new["battery_cycle"]["rule_priority"], -1)
+        self.assertEqual(
+            [(r["id"], r["priority"]) for r in new["battery_rules"]],
+            [("first", -1), ("second", -1), ("profile", 3)],
+        )
+        self.assertEqual(old["battery_rules"][0]["priority"], 4)
+
+    def test_battery_order_migration_keeps_overrides_and_is_idempotent(self):
+        old = {
+            "battery_cycle": {"enabled": True, "priority": 8, "rule_priority": 2},
+            "permissions": [{"priority": 5}, {"priority": 8}],
+            "battery_rules": [{"action": "mode", "priority": 7}],
+        }
+        new = upgrade_battery_order(old)
+        self.assertEqual(new["battery_cycle"], {"enabled": True, "rule_priority": 6})
+        self.assertEqual(new["battery_rules"], old["battery_rules"])
+        self.assertEqual(upgrade_battery_order(new), new)
+        # Retain the higher mode's guard at 5 without also gating on 3.
+        old["permissions"].append({"priority": 3})
+        old["battery_rules"][0]["priority"] = 4
+        self.assertEqual(
+            upgrade_battery_order(old)["battery_cycle"]["rule_priority"], 3.5
+        )
+        old["battery_cycle"]["enabled"] = False
+        self.assertEqual(
+            upgrade_battery_order(old)["battery_cycle"]["rule_priority"], 2
+        )
+
     def test_local_weekly_slots_keep_the_repeated_hour(self):
         rows = [
             {"day": 6, "start": "00:00", "end": "02:30", "price": 0.1},

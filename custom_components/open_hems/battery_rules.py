@@ -2,7 +2,16 @@
 
 from homeassistant.util import dt as dt_util
 
-from .workspace import AUTOMATIC_BATTERY_PRIORITY, evaluate_conditions
+from .workspace import battery_cycle_priority, evaluate_conditions
+
+
+def battery_cycle_block(
+    cycle: dict, block_priority: int, grid_block: str | None
+) -> str | None:
+    """A missing permission above the cycle also guards its mode overrides and PV loads."""
+    if grid_block or block_priority < battery_cycle_priority(cycle):
+        return grid_block
+    return "input_permission"
 
 
 def has_battery_mode_rule(workspace):
@@ -20,7 +29,8 @@ def plan_battery_rules(
     time = local.strftime("%H:%M")
     cycle = workspace.get("battery_cycle", {})
     cycle_enabled = cycle.get("enabled")
-    cycle_priority = cycle.get("rule_priority", AUTOMATIC_BATTERY_PRIORITY)
+    cycle_priority = battery_cycle_priority(cycle)
+    cycle_block = battery_cycle_block(cycle, block_priority, grid_block)
     occupied = set()
     for rule in sorted(
         workspace.get("battery_rules", ()), key=lambda rule: -rule["priority"]
@@ -48,9 +58,7 @@ def plan_battery_rules(
         elif grid_block:
             reason = grid_block
         elif rule["priority"] <= block_priority or (
-            action == "mode"
-            and cycle_enabled
-            and cycle.get("priority", 0) <= block_priority
+            action == "mode" and cycle_enabled and cycle_block
         ):
             reason = "input_permission"
         elif action in occupied:
