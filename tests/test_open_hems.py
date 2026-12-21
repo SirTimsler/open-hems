@@ -1079,6 +1079,51 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         self.hass.states.async_set("binary_sensor.test_lock", "off")
         self.assertEqual(blocked_priority(self.hass, workspace, dt_util.utcnow()), 1000)
 
+    async def test_adjacent_battery_priorities_survive_another_save(self):
+        entry = await self.add_open_hems()
+        draft = _snapshot(entry)
+        draft["data"]["battery_soc_entity"] = "sensor.soc"
+        draft["options"]["workspace"] = {
+            "battery_cycle": {
+                "enabled": True,
+                "mode_entity": "select.mode",
+                "grid_charge_switch": "switch.grid_charge",
+                "pv_release": "none",
+                "priority": 1,
+                "rule_priority": -1,
+            },
+            "permissions": [
+                {
+                    "id": "lower",
+                    "name": "Unten",
+                    "entity": "binary_sensor.missing",
+                    "priority": 0,
+                }
+            ],
+            "battery_rules": [
+                {
+                    "id": "mode",
+                    "name": "Automatik",
+                    "action": "mode",
+                    "target": "automatic",
+                    "priority": 1,
+                    "enabled": True,
+                }
+            ],
+        }
+        _, draft["options"] = _validated(
+            entry, draft, [], self.hass, preparing_import=True
+        )
+        _, options = _validated(entry, draft, [], self.hass)
+        workspace = options["workspace"]
+        self.assertEqual(workspace["battery_cycle"]["rule_priority"], 0.5)
+        load = self.hass.data[DOMAIN][entry.entry_id].load
+        row, override = load.preview(
+            workspace, options, dt_util.utcnow(), core=draft["data"]
+        )
+        self.assertEqual(row["overridden_by"], "Automatik")
+        self.assertEqual(override["action"], "battery_mode")
+
     async def test_battery_input_order_survives_migration_import_and_reload(self):
         self.set_measurements()
         entry = await self.add_open_hems()
@@ -4665,10 +4710,11 @@ class WorkspaceCalculationsTest(unittest.TestCase):
         self.assertEqual(new["battery_cycle"], {"enabled": True, "rule_priority": 6})
         self.assertEqual(new["battery_rules"], old["battery_rules"])
         self.assertEqual(upgrade_battery_order(new), new)
-        # In a conflict, retain the higher mode's guard even for the cycle.
+        # Retain the higher mode's guard at 5 without also gating on 3.
+        old["permissions"].append({"priority": 3})
         old["battery_rules"][0]["priority"] = 4
         self.assertEqual(
-            upgrade_battery_order(old)["battery_cycle"]["rule_priority"], 3
+            upgrade_battery_order(old)["battery_cycle"]["rule_priority"], 3.5
         )
         old["battery_cycle"]["enabled"] = False
         self.assertEqual(

@@ -316,9 +316,7 @@ _BATTERY_CYCLE = vol.Schema(
         vol.Optional("stability_seconds", default=30): bounded(0, 3600),
         # Only accepted when reading a workspace saved with the old input gate.
         vol.Optional("priority"): _PRIORITY,
-        vol.Optional("rule_priority"): vol.All(
-            vol.Coerce(int), vol.Range(min=-10000, max=AUTOMATIC_BATTERY_PRIORITY)
-        ),
+        vol.Optional("rule_priority"): bounded(-10000, AUTOMATIC_BATTERY_PRIORITY),
         vol.Optional("discharge_profiles"): vol.All(
             [{**_META, vol.Required("watts"): bounded(1, 1000000)}], vol.Length(max=40)
         ),
@@ -559,7 +557,7 @@ def _validate_pv_load(load: dict) -> None:
             )
 
 
-def battery_cycle_priority(cycle: dict) -> int:
+def battery_cycle_priority(cycle: dict) -> float:
     """The automatic cycle starts above all rules until the user moves it."""
     return cycle.get("rule_priority", AUTOMATIC_BATTERY_PRIORITY)
 
@@ -578,7 +576,7 @@ def upgrade_battery_order(workspace: dict) -> dict:
     # ties, so the lowest previously required permission is an upper bound.
     old = battery_cycle_priority(cycle)
     position = old
-    ceiling = AUTOMATIC_BATTERY_PRIORITY
+    ceiling: float = AUTOMATIC_BATTERY_PRIORITY
     for permission in workspace.get("permissions", ()):
         priority = permission["priority"]
         if priority >= threshold:
@@ -586,12 +584,13 @@ def upgrade_battery_order(workspace: dict) -> dict:
         else:
             position = max(position, priority + 1)
 
-    # Never move the cycle above an existing override. When the two old
-    # orders conflict, retain the more restrictive gate.
+    # A mode at N can override the cycle while a permission at N-1 need
+    # not gate it. Allow the cycle to sit between adjacent integer ranks
+    # without moving either rule or changing its effect on other devices.
     rules = workspace.get("battery_rules", ())
     for rule in rules:
         if rule["action"] == "mode" and rule["priority"] > old:
-            ceiling = min(ceiling, rule["priority"] - 1)
+            ceiling = min(ceiling, rule["priority"] - 0.5)
     position = min(position, ceiling)
     if position != old:
         cycle["rule_priority"] = position

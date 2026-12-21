@@ -254,8 +254,10 @@ function finiteNumber(value) {
 function priorityAfterMove(rows, to) {
   const priorities = rows.map(row => row.priority);
   const highest = row => rulePriorityLimit + (row.bucket === "battery_cycle" ? 1 : 0);
-  const ceiling = Math.min(highest(rows[to]), (priorities[to - 1] ?? Infinity) - 1);
-  const floor = (priorities[to + 1] ?? -rulePriorityLimit - 1) + 1;
+  // A migrated cycle can sit between two adjacent whole-number priorities.
+  // All other rows must still have integer priorities after a move.
+  const ceiling = Math.min(highest(rows[to]), Math.ceil(priorities[to - 1] ?? Infinity) - 1);
+  const floor = Math.floor(priorities[to + 1] ?? -rulePriorityLimit - 1) + 1;
   if (floor <= ceiling) {
     priorities[to] = Math.max(floor, Math.min(ceiling, priorities[to]));
     return priorities;
