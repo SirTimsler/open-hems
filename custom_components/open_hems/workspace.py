@@ -44,7 +44,12 @@ from .readings import (
     pv_sources,
     reading,
 )
-from .solar_forecast import FORECAST_METRICS, FORECAST_SOLAR
+from .solar_forecast import (
+    FORECAST_METRICS,
+    FORECAST_PROVIDERS,
+    forecast_run,
+    run_for_sensor,
+)
 from .vse_source import public_https
 from .vse_tariffs import KINDS
 
@@ -932,7 +937,7 @@ def validate_workspace(
         entry = source.get("entry")
         if bool(entry) == bool(sensors):
             raise vol.Invalid(
-                f"{source['name']}: Forecast.Solar oder mindestens einen Prognosesensor wählen"
+                f"{source['name']}: Prognoseeintrag oder mindestens einen Prognosesensor wählen"
             )
         entities = [entry] if entry else sensors
         if len(set(entities)) != len(entities) or forecasts.intersection(entities):
@@ -1077,7 +1082,7 @@ def condition_max_age(hass: HomeAssistant, row: dict) -> timedelta | None:
     if not entity.startswith("sensor."):
         return None
     registered = er.async_get(hass).async_get(entity)
-    if registered is not None and registered.platform == FORECAST_SOLAR:
+    if registered is not None and registered.platform in FORECAST_PROVIDERS:
         return MAX_FORECAST_AGE
     return MAX_SAMPLE_AGE
 
@@ -1325,7 +1330,11 @@ def _condition_value(
         _condition_issue(issues, "rule_input_unavailable", entity)
         return None, ""
     max_age = condition_max_age(hass, row)
-    if max_age is not None and not fresh(state, now, max_age):
+    run = run_for_sensor(hass, entity) if entity.startswith("sensor.") else None
+    if max_age is not None and (
+        not fresh(state, now, max_age)
+        or (run and forecast_run(hass, run, now, max_age) is None)
+    ):
         _condition_issue(issues, "rule_input_stale", entity)
         return None, ""
     if attribute := row.get("attribute"):

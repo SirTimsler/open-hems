@@ -19,7 +19,7 @@ Für die Entitätsauswahl suche nach dem Anzeigenamen oder der Entitäts-ID. Die
 | **Regeln** | Batteriezyklus und Betriebsarten festlegen, Lasten schalten und Geräteabläufe mit Schaltern, Zahlenwerten, Auswahloptionen und Tasten einrichten. Bedingungen können Entitäten, den aktuellen Preis, Hoch- und Niedertarif, das Tariffenster und die lokale Uhrzeit vergleichen. |
 | **Lasten** | Schaltbare Lasten und [PV-Verbraucher mit oder ohne Kontakt](#pv-überschuss-mit-ziel-soc-verteilen) anlegen. Leistungsstufen, Stromgrenzen und Mindestzeiten festlegen. |
 | **Messungen** | Sensoren für Energie, Leistung und weitere Messgrössen zuordnen, benennen und gruppieren. |
-| **PV-Prognosen** | Forecast.Solar-Einträge oder einzelne Prognosesensoren zuordnen und kombinieren. |
+| **PV-Prognosen** | Swiss Solar Forecast, Forecast.Solar oder einzelne Prognosesensoren zuordnen und kombinieren. |
 | **Wirkungsgrad** | Freie Formeln mit Live-Werten, Rechenzeichen und Klammern erstellen. |
 | **Batterie** | Fronius-Entitäten zuordnen, Entladeprofile anlegen und die Laufzeitschätzung konfigurieren. |
 | **Eingänge** | Binäre Eingänge und Freigaben zuordnen, benennen und gruppieren. |
@@ -41,12 +41,12 @@ Unter **Messungen → PV-Erzeugung** kannst du mehrere Leistungssensoren hinzuf�
 
 Unter **Konfiguration → Start → Sichern und wiederherstellen** kannst du die gespeicherte Konfiguration der ausgewählten Open-HEMS-Installation als JSON exportieren.
 
-- **Mit Entitätszuordnungen** sichert die bestehenden Entitäts-IDs und Forecast.Solar-Zuordnungen.
+- **Mit Entitätszuordnungen** sichert die bestehenden Entitäts-IDs und Zuordnungen der PV-Prognosen.
 - **Ohne Entitätszuordnungen** erstellt eine Vorlage mit Platzhaltern. Gerätegruppen, Regeln, Lasten, Batterieeinstellungen, Formeln und Tarife werden übertragen. Vorübergehende Handvorgaben werden bei einer neuen Zuordnung verworfen.
 
 **Einstellungen importieren** öffnet eine Sicherung mit Zuordnungen direkt als Entwurf. Aktiviere **Vorhandene Entitätszuordnungen beim Import ersetzen**, wenn du auch eine solche Sicherung auf eine andere Anlage übertragen willst.
 
-Bei einer Vorlage führt dich der Import durch die Einstellungen mit offenen Zuordnungen. Wähle passende Entitäten oder Forecast.Solar-Einträge und gehe mit **Weiter** zum nächsten Schritt. Dieselbe Entität musst du nur einmal zuordnen. **Einstellung verwerfen** überspringt beispielsweise eine einzelne Formel, Last oder Regel. Open HEMS meldet im Entwurf auch abhängige Einstellungen, die dadurch entfallen oder deaktiviert werden. Beim Verwerfen einer Last entfallen ihre Schaltregeln.
+Bei einer Vorlage führt dich der Import durch die Einstellungen mit offenen Zuordnungen. Wähle passende Entitäten oder Einträge von Swiss Solar Forecast oder Forecast.Solar und gehe mit **Weiter** zum nächsten Schritt. Dieselbe Entität musst du nur einmal zuordnen. **Einstellung verwerfen** überspringt beispielsweise eine einzelne Formel, Last oder Regel. Open HEMS meldet im Entwurf auch abhängige Einstellungen, die dadurch entfallen oder deaktiviert werden. Beim Verwerfen einer Last entfallen ihre Schaltregeln.
 
 Mit **Entwurf prüfen** öffnest du den Import im Reiter **Start**. Über **Bereich prüfen** kannst du alle Teile der Sicherung durchsehen und korrigieren. Bei geänderten asymmetrischen Stromvorgaben bestätigst du im Bereich **Lasten** die Zuordnung der Aussenleiter. Erst **Import speichern** ersetzt die Konfiguration aller Reiter gemeinsam. Wenn du über die Reiterleiste wechselst und **Änderungen verwerfen** wählst, entfällt der gesamte Import einschliesslich einer vorgemerkten Kostenhistorie.
 
@@ -60,11 +60,28 @@ Wähle unter **Eingänge** bei binären Eingängen **Schliesser (aktiv bei Ein)*
 
 ## PV-Prognosen
 
-Unter **PV-Prognosen → PV-Prognose hinzufügen** kannst du pro Anlage einen bestehenden **Forecast.Solar-Eintrag** wählen. Die zugehörigen Sensoren für aktuelle Leistung, heutigen Gesamtertrag, heutigen Restertrag und morgigen Gesamtertrag werden automatisch zugeordnet. Falls Forecast.Solar Nordost und Südwest in zwei Einträgen bereitstellt, wähle beide. Enthält ein Eintrag bereits beide Dachflächen, genügt dieser eine Eintrag. Erfasse jede Fläche einmal.
+Unter **PV-Prognosen → PV-Prognose hinzufügen → Quelle** findest du die in Home Assistant eingerichteten Anlagen von **Swiss Solar Forecast** und **Forecast.Solar**. Open HEMS ordnet die prognostizierte Leistung, den heutigen Gesamt- und Restertrag und den morgigen Gesamtertrag automatisch zu. Die gemessene PV-Leistung bleibt separat unter **Messungen** eingerichtet.
+
+### Wechsel zu Swiss Solar Forecast
+
+1. Installiere [Swiss Solar Forecast](https://github.com/prusuino/ha_swiss_solar_forecast) separat in Home Assistant und richte dort deine Dachflächen ein. Enthält eine Anlage Nordost und Südwest, liefert sie bereits die Summe beider Flächen.
+2. Aktiviere nach Möglichkeit in Home Assistant bei dieser Anlage den Diagnosesensor **Prognoselauf**. So erkennt Open HEMS auch ältere Wetterdaten, die Swiss Solar Forecast bei einem Verbindungsunterbruch erneut meldet.
+3. Öffne in Open HEMS **Konfiguration → PV-Prognosen**. Ändere bei einer bestehenden Prognose die **Quelle** auf **Swiss Solar Forecast** und deine Anlage oder füge sie neu hinzu. Entferne weitere Prognosen derselben Dachflächen aus Open HEMS und speichere den Reiter. Forecast.Solar kann in Home Assistant zum Vergleichen eingerichtet bleiben.
+4. Vergleiche die Tageswerte in der Systemübersicht mit den Anlagensensoren von Swiss Solar Forecast. Regeln, die direkt einzelne Sensoren von Forecast.Solar verwenden, behalten ihre Zuordnung. Passe solche Bedingungen bei Bedarf separat an.
+
+**Jede Dachfläche nur einmal erfassen.** Open HEMS addiert die Quellen. Eine Schweizer Anlage kann nicht gleichzeitig mit einem ihrer einzelnen Dachsensoren gespeichert werden. Überschneidungen zwischen verschiedenen Anbietern lassen sich nicht automatisch erkennen.
+
+### Aktualität und Stundenwerte
+
+Open HEMS berücksichtigt Sensormeldungen bis zu einem Alter von zwei Stunden. Ist **Prognoselauf** aktiviert, muss zusätzlich der Zeitstempel des Wettermodells innerhalb dieser zwei Stunden liegen. Fehlt der aktivierte Sensor oder ist sein Zeitstempel ungültig, wird die Schweizer Prognose als nicht verfügbar behandelt. Bei deaktiviertem Diagnosesensor zählt nur das Meldealter der Prognosesensoren.
+
+Swiss Solar Forecast liefert die Stundenwerte für heute und morgen über die Sensorattribute. Forecast.Solar benötigt dafür die [Aktion `forecast_solar.get_forecast`](https://www.home-assistant.io/actions/forecast_solar.get_forecast/). Open HEMS verwendet eine gemeinsame Stundenkurve für einen Tag, wenn alle zugeordneten Anlagen eine Kurve dafür liefern. Diese Werte fliessen in die PV-Verteilung und die Schätzung der Akkurestlaufzeit ein. Der Sensor **PV-Ertrag morgen** enthält die mittlere Leistung pro Stunde in W im Attribut `hourly_forecast`. Open HEMS benötigt dafür keinen eigenen Wetterzugang.
+
+### Einzelne Sensoren
 
 Für andere Quellen kannst du **Einzelne Sensoren** auswählen. Ordne für die Systemübersicht den Sensor **PV-Gesamtertrag heute** und den Sensor **PV-Ertrag morgen** zu. Open HEMS addiert je Tag die zugeordneten Prognosen und zeigt das Ergebnis in kWh. Fehlt ein zugeordneter Sensorwert, erscheint für den betroffenen Tag «Nicht verfügbar». Die Prognose der momentanen Leistung und der heutige Restertrag können weiterhin separat zugeordnet werden. Bisherige Prognosesensoren erscheinen beim Öffnen der Konfiguration unter **Bestehende PV-Prognose** und werden beim Speichern übernommen.
 
-Unterstützt die Forecast.Solar-Integration die Aktion `forecast_solar.get_forecast` und sind alle Prognosequellen Forecast.Solar-Einträge, enthält der Sensor **PV-Ertrag morgen** im Attribut `hourly_forecast` zusätzlich die mittlere Prognoseleistung pro Stunde in W. Dafür sind weder eine zusätzliche Automation noch ein eigener API-Schlüssel in Open HEMS nötig. [Forecast.Solar-Aktion](https://www.home-assistant.io/actions/forecast_solar.get_forecast/)
+Bei manuell zugeordneten Sensoren verwendet Open HEMS die gewählten Einzelwerte. Für die gemeinsame Stundenkurve wähle die Anlagen direkt als Quelle.
 
 ## Wenn die Übersicht nicht lädt
 
@@ -116,7 +133,7 @@ Mit **Batterie → Akkurestlaufzeit** kannst du zusätzlich die Schätzungen bei
 
 Bei genau zwei Bedingungen bedeutet XNOR, dass beide denselben Wahrheitswert haben. Eine Bedingungsgruppe erlaubt gemischte Logik wie `(A AND B) OR C`. Wähle dafür **OR** auf Regelebene und **AND** für die Gruppe mit A und B. Fehlende Messwerte lassen sich nicht durch eine Negation als bestätigte Bedingung verwenden. Eine Regel ohne Bedingungen gilt jederzeit.
 
-Als Quellen stehen Entitätszustände und einzelne Attribute, Strompreis, Tarifstufe, Tariffenster, Uhrzeit, Zeitfenster und Wochentage zur Auswahl. Unter der gewählten Entität steht ihr aktueller Wert mit Einheit. Das optionale **Maximale Meldealter (s)** gilt auch für jeden Einzelwert einer Berechnung. Normale Sensoren verwenden standardmässig 120 Sekunden, Forecast.Solar-Sensoren zwei Stunden. In der Vorschau von Batterieregeln siehst du, ob das Zeitfenster geschlossen ist, ein Vergleich nicht zutrifft oder welcher Eingang fehlt oder zu alt ist. Ein Zeitfenster von 22:00 bis 06:00 läuft über Mitternacht. Wochentage beziehen sich auf das aktuelle lokale Datum.
+Als Quellen stehen Entitätszustände und einzelne Attribute, Strompreis, Tarifstufe, Tariffenster, Uhrzeit, Zeitfenster und Wochentage zur Auswahl. Unter der gewählten Entität steht ihr aktueller Wert mit Einheit. Das optionale **Maximale Meldealter (s)** gilt auch für jeden Einzelwert einer Berechnung. Normale Sensoren verwenden standardmässig 120 Sekunden, Sensoren von Swiss Solar Forecast und Forecast.Solar zwei Stunden. Bei aktivem **Prognoselauf** gilt das gewählte Meldealter auch für den Zeitstempel des Schweizer Wettermodells. In der Vorschau von Batterieregeln siehst du, ob das Zeitfenster geschlossen ist, ein Vergleich nicht zutrifft oder welcher Eingang fehlt oder zu alt ist. Ein Zeitfenster von 22:00 bis 06:00 läuft über Mitternacht. Wochentage beziehen sich auf das aktuelle lokale Datum.
 
 Mit **Mehrere Entitäten berechnen** kannst du zum Beispiel die Leistungen zweier MPPT-Sensoren addieren und prüfen, ob die Summe grösser als 1’500 W ist. Zur Wahl stehen Summe, Differenz, Mittelwert, Minimum, Maximum, Produkt und Quotient. Bei einer Differenz oder einem Quotienten beginnt die Berechnung mit dem ersten Wert. Leistung wird in W, Energie in kWh, Strom in A, Spannung in V und Frequenz in Hz vereinheitlicht. Bei einer Summe, Differenz oder einem Vergleich der Einzelwerte müssen die Einheiten zusammenpassen. Das angezeigte Ergebnis zeigt, in welcher Einheit du den Grenzwert eingibst.
 
