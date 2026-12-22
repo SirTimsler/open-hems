@@ -852,6 +852,106 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
             await self.hass.data[DOMAIN][entry.entry_id].async_refresh()
         await self.hass.async_block_till_done()
 
+    async def test_grid_baseload_runtime_and_registered_rule_sources(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        registry = entity_registry.async_get(self.hass)
+        entities = _snapshot(entry, self.hass)["rule_estimate_entities"]
+        self.assertEqual(set(entities), {"base_load"})
+        registry.async_update_entity(
+            entities["base_load"], new_entity_id="sensor.home_base"
+        )
+        await self.hass.async_block_till_done()
+        states = self.hass.states
+        for name, value in (("test_grid", -400), ("test_pv", 0), ("test_battery", 0)):
+            states.async_set("sensor." + name, value, {"unit_of_measurement": "W"})
+        states.async_set("sensor.soc", 55, {"unit_of_measurement": "%"})
+        states.async_set(
+            "select.mode", "hold", {"options": ["hold", "automatic", "charge_only"]}
+        )
+        states.async_set("switch.grid_charge", "off")
+        workspace = {
+            "island": {
+                "mode": "off",
+                "capacity_kwh": 10,
+                "reserve_soc": 15,
+                "efficiency": 100,
+            },
+            "battery_cycle": {
+                "mode_entity": "select.mode",
+                "grid_charge_switch": "switch.grid_charge",
+            },
+        }
+        coordinator = await self.configure_review(
+            entry, workspace, data={"battery_soc_entity": "sensor.soc"}
+        )
+        self.assertFalse(coordinator.load.supply.enabled)
+        entities = _snapshot(entry, self.hass)["rule_estimate_entities"]
+        self.assertEqual(entities["base_load"], "sensor.home_base")
+        self.assertEqual(set(entities), {"base_load", "runtime_base", "runtime_now"})
+        for key, value in (
+            ("base_load", 400),
+            ("runtime_base", 10),
+            ("runtime_now", 10),
+        ):
+            self.assertAlmostEqual(float(states.get(entities[key]).state), value)
+        view = overview_snapshot(coordinator, dt_util.utcnow())["supply"]
+        self.assertEqual(view["runtime_reserve"], 15)
+        self.assertEqual(view["base_load"], 400)
+        self.assertAlmostEqual(view["runtime_base"], 10)
+        workspace["battery_rules"] = [
+            {
+                "id": "base",
+                "name": "Grundlast",
+                "action": "mode",
+                "target": "automatic",
+                "enabled": True,
+                "conditions": [
+                    {
+                        "source": "entity",
+                        "entity": entities["base_load"],
+                        "op": "lt",
+                        "value": 450,
+                    },
+                    {
+                        "source": "entity",
+                        "entity": entities["runtime_base"],
+                        "op": "gt",
+                        "value": 8,
+                    },
+                ],
+            }
+        ]
+        coordinator = await self.configure_review(entry, workspace)
+        load = coordinator.load
+
+        def preview():
+            return load.preview(load.workspace, entry.options, dt_util.utcnow())[0]
+
+        self.assertEqual(preview()["action"], "battery_mode")
+        states.async_set("sensor.test_grid", "unavailable")
+        await coordinator.async_refresh()
+        await self.hass.async_block_till_done()
+        self.assertEqual(preview()["reason"], "rule_inputs_invalid")
+        for key in entities:
+            self.assertEqual(self.get_state(entry, "sensor", key), "unavailable")
+        self.assertIsNone(
+            overview_snapshot(coordinator, dt_util.utcnow())["supply"]["base_load"]
+        )
+
+    async def test_grid_runtime_needs_soc_and_keeps_zero_distinct_from_unknown(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        for key in ("test_grid", "test_battery", "test_pv"):
+            self.hass.states.async_set("sensor." + key, 0, {"unit_of_measurement": "W"})
+        coordinator = await self.configure_review(
+            entry, {"island": {"capacity_kwh": 10}}
+        )
+        self.assertEqual(coordinator.data["base_load"], 0)
+        self.assertIsNone(coordinator.data["runtime_now"])
+        self.assertIsNone(coordinator.data["runtime_base"])
+        self.assertEqual(float(self.get_state(entry, "sensor", "base_load")), 0)
+
     async def test_pv_sources_share_their_total_with_the_battery_and_overview(self):
         self.set_measurements()
         entry = await self.add_open_hems()
@@ -3526,6 +3626,8 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         )
         connection.send_error.assert_not_called()
         coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        self.assertAlmostEqual(coordinator.runtime_config["capacity_kwh"], 15.79)
+        self.assertIn("runtime_base", _snapshot(entry, self.hass)["rule_estimate_entities"])
         control = coordinator.load
         dispatch = control.pv_dispatch
         self.assertEqual(len(dispatch.loads), 2)

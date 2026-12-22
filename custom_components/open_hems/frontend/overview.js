@@ -3,6 +3,7 @@ const de = {
   overview: "Systemübersicht", runtimeBase: "Grundlast", runtimeNow: "Aktuelle Last",
   health: "Systemstatus", infoLabel: "Info zu", infoClose: "Schliessen",
   help: {
+    baseLoad: "Zeitgewichteter Hausverbrauch der letzten bis zu 15 Minuten ohne kurze Lastspitzen. Während einer Spitze bleibt der Wert vorläufig. Unter «Regeln» kannst du die Grundlast als Quelle auswählen.",
     runtimeBase: "Die geschätzte Akkurestlaufzeit basiert auf der berechneten Grundlast des Hauses. Open HEMS berücksichtigt die aktuelle PV-Leistung und die erwartete PV-Erzeugung bis zum Ende der verfügbaren Prognose. Kurzzeitige Verbrauchsspitzen werden aus der Grundlast herausgerechnet.",
     runtimeNow: "So lange reicht der Akku bis zur Reserve, wenn der momentane Hausverbrauch gleich bleibt. Die Schätzung berücksichtigt die aktuelle PV-Leistung und die erwartete PV-Erzeugung.",
     health: "Hier siehst du fehlende oder veraltete Messwerte, Probleme bei der Steuerung und weitere Auffälligkeiten. Über «Details anzeigen» gelangst du zum betroffenen Punkt.",
@@ -58,6 +59,10 @@ const de = {
   phase_confirmation: "Zuordnung der Aussenleiter bestätigen",
   loading: "Open HEMS wird geladen …",
   disconnected: "Die Übersicht kann Home Assistant gerade nicht erreichen.",
+  timeout: "Home Assistant hat die Übersicht nach 10 Sekunden noch nicht geliefert.",
+  responseError: "Open HEMS konnte die Daten der Übersicht nicht anzeigen.",
+  retry: "Erneut laden", retrying: "Open HEMS versucht es automatisch erneut.",
+  baseLoad: "Grundlast", provisional: "Vorläufig", basePeriod: "Bis zu 15 Minuten",
   empty: "Keine aktive Open-HEMS-Installation.",
   allOK: "Keine Störung erkannt",
   oneIssue: "1 Auffälligkeit",
@@ -182,6 +187,7 @@ const en = {
   overview: "System overview", runtimeBase: "Baseload", runtimeNow: "Current load",
   health: "System status", infoLabel: "Info about", infoClose: "Close",
   help: {
+    baseLoad: "Time-weighted household consumption over the last 15 minutes or less, excluding short peaks. The value is provisional during a peak. Choose Baseload as a source in Rules.",
     runtimeBase: "Estimated battery runtime is based on the calculated household baseload. It includes current solar power and expected generation through the available forecast. Short consumption peaks are excluded from the baseload.",
     runtimeNow: "Estimated time until the battery reaches its reserve if current household consumption stays constant. Includes current solar power and expected solar generation.",
     health: "Shows missing or stale measurements, control problems and other issues. Choose Show details to jump to the affected point.",
@@ -237,6 +243,10 @@ const en = {
   phase_confirmation: "Confirm phase mapping",
   loading: "Loading Open HEMS …",
   disconnected: "The overview cannot reach Home Assistant.",
+  timeout: "Home Assistant has not returned the overview after 10 seconds.",
+  responseError: "Open HEMS could not display the overview data.",
+  retry: "Retry", retrying: "Open HEMS will retry automatically.",
+  baseLoad: "Baseload", provisional: "Provisional", basePeriod: "Up to 15 minutes",
   empty: "No active Open HEMS installation.",
   allOK: "No issues detected",
   oneIssue: "1 issue",
@@ -378,7 +388,7 @@ function frontendAsset(path) {
   return asset.href;
 }
 
-const [{supplyCard}, {savingsDialog}, {pvSummary}] = await Promise.all([
+const [{supplyCard, runtimeCard}, {savingsDialog}, {pvSummary}] = await Promise.all([
   import(frontendAsset("island.js")),
   import(frontendAsset("savings.js")),
   import(frontendAsset("pv-dispatch.js")),
@@ -425,6 +435,8 @@ template.innerHTML = `
     .supply-card h3 { margin:4px 0 0; font-size:1.1em; }
     .supply-head, .decision { display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:space-between; }
     .duration-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+    .group > .duration-grid { margin: 8px 12px; }
+    .group:has(> .duration-grid) > :is(p,small) { display:block; margin: 8px 12px; }
     .duration-grid .metric > strong { font-size:1.2em; }
     @media (max-width:350px) { .duration-grid { grid-template-columns:1fr; } }
     .supply-card small { display:block; color:var(--hems-muted); font-weight:400; }
@@ -575,7 +587,6 @@ template.innerHTML = `
     .overview-section h2 { margin-bottom: 8px; }
     .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
     .pv-metrics { padding: 0 12px 12px; }
-    .three-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .metric {
       background: var(--hems-surface);
       border: 1px solid var(--hems-line);
@@ -706,7 +717,6 @@ template.innerHTML = `
       main { padding: 18px 12px 32px; }
       h1 { font-size: var(--ha-font-size-2xl, 24px); margin-bottom: 12px; }
       .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .three-metrics > :first-child { grid-column: 1 / -1; }
       table, tbody { display: block; }
       thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
       tr {
@@ -765,9 +775,16 @@ class OpenHemsOverview extends HTMLElement {
     this.language = "de-CH";
     this.groupChoices = new Map();
     this.costPeriods = new Map();
+    this.resume = event => {
+      if (event?.type === "pageshow" && !event.persisted) return;
+      if (document.hidden || !this.isConnected) return;
+      this.cancelRefresh();
+      this.refresh();
+    };
   }
 
   set hass(hass) {
+    const connectionChanged = this._hass && this._hass.connection !== hass.connection;
     this._hass = hass;
     this.menu.hass = hass;
     this.toggleAttribute("dark", hass.themes?.darkMode === true);
@@ -779,6 +796,7 @@ class OpenHemsOverview extends HTMLElement {
       this.render();
     }
     if (this.isConnected && !this.timer) this.start();
+    else if (connectionChanged) this.resume();
   }
 
   set narrow(narrow) {
@@ -787,10 +805,21 @@ class OpenHemsOverview extends HTMLElement {
 
   connectedCallback() {
     this.render();
+    document.addEventListener("visibilitychange", this.resume);
+    window.addEventListener("online", this.resume);
+    window.addEventListener("pageshow", this.resume);
     if (this._hass && !this.timer) this.start();
+    if (!this._hass) this.waitForHass = setTimeout(() => {
+      if (!this._hass) this.showError("disconnected");
+    }, 10000);
   }
 
   disconnectedCallback() {
+    document.removeEventListener("visibilitychange", this.resume);
+    window.removeEventListener("online", this.resume);
+    window.removeEventListener("pageshow", this.resume);
+    clearTimeout(this.waitForHass);
+    this.cancelRefresh();
     clearInterval(this.timer);
     this.timer = undefined;
     this.infoDialog.close();
@@ -798,26 +827,56 @@ class OpenHemsOverview extends HTMLElement {
   }
 
   start() {
+    clearTimeout(this.waitForHass);
     this.timer = setInterval(() => this.refresh(), 5000);
     this.refresh();
   }
 
+  cancelRefresh() {
+    clearTimeout(this.request?.timer);
+    this.request = undefined;
+  }
+
+  showError(reason) {
+    if (this.loadError === reason) return;
+    this.loadError = reason;
+    this.render();
+  }
+
   async refresh() {
-    if (this.refreshing) return;
-    this.refreshing = true;
+    if (this.request || !this.isConnected || !this._hass || document.hidden) return;
+    // A lost WebSocket request can stay pending across a mobile reconnect.
+    // Retire only this request and ignore replies from a previous connection.
+    const request = {};
+    this.request = request;
+    request.timer = setTimeout(() => {
+      if (this.request !== request) return;
+      this.cancelRefresh();
+      this.showError("timeout");
+    }, 10000);
     try {
       const entries = await this._hass.callWS({ type: "open_hems/overview" });
-      const updated = this.disconnected || JSON.stringify(entries) !== JSON.stringify(this.entries);
-      this.entries = entries;
-      this.disconnected = false;
-      if (updated) this.render();
-    } catch {
-      if (!this.disconnected) {
-        this.disconnected = true;
-        this.render();
+      if (this.request !== request) return;
+      if (!Array.isArray(entries)) {
+        this.showError("responseError");
+        return;
       }
+      const updated = this.loadError || JSON.stringify(entries) !== JSON.stringify(this.entries);
+      this.entries = entries;
+      this.loadError = null;
+      if (updated) {
+        try {
+          this.render();
+        } catch (error) {
+          console.error("Open HEMS overview", error);
+          this.entries = undefined;
+          this.showError("responseError");
+        }
+      }
+    } catch {
+      if (this.request === request) this.showError("disconnected");
     } finally {
-      this.refreshing = false;
+      if (this.request === request) this.cancelRefresh();
     }
   }
 
@@ -946,8 +1005,20 @@ class OpenHemsOverview extends HTMLElement {
       return;
     }
     const focusedKey = this.shadowRoot.activeElement?.dataset.focusKey;
-    if (this.disconnected || !this.entries?.length) {
-      this.content.replaceChildren(element("p", this.disconnected ? t.disconnected : this.entries ? t.empty : t.loading));
+    if (this.loadError) {
+      const warning = element("p", t[this.loadError] + " " + t.retrying, "warning");
+      warning.setAttribute("role", "alert");
+      const retry = element("button", t.retry);
+      retry.type = "button";
+      retry.addEventListener("click", () => {
+        if (this._hass) this.resume();
+        else window.location.reload();
+      });
+      this.content.replaceChildren(warning, retry);
+      return;
+    }
+    if (!this.entries?.length) {
+      this.content.replaceChildren(element("p", this.entries ? t.empty : t.loading));
       return;
     }
     this.content.replaceChildren(...this.entries.map(entry => this.renderInstallation(entry)));
@@ -1001,13 +1072,18 @@ class OpenHemsOverview extends HTMLElement {
     const batteryDetail = battery_power < 0 ? `${t.chargingWith} ${this.power(-battery_power)}`
       : battery_power > 0 ? `${t.dischargingWith} ${this.power(battery_power)}`
         : battery_power === 0 ? t.batteryIdle : null;
-    const metrics = element("div", null, "metrics three-metrics");
+    const metrics = element("div", null, "metrics");
     metrics.append(
       this.metric(entry, "houseLoad", this.power(house_load), house_load == null ? null : supply?.paused ? (supply.estimated ? t.backup_ac : t.backup_reading) : t.calculated),
+      this.metric(entry, "baseLoad", this.power(supply?.base_load), supply?.base_load == null ? t.unavailable : supply.provisional ? t.provisional : t.basePeriod),
       this.metric(entry, "battery", this.percent(battery_soc), batteryDetail),
       this.metric(entry, "grid", this.power(typeof grid_power === "number" ? Math.abs(grid_power) : null), this.gridDirection(grid_power)),
     );
-    return this.section(t.livePower, metrics);
+    const section = this.section(t.livePower, metrics);
+    if (supply?.runtime_reserve != null && ["disabled", "grid"].includes(supply.mode)) {
+      section.append(runtimeCard(this, entry, supply, house_load));
+    }
+    return section;
   }
 
   renderPv(entry, power, todayYield, forecast) {

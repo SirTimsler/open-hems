@@ -55,6 +55,10 @@ class OpenHemsCoordinator(
         self._control_started = False
         self.load = LoadController(hass, entry)
         self.baseload = BaseLoad(self.load.supply.cfg)
+        self.runtime_config = dict(self.load.supply.cfg)
+        dispatch = self.load.workspace.get("battery_cycle", {}).get("dispatch", {})
+        if dispatch.get("capacity_kwh"):
+            self.runtime_config.setdefault("capacity_kwh", dispatch["capacity_kwh"])
         self.pv_method = "none"
         self.energy_costs = EnergyCosts(hass, entry, self.load)
         self.forecast = SolarForecast(
@@ -207,9 +211,18 @@ class OpenHemsCoordinator(
                 house_reported=island_sample[0] if island_sample else None,
             )
         base = self.baseload.sample(now, measured_house)
-        intervals = []
+        # Keep the filter history over short gaps without publishing a held
+        # sample as a fresh rule input when the power balance is unavailable.
+        if measured_house is None or measured_house < 0:
+            base = None
+        runtime = runtime_now = None
         self.pv_method = "none"
-        if supply.island and supply.cfg.get("capacity_kwh") and soc is not None:
+        if (
+            (supply.island or supply.state in ("disabled", "grid"))
+            and self.runtime_config.get("capacity_kwh")
+            and soc is not None
+            and base is not None
+        ):
             intervals, self.pv_method = solar_intervals(
                 self.hass,
                 now,
@@ -218,12 +231,8 @@ class OpenHemsCoordinator(
                 self.forecast.hourly,
                 self.forecast.hourly_updated_at,
             )
-        runtime = autonomy(base, soc, supply.cfg, intervals) if supply.island else None
-        runtime_now = (
-            autonomy(measured_house, soc, supply.cfg, intervals)
-            if supply.island
-            else None
-        )
+            runtime = autonomy(base, soc, self.runtime_config, intervals)
+            runtime_now = autonomy(measured_house, soc, self.runtime_config, intervals)
         return {
             **balance,
             "base_load": base,

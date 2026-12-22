@@ -7,7 +7,7 @@ Die Erkennung ist nach einem Update **ausgeschaltet**. Open HEMS wertet Messunge
 1. Öffne **Konfiguration → Zuleitung → Backup / Inselbetrieb**. Wähle **Beobachten** und die Entität für die Hausfrequenz. Sie muss während eines Netzausfalls weiter in Hz oder kHz melden. Im Beobachtungsmodus bleiben die bisherigen Steuerungen aktiv.
 2. Prüfe die Anzeige bei bekannter Versorgung und das Meldeintervall der Entitäten. Ein ausgefallener Zähler allein bestätigt keinen Inselbetrieb. Ein optionales Stellungssignal muss zur Frequenz passen. Ein bedeutet Insel, Aus bedeutet Netz.
 3. Ordne unter **Ersatzmessungen** die gesamte versorgte Hausleistung zu. Ein Fronius Smart Meter oder ein Shelly Pro 3EM am Netzanschluss erfasst im Inselbetrieb den Hausverbrauch nicht. Wenn genau ein Wechselrichter das ganze Haus versorgt, kann seine AC-Abgabe als Schätzung dienen. Prüfe das Vorzeichen. Wähle bei Bedarf andere Quellen für Ladezustand, Batterieleistung und PV-Leistung. Leere Felder übernehmen die bisherigen Quellen und Vorzeichen.
-4. Trage Kapazität, nutzbare Untergrenze, Wirkungsgrad und maximal berücksichtigte PV-Nachladung ein. Ordne unter **PV-Prognosen** zum Beispiel Nordost und Südwest einmal pro Dachfläche zu.
+4. Trage unter **Batterie → Akkurestlaufzeit** Kapazität, Reserve, Wirkungsgrad und maximal berücksichtigte PV-Nachladung ein. Ordne unter **PV-Prognosen** zum Beispiel Nordost und Südwest einmal pro Dachfläche zu.
 5. Prüfe Lasten, Bedarfsentitäten, Abschaltmöglichkeiten und Empfänger. Wähle erst danach **Aktiv**. Nach jedem Start oder Neuladen bleibt die automatische Steuerung bis zur Bestätigung der Versorgung gesperrt.
 
 ## Erkennung bei 51 Hz
@@ -46,6 +46,10 @@ Die Berechnung beginnt mit aktuellen Messwerten im bestätigten Inselbetrieb. Vo
 ## Grundlast und Restlaufzeit
 
 Der Home-Assistant-Sensor für die Grundlast steht auch im Netzbetrieb zur Verfügung. Die Berechnung verwendet bis zu 15 Minuten der Hausleistung und gewichtet nach Zeit. Ein Anstieg von mindestens 450 W über den Median der letzten bis zu zwölf bereinigten Werte beginnt standardmässig eine Spitze. Währenddessen bleibt die Schätzung vorläufig. Nach drei Messungen unterhalb der halben Anstiegsschwelle über dem Vergleichswert verbindet Open HEMS den letzten Wert davor linear mit dem ersten Wert danach. Eine anhaltende Änderung zählt nach standardmässig 60 Minuten wieder zur Grundlast. Beide Schwellen sind einstellbar. Der Algorithmus erkennt Leistungsänderungen, keine einzelnen Geräte. Nach einem Neustart oder einer Messlücke von mehr als drei Minuten beginnt die Berechnung neu.
+
+Unter **Batterie → Akkurestlaufzeit** stehen die Einstellungen unabhängig von der Inselerkennung zur Verfügung. Bestehende Angaben bleiben erhalten. Ist das Kapazitätsfeld leer, verwendet Open HEMS die Kapazität aus der PV-Verteilung, sofern dort eine hinterlegt ist. Die Reserve ist eine Rechengrösse. Sie setzt keine Lade- oder Entladegrenze am Wechselrichter.
+
+Im Netzbetrieb zeigt die aufklappbare **Akkurestlaufzeit** unter **Leistung jetzt**, wie lange Batterie und PV den Bedarf ohne weiteren Netzbezug decken könnten. Im aktiven Inselbetrieb stehen die Werte direkt bei der Versorgung. Bei fehlenden Messungen gibt Open HEMS keinen alten Grundlastwert als neue Messung aus. Während der Umschaltprüfung bleibt die Laufzeit unbekannt.
 
 Die Übersicht und zwei Laufzeitsensoren zeigen die geschätzte Akkurestlaufzeit bis zur Reserve. **Grundlast** verwendet die berechnete Grundlast des Hauses. **Aktuelle Last** rechnet mit dem momentanen Hausverbrauch einschliesslich Verbrauchsspitzen. Beide Schätzungen berücksichtigen die aktuelle PV-Leistung und die erwartete PV-Erzeugung. Über das Info-Symbol erhältst du eine Erklärung zur jeweiligen Berechnung. Grundlage ist die Kapazität bei 100 % multipliziert mit der Differenz zwischen Ladezustand und Mindestladestand in Prozentpunkten, geteilt durch 100.
 

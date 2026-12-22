@@ -175,6 +175,19 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
         "wallbox_rule_target": WALLBOX_RULE_TARGET,
         "flat_rules_supported": True,
         "battery_rule_priorities_supported": True,
+        # Bind shortcuts to this installation's registered entities, including
+        # renamed sensors. Conditions keep the standard entity format.
+        "rule_estimate_entities": {
+            key: entity_id
+            for key in ("base_load", "runtime_base", "runtime_now")
+            if hass
+            and (
+                entity_id := er.async_get(hass).async_get_entity_id(
+                    "sensor", DOMAIN, f"{entry.entry_id}_{key}"
+                )
+            )
+            and hass.states.get(entity_id) is not None
+        },
         "pv_dispatch_supported": True,
         "rule_forecast_age_seconds": MAX_FORECAST_AGE.total_seconds(),
         "rule_forecast_entities": [
@@ -302,7 +315,7 @@ def _validated(
         if known_options and (modes := cycle.get("tariff_modes")):
             if any(target not in supported for target in modes.values()):
                 raise vol.Invalid(
-                    "Batterie: Der Betriebsart-Selektor unterstützt die gewählte "
+                    "Regeln → Batteriezyklus · Der Betriebsart-Selektor unterstützt die gewählte "
                     "Betriebsart für Hoch- oder Niedertarif nicht."
                 )
         elif (
@@ -316,7 +329,7 @@ def _validated(
             )
         ):
             raise vol.Invalid(
-                "Batterie: Die gewählte Betriebsart nach der Ladegrenze wird vom Betriebsart-Selektor nicht angeboten."
+                "Regeln → Batteriezyklus · Der Betriebsart-Selektor bietet die gewählte Betriebsart nach der Ladegrenze nicht an."
             )
     validate_battery_sources(cycle, core)
     tariff = options[TARIFF]

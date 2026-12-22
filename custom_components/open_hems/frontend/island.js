@@ -46,14 +46,6 @@ export function islandSettings(panel, invalidate) {
         panel.fields(sensor(t("Ladezustand (%)","State of charge (%)"),"battery_soc_entity"),
           sensor(t("Batterieleistung","Battery power"),"battery_power_entity")),
         panel.entityList(cfg,"pv_power_entity",{domain:"sensor", label:t("PV-Leistung","Solar power"),add:t("PV-Quelle hinzufügen","Add PV source"),remove:t("Entfernen","Remove")}))));
-    box.append(panel.box(t("Akkurestlaufzeit","Battery autonomy"),
-      node("p",t("Open HEMS nutzt die PV-Prognosen für heute und morgen. Die Restlaufzeit endet am gewählten Mindestladestand. Ohne Ladegrenze wird keine Nachladung angenommen.",
-        "Uses today’s and tomorrow’s solar forecasts down to the selected reserve. Set a charge limit to include recharging.")),
-      panel.fields(
-        number(t("Kapazität bei 100 % (kWh)","Capacity at 100% (kWh)"),"capacity_kwh",null,0.1,10000),
-        number(t("Mindestladestand Insel (%)","Island reserve (%)"),"reserve_soc",10,0,99.9),
-        number(t("Wirkungsgrad je Richtung (%)","Efficiency each way (%)"),"efficiency",90,1,100),
-        number(t("Max. PV-Nachladung (W)","Maximum PV recharge (W)"),"charge_w",0,0,1000000))));
     box.append(panel.advanced(t("Lastfreigabe und Inselgrenzen","Load approval and island limits"),
       node("p",t("Nur für ausdrücklich angeforderte Lasten. Für eine Freigabe braucht es separate Inselgrenzen mit Reserve, eine aktuelle Hausleistung, Ströme aller verwendeten Phasen sowie Spannungen der Lastphasen. Ohne diese Angaben bleiben die Lasten aus.",
         "Explicit requests only. Set separate limits including headroom, house power, all phase currents and voltages for the load phases. Missing inputs keep loads off.")),
@@ -68,6 +60,27 @@ export function islandSettings(panel, invalidate) {
       "The 15-minute mean interpolates across peaks. Sustained changes count toward baseload.")),
     panel.fields(number(t("Anstieg ab (W)","Rise threshold (W)"),"peak_w",450,10,100000),
       number(t("Maximale Spitzendauer (min)","Maximum peak duration (min)"),"peak_minutes",60,1,240)))];
+}
+
+export function autonomySettings(panel) {
+  const t = translate(panel.hass.language);
+  // Keep existing island settings and backups usable with detection off.
+  const cfg = panel.work.island ||= {};
+  const capacity = panel.work.battery_cycle.dispatch?.capacity_kwh;
+  const number = (label, key, fallback, min, max) => panel.field(label, cfg, key, "number", {default:fallback, min, max});
+  return panel.box(t("Akkurestlaufzeit", "Battery runtime"),
+    node("p", t("Die Schätzung gilt im Netz- und Inselbetrieb. Sie verwendet Grundlast oder aktuelle Hausleistung und die PV-Prognose. Die Reserve dient nur der Berechnung.",
+      "The estimate works on and off grid using baseload or current household demand and the solar forecast. The reserve only affects the estimate.")),
+    panel.fields(
+      number(t("Kapazität bei 100 % (kWh)", "Capacity at 100% (kWh)"), "capacity_kwh", null, 0.1, 10000),
+      number(t("Reserve für die Schätzung (%)", "Reserve for the estimate (%)"), "reserve_soc", 10, 0, 99.9),
+      number(t("Wirkungsgrad je Richtung (%)", "Efficiency each way (%)"), "efficiency", 90, 1, 100),
+      number(t("Max. PV-Nachladung (W)", "Maximum PV recharge (W)"), "charge_w", 0, 0, 1000000)),
+    node("small", t("Ohne Ladeleistung wird keine Nachladung angenommen. Die Grundlast ist auch ohne Kapazitätsangabe als Regelquelle verfügbar.",
+      "No recharging is assumed without a charge limit. Baseload is available in rules even without a capacity.")),
+    ...(capacity ? [node("small", t(
+      `Bei leerer Kapazität verwendet Open HEMS ${capacity} kWh aus der PV-Verteilung.`,
+      `A blank capacity uses ${capacity} kWh from PV allocation.`))] : []));
 }
 
 function status(t, key) {
@@ -116,6 +129,43 @@ export function notificationSettings(panel) {
       ...history.map(item=>node("p",new Date(item.at).toLocaleString(panel.hass.language)+" · "+item.name+" · "+status(t,item.state))))];
 }
 
+function duration(hours) {
+  if (hours == null) return "–";
+  const minutes = Math.floor(hours * 60);
+  return Math.floor(minutes / 60) + " h " + String(minutes % 60).padStart(2, "0") + " min";
+}
+
+export function runtimeCard(panel, entry, supply, housePower) {
+  const t = translate(panel.language);
+  const runtime = node("div",null,"duration-grid");
+  const base = panel.power(supply.base_load) + (supply.provisional ? t(" · vorläufig", " · provisional") : "");
+  runtime.append(
+    panel.metric(entry, "runtimeBase", duration(supply.runtime_base), base),
+    panel.metric(entry, "runtimeNow", duration(supply.runtime_now), panel.power(housePower)),
+  );
+  const method = {
+    hourly:t("Stundenprognose","Hourly forecast"), daylight:t("Tageswerte nach Sonnenstand geschätzt","Daylight estimate from daily totals"),
+    mixed:t("Stunden- und Tageswerte","Hourly and daily estimates"),live:t("Nur aktuelle PV für 5 min","Only current solar for 5 min"),
+    none:t("Keine PV-Daten angerechnet","No solar data applied"),
+  };
+  const horizon = ["hourly","daylight","mixed"].includes(supply.pv_method)
+    ? t(" · Nach Prognoseende zählt kein weiterer PV-Ertrag.", " · No further solar generation is assumed beyond the forecast.")
+    : "";
+  const reserve = supply.runtime_reserve;
+  const title = reserve == null ? t("Akkurestlaufzeit bis zur Reserve", "Battery runtime to reserve")
+    : t(`Akkurestlaufzeit bis ${reserve} %`, `Battery runtime to ${reserve}%`);
+  const island = supply.active && supply.mode === "island";
+  const card = island ? node("div") : panel.groupDisclosure(JSON.stringify([entry,"runtime"]), title,
+    t("Grundlast", "Baseload") + " · " + duration(supply.runtime_base));
+  if (island) card.append(node("h3", title));
+  else card.append(node("p", t("Geschätzt bei Versorgung durch Batterie und PV ohne Netzbezug.",
+    "Estimated assuming battery and solar supply without grid imports.")));
+  card.append(runtime, node("small", (method[supply.pv_method] || method.none) + horizon));
+  if (island && supply.house_entity) card.append(node("small",(supply.estimated?t("AC-Schätzung","AC estimate"):t("Hausmessung","House meter"))+" · "+supply.house_entity));
+  if (supply.runtime_base==null) card.append(node("p",t("Für die Schätzung Kapazität, Ladezustand und Hausleistung prüfen.","Check capacity, charge and house power for the estimate.")));
+  return card;
+}
+
 export function supplyCard(panel, entry, supply, notifications, housePower) {
   const t = translate(panel.language);
   const card = node("section", null, "supply-card metric");
@@ -140,31 +190,7 @@ export function supplyCard(panel, entry, supply, notifications, housePower) {
     if (supply.battery_control) card.append(node("p",t("Batteriesteuerung pausiert. Vorherige Vorgaben am Wechselrichter prüfen.",
       "Battery control paused. Check earlier inverter settings.")));
   }
-  if (supply.active && supply.mode==="island") {
-    const runtime = node("div",null,"duration-grid");
-    const duration = hours => {
-      if (hours==null) return "–";
-      const min=Math.floor(hours*60);
-      return Math.floor(min/60)+" h "+String(min%60).padStart(2,"0")+" min";
-    };
-    const base = panel.power(supply.base_load) + (supply.provisional ? t(" · vorläufig", " · provisional") : "");
-    runtime.append(
-      panel.metric(entry, "runtimeBase", duration(supply.runtime_base), base),
-      panel.metric(entry, "runtimeNow", duration(supply.runtime_now), panel.power(housePower)),
-    );
-    const method = {
-      hourly:t("Stundenprognose","Hourly forecast"), daylight:t("Tageswerte nach Sonnenstand geschätzt","Daylight estimate from daily totals"),
-      mixed:t("Stunden- und Tageswerte","Hourly and daily estimates"),live:t("Nur aktuelle PV für 5 min","Only current solar for 5 min"),
-      none:t("Keine PV-Daten angerechnet","No solar data applied"),
-    };
-    const horizon = ["hourly","daylight","mixed"].includes(supply.pv_method)
-      ? t(" · Nach Prognoseende zählt kein weiterer PV-Ertrag.", " · No further solar generation is assumed beyond the forecast.")
-      : "";
-    card.append(node("h3", t("Akkurestlaufzeit bis zur Reserve", "Battery runtime to reserve")), runtime,
-      node("small", (method[supply.pv_method] || method.none) + horizon));
-    if (supply.house_entity) card.append(node("small",(supply.estimated?t("AC-Schätzung","AC estimate"):t("Hausmessung","House meter"))+" · "+supply.house_entity));
-    if (supply.runtime_base==null) card.append(node("p",t("Für die Schätzung Kapazität, Ladezustand und Hausleistung prüfen.","Check capacity, charge and house power for the estimate.")));
-  }
+  if (supply.active && supply.mode==="island") card.append(runtimeCard(panel, entry, supply, housePower));
   for (const id of supply.pending_off || []) card.append(node("p",t("Ausschalten unbestätigt · ","Switch-off unconfirmed · ")+id,"warning"));
   for (const item of notifications?.requests || []) {
     const row=node("div",null,"decision");

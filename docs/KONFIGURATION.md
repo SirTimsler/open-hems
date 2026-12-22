@@ -16,12 +16,12 @@ Für die Entitätsauswahl suche nach dem Anzeigenamen oder der Entitäts-ID. Die
 | **Start** | Einrichtungsstand, Sicherung der Einstellungen und Gerätegruppen. |
 | **Zuleitung** | Hauptsicherung je Aussenleiter, Regelreserve, Netzstrom und Netzspannung für L1–L3, Netzfrequenz, zulässige Schieflast und optional [Backup / Inselbetrieb](INSELBETRIEB.md). |
 | **Benachrichtigungen** | Empfänger, Antwortfrist für Lastfreigaben und [Meldungen zu Regeln und Versorgungsart](INSELBETRIEB.md#freigaben-und-benachrichtigungen). |
-| **Regeln** | Lasten schalten und Geräteabläufe mit Schaltern, Zahlenwerten, Auswahloptionen und Tasten einrichten. Bedingungen können Entitäten, den aktuellen Preis, Hoch- und Niedertarif, das Tariffenster und die lokale Uhrzeit vergleichen. |
+| **Regeln** | Batteriezyklus und Betriebsarten festlegen, Lasten schalten und Geräteabläufe mit Schaltern, Zahlenwerten, Auswahloptionen und Tasten einrichten. Bedingungen können Entitäten, den aktuellen Preis, Hoch- und Niedertarif, das Tariffenster und die lokale Uhrzeit vergleichen. |
 | **Lasten** | Schaltbare Lasten und [PV-Verbraucher mit oder ohne Kontakt](#pv-überschuss-mit-ziel-soc-verteilen) anlegen. Leistungsstufen, Stromgrenzen und Mindestzeiten festlegen. |
 | **Messungen** | Sensoren für Energie, Leistung und weitere Messgrössen zuordnen, benennen und gruppieren. |
 | **PV-Prognosen** | Forecast.Solar-Einträge oder einzelne Prognosesensoren zuordnen und kombinieren. |
 | **Wirkungsgrad** | Freie Formeln mit Live-Werten, Rechenzeichen und Klammern erstellen. |
-| **Batterie** | Lade- und Entladegrenzen, PV-Freigabe und Fronius-Entitäten zuordnen. |
+| **Batterie** | Fronius-Entitäten zuordnen, Entladeprofile anlegen und die Laufzeitschätzung konfigurieren. |
 | **Eingänge** | Binäre Eingänge und Freigaben zuordnen, benennen und gruppieren. |
 | **Ausgänge** | Schalter und Sollwerte benennen und gruppieren. |
 | **Stromtarife** | VSE-Tarife importieren, eine HTTPS-API oder einen Tarifsensor verwenden oder einen Wochentarif erfassen. |
@@ -66,6 +66,12 @@ Für andere Quellen kannst du **Einzelne Sensoren** auswählen. Ordne für die S
 
 Unterstützt die Forecast.Solar-Integration die Aktion `forecast_solar.get_forecast` und sind alle Prognosequellen Forecast.Solar-Einträge, enthält der Sensor **PV-Ertrag morgen** im Attribut `hourly_forecast` zusätzlich die mittlere Prognoseleistung pro Stunde in W. Dafür sind weder eine zusätzliche Automation noch ein eigener API-Schlüssel in Open HEMS nötig. [Forecast.Solar-Aktion](https://www.home-assistant.io/actions/forecast_solar.get_forecast/)
 
+## Wenn die Übersicht nicht lädt
+
+Wenn Home Assistant die Daten der Übersicht nicht innerhalb von zehn Sekunden liefert, zeigt das Panel einen Hinweis und versucht es erneut. Mit **Erneut laden** kannst du die Anfrage sofort wiederholen. Bei der Rückkehr in die App und nach dem Wiederverbinden aktualisiert sich die Übersicht. Verspätete Antworten ersetzen keine neueren Werte.
+
+Bleibt der Fehler bestehen, vergleiche die Ansicht in der Home-Assistant-App mit dem Browser. Prüfe nach einem Update den vollständigen Neustart von Home Assistant und öffne die Ansicht erneut. Prüfe unter **Einstellungen → System → Protokolle** zum Zeitpunkt des Fehlers die Einträge zu Open HEMS und zur WebSocket-Verbindung.
+
 ## Mehrere Installationen
 
 Mehrere Einträge können dieselben Sensoren lesen. Ein schreibender Ausgang darf jeweils nur einem aktiven Eintrag gehören. Open HEMS prüft diese Zuordnung beim Import, Speichern und Starten. Bei einem Konflikt startet der zweite Eintrag nicht. Deaktiviere die bisherige Steuerung oder entlade den bisherigen Eintrag, bevor du die andere Installation neu lädst.
@@ -84,9 +90,17 @@ Eine **Eingangsfreigabe** gibt die gewünschte Stellung eines Eingangs vor. Ein 
 
 Ziehe eine Eingangsfreigabe **über den Batteriezyklus nach Ladezustand**, wenn die Batterie auf diesen Eingang warten soll. Alle dort aktivierten Freigaben müssen erfüllt sein. Fehlt eine davon, fordert Open HEMS **Halten** an und pausiert die PV-Verteilung. Auch eine höher platzierte Betriebsartregel kann diese Sperre bei aktivem Zyklus nicht aufheben. Eine Freigabe **unter dem Zyklus** lässt den Zyklus und die PV-Verteilung weiterlaufen. Für einzelne Entladeprofile gilt die Position der jeweiligen Profilregel.
 
-Die **Fronius Netzladefreigabe** bleibt unter **Batterie → Steuerung** zugeordnet. Vor der PV-Ladefreigabe schaltet Open HEMS «Netzladen erlauben» aus und wartet auf die Rückmeldung. Diese Prüfung gilt unabhängig von der Reihenfolge.
+Die **Fronius Netzladefreigabe** bleibt unter **Batterie → Fronius-Anbindung** zugeordnet. Vor der PV-Ladefreigabe schaltet Open HEMS «Netzladen erlauben» aus und wartet auf die Rückmeldung. Diese Prüfung gilt unabhängig von der Reihenfolge.
 
 Beim Update und beim Import älterer Sicherungen übernimmt Open HEMS die bisherige Zahlengrenze eines aktiven Zyklus in die Reihenfolge. Bei gleichem Rang steht die Freigabe über dem Zyklus. Bisher untergeordnete Betriebsartregeln bleiben untergeordnet. Falls sich alte Sperren und die Reihenfolge der Betriebsartregeln widersprechen, bleibt die strengere Sperre erhalten. Prüfe in diesem Fall die Reihenfolge und die **Regelvorschau**.
+
+### Grundlast und Restlaufzeit als Bedingung
+
+Öffne eine Regel, wähle **Bedingung hinzufügen** und dann **Quelle → Grundlast**. Für eine Bedingung wie «Grundlast kleiner als 450 W» wählst du den Vergleich **Kleiner (<)** und trägst bei Anzeige in Watt **450** ein. Die Auswahl verwendet den registrierten Sensor dieser Installation, auch wenn du ihn umbenannt hast. Die Bedingung zeigt den aktuellen Wert und die Einheit. Für Berechnungen mit weiteren Messwerten kannst du dieselbe Entität über die Entitätssuche auswählen.
+
+Die **Systemübersicht → Leistung jetzt** zeigt die Grundlast auch im Netzbetrieb. Dazu braucht es aktuelle PV- und Netzleistung und bei einer Anlage mit Speicher auch die Batterieleistung. Die Grundlast wird bereits ohne Kapazitätsangabe oder Inselerkennung berechnet. Bei fehlenden Messungen ist die Bedingung nicht auswertbar.
+
+Mit **Batterie → Akkurestlaufzeit** kannst du zusätzlich die Schätzungen bei Grundlast und aktueller Last für Regeln nutzen. Trage die Kapazität und die Reserve für die Berechnung ein. Ordne unter **Messungen** den Ladezustand zu. Die Schätzung rechnet mit PV und Batterie ohne weiteren Netzbezug. Sie verändert die Batteriegrenzen nicht. Siehe [Grundlast und Restlaufzeit](INSELBETRIEB.md#grundlast-und-restlaufzeit).
 
 ### Bedingungen aufbauen
 
@@ -142,7 +156,8 @@ Open HEMS findet **Max. Entladeleistung (W)** und die zugehörige Modbus-Rückme
 ## Batterie mit PV laden und für den Hausverbrauch entladen
 
 1. Wähle unter **Messungen** den Batterie-Ladezustand. Wenn du PV-Schwellen verwenden möchtest, wähle auch die PV-Leistung. Für die Überschussschwelle brauchst du die Netzleistung und die vorzeichenbehaftete Batterieleistung. Prüfe die beiden Vorzeicheneinstellungen.
-2. Wähle unter **Batterie** die Fronius-Entitäten **Betriebsart** und **Netzladen erlauben (Modbus)**. Der Betriebsart-Selektor muss Halten, nur Laden und nur Entladen anbieten. Wähle dann **PV-Batteriesteuerung aktiv** und speichere.
+2. Wähle unter **Batterie** die Fronius-Entitäten **Betriebsart** und **Netzladen erlauben (Modbus)**. Der Betriebsart-Selektor muss Halten, nur Laden und nur Entladen anbieten. Wähle **«Batterie» speichern**.
+3. Öffne **Regeln → Batteriezyklus nach Ladezustand** oder wähle unter Batterie **Zum Batteriezyklus**. Auch ein deaktivierter Zyklus bleibt in der Liste sichtbar. Wähle **PV-Batteriesteuerung aktiv**, setze die Grenzen und die gewünschte PV-Freigabe. Prüfe die Regelvorschau und wähle **«Regeln» speichern**.
 
 | Einstellung | Bedeutung | Beispiel |
 | --- | --- | --- |
@@ -163,7 +178,7 @@ In der **Systemübersicht → Batterie** stehen die Phase, der Grund für die La
 
 ## PV-Strom für den Hochtarif reservieren
 
-Aktiviere den Batteriezyklus unter **Batterie** und wähle unter **Stromtarife** einen [VSE- oder Wochentarif mit zwei Preisstufen](STROMTARIFE.md#hoch--und-niedertarif-als-regel-verwenden). Öffne **Regeln → Batteriezyklus nach Ladezustand → Kostenoptimierung** und aktiviere **Tarifabhängige Batteriesteuerung**. Prüfe die Regelvorschau und speichere die Änderungen.
+Aktiviere den Batteriezyklus unter **Regeln** und wähle unter **Stromtarife** einen [VSE- oder Wochentarif mit zwei Preisstufen](STROMTARIFE.md#hoch--und-niedertarif-als-regel-verwenden). Öffne **Regeln → Batteriezyklus nach Ladezustand → Kostenoptimierung** und aktiviere **Tarifabhängige Batteriesteuerung**. Prüfe die Regelvorschau und speichere die Änderungen.
 
 | Tarifstufe | Vorauswahl | Wirkung |
 | --- | --- | --- |
@@ -201,8 +216,8 @@ Ein Zahlenwert genügt ohne Freigabeschalter, wenn das Gerät damit auch stoppen
 ### Batterie und Regel einrichten
 
 1. Ordne unter **Messungen** PV-Leistung, Netzleistung, Batterieleistung und SOC mit korrekten Vorzeichen zu. Unter **PV-Prognosen** kannst du mehrere Dachflächen kombinieren.
-2. Aktiviere unter **Batterie** den Batteriezyklus mit Betriebsart und Netzladefreigabe. Wähle nach der Ladegrenze **Automatik** oder aktiviere die Tarifsteuerung im Batteriezyklus. Für direktes Laden aus PV eignet sich **Ohne zusätzliche Freigabe**.
-3. Aktiviere unter **Regeln → Batteriezyklus nach Ladezustand** die PV-Verteilung. Ziel-SOC und untere Grenze sind dieselben Werte wie unter Batterie. Beispielsweise beginnt bei 78 % ein neuer Ladezyklus bis 80 %.
+2. Ordne unter **Batterie** die Betriebsart und die Netzladefreigabe zu und speichere. Aktiviere unter **Regeln** den Batteriezyklus. Wähle nach der Ladegrenze **Automatik** oder aktiviere die Tarifsteuerung im Batteriezyklus. Für direktes Laden aus PV eignet sich **Ohne zusätzliche Freigabe**.
+3. Aktiviere unter **Regeln → Batteriezyklus nach Ladezustand** die PV-Verteilung. Für das Ladeziel und die untere Grenze gelten die Werte im Abschnitt **Ladezustand** derselben Regel. Beispielsweise beginnt bei 78 % ein neuer Ladezyklus bis 80 %.
 4. Gib nutzbare Batteriekapazität, maximale Ladeleistung, Ladewirkungsgrad und eine Zielzeit oder Sonnenuntergang an. Die Prognosereserve reduziert die erwartete künftige Erzeugung. Die Leistungsreserve in W bleibt bei der Auswahl der Stufen frei.
 5. Wähle mindestens eine Last. Prüfe die schreibgeschützte Regelvorschau. Erst mit **Steuerung durch PV-Regel erlauben** an der jeweiligen Last und der gespeicherten Zuordnung übernimmt Open HEMS deren Ausgänge. Beim Speichern kann der Regler direkt Befehle senden.
 
