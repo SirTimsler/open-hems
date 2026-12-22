@@ -2,6 +2,10 @@
 
 ## Noch nicht veröffentlicht
 
+- Aktivierung, Ladegrenzen, Betriebsart, PV-Freigabe, Tarife und PV-Verteilung stehen zusammen unter **Regeln → Batteriezyklus nach Ladezustand**. Unter **Batterie** bleiben Fronius-Anbindung, Entladeprofile und Angaben für die Restlaufzeit.
+- Die Übersicht zeigt die Grundlast im Netzbetrieb. Grundlast und beide Laufzeitschätzungen lassen sich direkt als Regelquelle auswählen. Die Schätzungen benötigen Kapazität und aktuelle Messwerte.
+- Bei ausbleibender Antwort lädt die Systemübersicht erneut. Eine alte Antwort kann die aktuelle Ansicht nach einem Verbindungswechsel nicht überschreiben.
+
 - Unter **Regeln** bestimmt die Reihenfolge, welche Eingangsfreigaben den Batteriezyklus sperren. Die separate Zahlengrenze entfällt. Open HEMS übernimmt bestehende Sperren beim Update und beim Import älterer Sicherungen.
 
 - Jeder Reiter speichert seine Änderungen separat. Vor dem Wechsel kannst du zurückkehren oder die Eingaben verwerfen. Bei ungültigen Entladeprofilen führt die Meldung direkt zum Profilnamen oder zur maximalen Entladeleistung.

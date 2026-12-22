@@ -878,12 +878,12 @@ def validate_workspace(
             raise vol.Invalid("Batterie: Betriebsart und Netzladefreigabe zuordnen")
         if cycle["lower_soc"] >= cycle["upper_soc"]:
             raise vol.Invalid(
-                "Batterie: Die untere Ladezustandsgrenze muss kleiner als die obere sein"
+                "Regeln → Batteriezyklus · Die untere Ladezustandsgrenze muss kleiner als die obere sein"
             )
         if cycle["pv_release"] == "thresholds" and not (
             cycle.get("min_pv_w") or cycle.get("min_surplus_w")
         ):
-            raise vol.Invalid("Batterie: Mindestens eine PV-Schwelle setzen")
+            raise vol.Invalid("Regeln → Batteriezyklus · Setze mindestens eine PV-Schwelle oder wähle «Ohne zusätzliche Freigabe».")
         if cycle["grid_charge_switch"] in used_outputs:
             raise vol.Invalid(
                 "Batterie: Netzladefreigabe wird bereits durch die Laststeuerung bedient"

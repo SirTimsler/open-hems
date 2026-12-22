@@ -135,7 +135,7 @@ Unter **Open HEMS → Konfiguration** lassen sich Zuleitung, Regeln, Lasten, Mes
 
 ### Inselbetrieb und Restlaufzeit
 
-Unter **Zuleitung → Backup / Inselbetrieb** kannst du die Versorgung anhand einer frei wählbaren Hausfrequenz beobachten. Im aktiven Modus pausieren Tarifregeln und reguläre Schaltungen ausserhalb des bestätigten Netzbetriebs. Die Übersicht schätzt die Akkurestlaufzeit bei Grundlast und bei aktueller Last. Beide Werte berücksichtigen die PV-Prognose. Im bestätigten Inselbetrieb zählt der gesamte versorgte Hausverbrauch zum gültigen Bezugspreis als Ersparnis durch PV und Batterie. Im Reiter **Benachrichtigungen** legst du Empfänger und Meldungen fest. Die [Anleitung zum Inselbetrieb](docs/INSELBETRIEB.md) beschreibt Ersatzmessungen, Grundlast und die Freigabe einzelner Verbraucher.
+Unter **Zuleitung → Backup / Inselbetrieb** kannst du die Versorgung anhand einer frei wählbaren Hausfrequenz beobachten. Im aktiven Modus pausieren Tarifregeln und reguläre Schaltungen ausserhalb des bestätigten Netzbetriebs. Die Grundlast ist auch mit ausgeschalteter Inselerkennung in der Übersicht und unter **Regeln → Bedingung → Quelle** verfügbar. Bei hinterlegter Kapazität und gültigen Messungen schätzt die Übersicht die Akkurestlaufzeit bei Grundlast und bei aktueller Last. Beide Werte berücksichtigen die PV-Prognose. Im bestätigten Inselbetrieb zählt der gesamte versorgte Hausverbrauch zum gültigen Bezugspreis als Ersparnis durch PV und Batterie. Im Reiter **Benachrichtigungen** legst du Empfänger und Meldungen fest. Die [Anleitung zum Inselbetrieb](docs/INSELBETRIEB.md) beschreibt Ersatzmessungen, Grundlast und die Freigabe einzelner Verbraucher.
 
 ## Eingänge konfigurieren
 
@@ -166,7 +166,7 @@ Unter **Open HEMS → Konfiguration → Wirkungsgrad** kannst du eigene Formeln 
 
 ## Fronius-Batteriesteuerung
 
-Im Konfigurationsreiter **Batterie** lassen sich eine obere SOC-Grenze für die PV-Ladung und eine untere SOC-Grenze für die Entladung zur Versorgung des Haushalts festlegen. Als Ladebedingung kann ein minimaler PV-Überschuss, eine minimale PV-Erzeugung oder beides vorgegeben werden. Open HEMS steuert den Fronius-Batteriemodus und die Netzladefreigabe über Home-Assistant-Entitäten. Die Übersicht zeigt die aktuelle Betriebsphase und den Grund für die jeweilige Entscheidung. Siehe [Anleitung zur Batteriesteuerung](docs/KONFIGURATION.md#batterie-mit-pv-laden-und-für-den-hausverbrauch-entladen).
+Unter **Batterie** konfigurierst du die Fronius-Entitäten, Entladeprofile und die Daten zur Restlaufzeit. Unter **Regeln → Batteriezyklus nach Ladezustand** aktivierst du die Steuerung und legst Ladegrenzen, Betriebsart, PV-Freigabe, Tarifsteuerung und PV-Verteilung fest. Als Ladebedingung kann ein minimaler PV-Überschuss, eine minimale PV-Erzeugung oder beides vorgegeben werden. Open HEMS steuert den Fronius-Batteriemodus und die Netzladefreigabe über Home-Assistant-Entitäten. Die Übersicht zeigt die aktuelle Betriebsphase und den Grund für die jeweilige Entscheidung. Siehe [Anleitung zur Batteriesteuerung](docs/KONFIGURATION.md#batterie-mit-pv-laden-und-für-den-hausverbrauch-entladen).
 
 ## Lastmanagement und Stromtarife
 

@@ -174,7 +174,7 @@ async def async_setup_entry(
                 options=["grid", "island", "uncertain", "confirming", "returning"],
             )
         )
-    if load.supply.active:
+    if load.supply.active or coordinator.runtime_config.get("capacity_kwh"):
         descriptions.extend(
             SensorEntityDescription(
                 key=k,

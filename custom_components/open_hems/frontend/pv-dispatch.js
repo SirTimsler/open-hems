@@ -127,12 +127,9 @@ export function pvRule(panel, cycle) {
       note(cycle.tariff_modes
         ? t("Der Ziel-SOC bestimmt den Vorrang der Batterie vor den PV-Verbrauchern. Die Tarifstufe bestimmt die Betriebsart.",
           "The target SOC sets battery priority over PV loads. The tariff level selects the operating mode.")
-        : t("Die obere Ladegrenze ist das Ziel. Die untere Grenze startet den nächsten Ladezyklus. Wähle unter Batterie nach der Ladegrenze Automatik.",
-          "The upper threshold is the target. The lower threshold starts a new charge cycle. Select automatic mode after reaching the target in Battery.")),
+        : t("Die obere Ladegrenze ist das Ziel. Wähle oben als Betriebsart nach der Ladegrenze «Automatik».",
+          "The upper threshold is the target. Select Automatic above as the mode after reaching it.")),
       panel.fields(
-        panel.field(t("Ziel-SOC (%)", "Target SOC (%)"), cycle, "upper_soc", "number", {min:0,max:100,default:80}),
-        panel.field(cycle.tariff_modes ? t("Untere SOC-Grenze (%)", "Lower SOC limit (%)") : t("Neuer Ladezyklus bei (%)", "Restart charging at (%)"),
-          cycle, "lower_soc", "number", {min:0,max:100,default:35}),
         input(t("Ladestrategie", "Charging strategy"), "strategy", [
           ["fast", t("Batterie schnellstmöglich laden", "Charge battery as early as possible")],
           ["optimized", t("Eigenverbrauch optimieren", "Optimize self-consumption")],

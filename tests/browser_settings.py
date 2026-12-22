@@ -97,6 +97,156 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             self.assertFalse(errors)
             await browser.close()
 
+    async def test_mobile_overview_timeout_retry_reconnect_and_late_reply(self):
+        self.set_measurements()
+        await self.add_open_hems()
+        async with self.panel() as (page, button, _):
+            await expect(button("Konfiguration")).to_be_enabled()
+            await page.clock.install()
+            await page.evaluate("""() => {
+              const previous = document.querySelector("open-hems-overview");
+              const hass = previous._hass;
+              previous.remove();
+              const panel = document.createElement("open-hems-overview");
+              window.pending = [];
+              window.holdOverview = true;
+              panel.hass = {...hass, callWS(msg) {
+                if (window.holdOverview) return new Promise(resolve => pending.push(resolve));
+                return hass.callWS(msg);
+              }};
+              document.body.append(panel);
+            }""")
+            await expect(page.get_by_text("Open HEMS wird geladen …")).to_be_visible()
+            await page.clock.run_for(10050)
+            await expect(page.get_by_role("alert")).to_contain_text("10 Sekunden")
+            await page.evaluate("window.holdOverview = false")
+            await page.clock.run_for(5100)
+            await expect(button("Konfiguration")).to_be_enabled()
+            await page.evaluate(
+                "window.pending.splice(0).forEach(finish => finish([]))"
+            )
+            await expect(button("Info zu Grundlast")).to_be_visible()
+            await page.evaluate("""() => {
+                window.holdOverview = true;
+                window.dispatchEvent(new Event("online"));
+            }""")
+            await page.clock.run_for(10050)
+            await page.evaluate("window.holdOverview = false")
+            await button("Erneut laden").click()
+            await expect(page.get_by_role("alert")).to_have_count(0)
+            await page.evaluate("""() => {
+                window.holdOverview = true;
+                window.dispatchEvent(new Event("online"));
+                const panel = document.querySelector("open-hems-overview");
+                panel.remove();
+                window.holdOverview = false;
+                document.body.append(panel);
+                window.pending.splice(0).forEach(finish => finish([]));
+            }""")
+            await expect(button("Konfiguration")).to_be_enabled()
+            await expect(button("Info zu Grundlast")).to_be_visible()
+            await page.evaluate("""() => {
+                document.querySelector("open-hems-overview").replaceWith(
+                  document.createElement("open-hems-overview")
+                );
+            }""")
+            await page.clock.run_for(10050)
+            await expect(page.get_by_role("alert")).to_contain_text("nicht erreichen")
+            await button("Erneut laden").click()
+            await expect(button("Konfiguration")).to_be_enabled()
+
+    async def test_battery_cycle_settings_and_baseload_rule_on_grid(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        self.hass.states.async_set("sensor.soc", 60, {"unit_of_measurement": "%"})
+        self.hass.states.async_set("switch.grid_charge", "off")
+        self.hass.states.async_set(
+            "select.mode", "hold", {"options": ["charge_only", "hold", "automatic"]}
+        )
+        draft = _snapshot(entry)
+        draft["data"]["battery_soc_entity"] = "sensor.soc"
+        draft["options"]["workspace"] = {
+            "battery_cycle": {
+                "mode_entity": "select.mode",
+                "grid_charge_switch": "switch.grid_charge",
+            },
+        }
+        core, options = _validated(entry, draft, [], self.hass)
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+
+        async with self.panel() as (page, button, _):
+            label = page.get_by_label
+            await button("Info zu Grundlast").click()
+            await expect(page.get_by_role("dialog")).to_contain_text("15 Minuten")
+            await page.keyboard.press("Escape")
+            await button("Konfiguration").click()
+            await button("Batterie").click()
+            await expect(label("PV-Batteriesteuerung aktiv")).to_have_count(0)
+            await expect(label("Laden bis (%)")).to_have_count(0)
+            await label("Kapazität bei 100 % (kWh)").fill("15.8")
+            await label("Reserve für die Schätzung (%)").fill("30")
+            await button("«Batterie» speichern").click()
+            await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            await button("Zum Batteriezyklus").click()
+            await label("PV-Batteriesteuerung aktiv").check()
+            await label("Laden bis (%)").fill("75")
+            await label("Neuer Ladezyklus bei (%)").fill("35")
+            await label("Betriebsart nach der Ladegrenze").select_option("automatic")
+            await label("Mindest-PV-Leistung (W)").fill("600")
+            await label("Tarifabhängige Batteriesteuerung").check()
+            await expect(label("Untere SOC-Grenze (%)")).to_have_value("35")
+            await expect(label("Betriebsart nach der Ladegrenze")).to_have_count(0)
+            await label("Tarifabhängige Batteriesteuerung").uncheck()
+            await label("PV-Überschuss auf Lasten verteilen").check()
+            await expect(label("Laden bis (%)")).to_have_count(1)
+            await expect(label("Ziel-SOC (%)")).to_have_count(0)
+            await label("PV-Überschuss auf Lasten verteilen").uncheck()
+            await button("«Regeln» speichern").click()
+            await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            cycle = entry.options["workspace"]["battery_cycle"]
+            self.assertTrue(cycle["enabled"])
+            self.assertEqual(cycle["upper_soc"], 75)
+            self.assertEqual(cycle["min_pv_w"], 600)
+            self.assertEqual(cycle["mode_entity"], "select.mode")
+            await label("Laden bis (%)").fill("55")
+            await button("Batterie").click()
+            await button("Änderungen verwerfen").click()
+            await button("Zum Batteriezyklus").click()
+            await expect(label("Laden bis (%)")).to_have_value("75")
+            await page.set_viewport_size({"width": 1280, "height": 820})
+            await page.reload()
+            await page.get_by_text("Akkurestlaufzeit bis 30 %").click()
+            await expect(button("Info zu Aktuelle Last")).to_be_visible()
+            await button("Konfiguration").click()
+            await button("Regeln").click()
+            await label("Aktion der neuen Regel").select_option("battery_mode")
+            await button("Regel hinzufügen").click()
+            await label("Regelname").fill("Nacht")
+            await label("Betriebsart", exact=True).select_option("hold")
+            await button("Bedingung hinzufügen").click()
+            await label("Quelle", exact=True).select_option("base_load")
+            await label("Vergleich", exact=True).select_option("gt")
+            await label("Vergleichswert").fill("100")
+            await expect(page.locator(".rule-condition-status")).to_contain_text(
+                "Erfüllt"
+            )
+            await button("«Regeln» speichern").click()
+            await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            stored = entry.options["workspace"]["battery_rules"][0]["conditions"][0]
+            self.assertEqual(stored["source"], "entity")
+            self.assertEqual(
+                stored["entity"],
+                _snapshot(entry, self.hass)["rule_estimate_entities"]["base_load"],
+            )
+            await page.reload()
+            await button("Konfiguration").click()
+            await button("Regeln").click()
+            await page.get_by_text("Nacht", exact=True).click()
+            await expect(label("Quelle", exact=True)).to_have_value("base_load")
+            await label("Quelle", exact=True).select_option("runtime_base")
+            await expect(label("Quelle", exact=True)).to_have_value("runtime_base")
+
     async def test_tab_drafts_and_profile_validation(self):
         self.set_measurements()
         entry = await self.add_open_hems()

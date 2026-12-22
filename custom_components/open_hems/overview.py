@@ -87,7 +87,7 @@ async def async_show_overview(hass: HomeAssistant, version: str) -> None:
         hass,
         frontend_url_path=_PANEL_PATH,
         webcomponent_name="open-hems-overview",
-        module_url=f"{_MODULE_PATH}?v={version}-order1",
+        module_url=f"{_MODULE_PATH}?v={version}-battery2",
         sidebar_title="Open HEMS",
         sidebar_icon="mdi:home-lightning-bolt-outline",
         require_admin=True,
@@ -768,6 +768,9 @@ def overview_snapshot(
             "provisional": coordinator.baseload.peak is not None or house_load is None,
             "runtime_base": data.get("runtime_base"),
             "runtime_now": data.get("runtime_now"),
+            "runtime_reserve": coordinator.runtime_config.get("reserve_soc", 10)
+            if coordinator.runtime_config.get("capacity_kwh")
+            else None,
             "savings_status": coordinator.energy_costs.island_status,
             "pv_method": coordinator.pv_method,
             "battery_control": load.battery_cycle.active,
