@@ -496,6 +496,9 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         costs.data["archived"] = {"priced": 60, "import_cost": 8}
         costs.data["archived_months"] = {"2020-01": {"priced": 60, "import_cost": 8}}
         costs.data["first_archived_day"] = "2020-01-02"
+        costs.data["starts"] = {
+            today: {"measurement": today + "T00:00:00", "savings": today + "T00:01:00"}
+        }
         stamp = dt_util.utcnow().timestamp()
         costs.data["events"] = [
             {
@@ -554,6 +557,7 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         self.assertTrue(await self.hass.config_entries.async_reload(restored.entry_id))
         restored_costs = self.hass.data[DOMAIN][restored.entry_id].energy_costs
         self.assertEqual(restored_costs.export_history(), backup["cost_history"])
+        self.assertEqual(restored_costs.data["starts"], costs.data["starts"])
 
     async def test_energy_costs_are_configurable_persisted_and_visible(self):
         entry = await self.add_open_hems()
@@ -608,6 +612,10 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         )
         self.assertAlmostEqual(
             snapshot["energy_costs"]["periods"]["today"]["pv_saving"], 0.60
+        )
+        self.assertEqual(
+            snapshot["energy_costs"]["periods"]["today"]["starts"]["savings"],
+            "2026-12-12T12:00:00",
         )
         self.assertEqual(len(snapshot["groups"]["cost_meters"]), 3)
 

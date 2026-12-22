@@ -58,6 +58,40 @@ def _measured(row: dict) -> bool:
     return bool(row.get("sampled") or row.get("priced") or row.get("reference_seconds"))
 
 
+def _compared(row: dict) -> bool:
+    return bool(row.get("reference_seconds") or row.get("comparisons"))
+
+
+def _merge_starts(target: dict[str, str], history: dict, key: str, row: dict) -> None:
+    """Keep the earliest known local interval, preserving the precision of old data."""
+    if not _measured(row):
+        return
+    stamps = history.get("starts", {}).get(key, {})
+    # Older daily totals have a date but no clock time. Archived totals may
+    # only identify a month, except for the first recorded measurement day.
+    first = history.get("first_archived_day") or ""
+    fallback = first if first[:7] == key else key
+    for name, default in (("measurement", fallback), ("savings", key)):
+        if name == "savings" and not _compared(row):
+            continue
+        value = stamps.get(name, default)
+        target[name] = min(target.get(name, value), value)
+
+
+def _start_value(value: str) -> str:
+    """Accept a local accounting month, day or timestamp, never a guessed time."""
+    if len(value) == 7:
+        return _month_key(value)
+    if len(value) == 10:
+        return _day_key(value)
+    try:
+        if len(value) == 19 and datetime.fromisoformat(value).isoformat() == value:
+            return value
+    except ValueError:
+        pass
+    raise vol.Invalid("Ungültiger Messbeginn in der Kostenhistorie")
+
+
 _DAY_ROW = vol.Schema(
     {
         **{
@@ -115,6 +149,15 @@ _HISTORY = vol.Schema(
         vol.Optional("first_archived_day", default=None): vol.Any(
             None, vol.All(str, _day_key)
         ),
+        vol.Optional("starts", default=dict): vol.All(
+            vol.Length(max=_DAY_RETENTION + 2 + _MAX_ARCHIVED_MONTHS),
+            {
+                str: {
+                    vol.Optional("measurement"): vol.All(str, _start_value),
+                    vol.Optional("savings"): vol.All(str, _start_value),
+                }
+            },
+        ),
         vol.Required("events"): vol.All([_EVENT], vol.Length(max=_EVENT_RETENTION)),
     }
 )
@@ -127,6 +170,12 @@ def _archive(history: dict, day: str) -> None:
     # amount for the lifetime sensors. A month can straddle the retention cut.
     month = history.setdefault("archived_months", {}).setdefault(day[:7], {})
     if _measured(row):
+        starts = history.setdefault("starts", {})
+        combined: dict[str, str] = {}
+        _merge_starts(combined, history, day[:7], month)
+        _merge_starts(combined, history, day, row)
+        starts[day[:7]] = combined
+        starts.pop(day, None)
         history["first_archived_day"] = min(
             day, history.get("first_archived_day") or day
         )
@@ -137,6 +186,18 @@ def _archive(history: dict, day: str) -> None:
 
 def _normalize_history(history: dict) -> dict:
     """Compact the temporary extra day in backups made before the daily cleanup."""
+    for key, starts in history["starts"].items():
+        rows = history["days"] if len(key) == 10 else history["archived_months"]
+        row = rows.get(key, {})
+        savings = starts.get("savings", "")
+        measurement = starts.get("measurement", "")
+        if (
+            not _measured(row)
+            or any(not value.startswith(key) for value in starts.values())
+            or (savings and not _compared(row))
+            or (len(savings) >= 10 and savings[:10] < measurement[:10])
+        ):
+            raise vol.Invalid("Messbeginn passt nicht zur Kostenhistorie")
     if len(history["days"]) > _DAY_RETENTION + 1:
         oldest = min(history["days"])
         _archive(history, oldest)
@@ -358,6 +419,7 @@ class EnergyCosts:
                 "archived": self.data["archived"],
                 "archived_months": self.data.get("archived_months", {}),
                 "first_archived_day": self.data.get("first_archived_day"),
+                "starts": self.data.get("starts", {}),
                 "events": self.data["events"][-_EVENT_RETENTION:],
             }
         )
@@ -368,6 +430,7 @@ class EnergyCosts:
             **{key: history[key] for key in ("days", "archived", "events")},
             "archived_months": history.get("archived_months", {}),
             "first_archived_day": history.get("first_archived_day"),
+            "starts": history.get("starts", {}),
             "flows": {},
             "pending": [],
         }
@@ -399,9 +462,11 @@ class EnergyCosts:
         today = now.astimezone(zone).date().isoformat()
         first = self.data.get("first_archived_day")
         months: dict[str, defaultdict[str, float]] = {}
+        starts: defaultdict[str, dict[str, str]] = defaultdict(dict)
         indexed: defaultdict[str, float] = defaultdict(float)
         for month, row in self.data.get("archived_months", {}).items():
             months[month] = defaultdict(float, row)
+            _merge_starts(starts[month], self.data, month, row)
             for key, value in row.items():
                 indexed[key] += value
         # An older backup can contain totals that no longer have a date.
@@ -414,14 +479,18 @@ class EnergyCosts:
                 continue
             if _measured(row):
                 first = min(day, first or day)
+                _merge_starts(starts[day[:7]], self.data, day, row)
             totals = months.setdefault(day[:7], defaultdict(float))
             for key, value in row.items():
                 totals[key] += value
 
         rows = []
+        overall: dict[str, str] = {}
         for month, totals in sorted(months.items(), reverse=True):
             if month > today[:7] or not _measured(totals):
                 continue
+            # Earlier months replace later starts, independently for each series.
+            overall.update(starts[month])
             start = datetime.combine(date.fromisoformat(f"{month}-01"), time.min, zone)
             end = (
                 now
@@ -442,6 +511,7 @@ class EnergyCosts:
             rows.append(
                 {
                     "month": month,
+                    "starts": starts[month],
                     **amounts,
                     "import_cost": totals["import_cost"] if show_bill else None,
                     "feed_credit": totals["feed_credit"] if show_bill else None,
@@ -457,6 +527,7 @@ class EnergyCosts:
         return {
             "as_of": today,
             "first_day": first,
+            "starts": overall,
             "legacy_archive": legacy,
             "months": rows,
         }
@@ -473,6 +544,21 @@ class EnergyCosts:
     def _day(self, stamp):
         key = datetime.fromtimestamp(stamp, self._zone).date().isoformat()
         return self.data["days"].setdefault(key, {})
+
+    def _record_start(
+        self, stamp: float, name: str, *, already_counted: bool = False
+    ) -> None:
+        # Keep dates separate from the additive CHF, energy and duration totals.
+        local = datetime.fromtimestamp(stamp, self._zone).replace(tzinfo=None)
+        starts = self.data.setdefault("starts", {}).setdefault(
+            local.date().isoformat(), {}
+        )
+        # Load comparisons can be booked later for an earlier minute. Never
+        # replace an existing day-only total with the time of a later event.
+        if already_counted and name not in starts:
+            return
+        value = local.isoformat(timespec="seconds")
+        starts[name] = min(starts.get(name, value), value)
 
     @staticmethod
     def _increase(row, key, value):
@@ -668,6 +754,8 @@ class EnergyCosts:
         if imported is None or exported is None:
             return
         day = self._day(stamp)
+        if not _measured(day):
+            self._record_start(stamp, "measurement")
         for key, value in (
             ("sampled", duration),
             ("imported", imported),
@@ -698,6 +786,8 @@ class EnergyCosts:
         self._increase(day, "priced", duration)
         comparable = house is not None and buy_valid and isfinite(house * buy)
         if comparable:
+            if not _compared(day):
+                self._record_start(stamp, "savings")
             self._increase(day, "reference", house * buy)
             self._increase(
                 day, "reference_net", imported * buy - exported * (sell or 0)
@@ -840,6 +930,9 @@ class EnergyCosts:
             )
             flow[4] += delta
             day = self._day(slot * _MINUTE)
+            self._record_start(
+                slot * _MINUTE, "savings", already_counted=_compared(day)
+            )
             self._increase(day, "shift", change_cost)
             if reference_seconds >= _MINUTE - 0.01:
                 self._increase(day, "pv_shift", delta * buy - change_cost)
@@ -889,8 +982,10 @@ class EnergyCosts:
             ("year", today.replace(month=1, day=1)),
         ):
             totals = defaultdict(float)
+            starts: dict[str, str] = {}
             for day, row in self.data["days"].items():
                 if begin.isoformat() <= day <= today.isoformat():
+                    _merge_starts(starts, self.data, day, row)
                     for key, value in row.items():
                         totals[key] += value
             priced = totals["priced"]
@@ -901,6 +996,7 @@ class EnergyCosts:
             known_feed = _known(totals, "export")
             reference_seconds = totals["reference_seconds"]
             periods[label] = {
+                "starts": starts,
                 **_amounts(totals),
                 "import_cost": totals["import_cost"] if known_import else None,
                 "feed_credit": totals["feed_credit"] if known_feed else None,
@@ -924,4 +1020,12 @@ class EnergyCosts:
                     <= today
                 ][:30],
             }
-        return {"periods": periods}
+        # Show the original start even when the overview defaults to today.
+        overall = periods["year"]["starts"].copy()
+        for day, row in self.data["days"].items():
+            if day[:4] < str(today.year):
+                _merge_starts(overall, self.data, day, row)
+        for month, row in self.data.get("archived_months", {}).items():
+            if month <= today.isoformat()[:7]:
+                _merge_starts(overall, self.data, month, row)
+        return {"periods": periods, "starts": overall}

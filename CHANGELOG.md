@@ -2,6 +2,8 @@
 
 ## Noch nicht veröffentlicht
 
+- Unter **Energiekosten & Ersparnis** steht, ab wann die Ersparnis im gewählten Zeitraum berechnet wurde. Die Monatsliste kennzeichnet einen Start mitten im Monat. Neue Messintervalle enthalten die Uhrzeit, bisherige Tageswerte behalten das bekannte Datum.
+
 - Aktivierung, Ladegrenzen, Betriebsart, PV-Freigabe, Tarife und PV-Verteilung stehen zusammen unter **Regeln → Batteriezyklus nach Ladezustand**. Unter **Batterie** bleiben Fronius-Anbindung, Entladeprofile und Angaben für die Restlaufzeit.
 - Die Übersicht zeigt die Grundlast im Netzbetrieb. Grundlast und beide Laufzeitschätzungen lassen sich direkt als Regelquelle auswählen. Die Schätzungen benötigen Kapazität und aktuelle Messwerte.
 - Bei ausbleibender Antwort lädt die Systemübersicht erneut. Eine alte Antwort kann die aktuelle Ansicht nach einem Verbindungswechsel nicht überschreiben.
