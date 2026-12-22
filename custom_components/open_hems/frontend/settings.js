@@ -72,7 +72,7 @@ const backupMessages = {
     cancel: "Import abbrechen",
     review: "Entwurf prüfen",
     reviewHelp: "Prüfe die Zuordnungen. Du kannst zurückgehen und sie korrigieren.",
-    forecastEntry: "Forecast.Solar-Eintrag auswählen",
+    forecastEntry: "PV-Prognose auswählen",
     scope: {
       pv_power_entity:"PV-Leistung", grid_power_entity:"Netzleistung", battery_power_entity:"Batterieleistung",
       battery_soc_entity:"Ladezustand", forecast_power_entity:"PV-Prognoseleistung", forecast_remaining_entity:"PV-Restertrag",
@@ -83,7 +83,7 @@ const backupMessages = {
       rules:"Regel", device_rules:"Geräteablauf", battery_rules:"Batterieregel", formulas:"Formel",
     },
     roles: {
-      entity:"Entität", entry:"Forecast.Solar-Eintrag", power:"PV-Prognoseleistung", today:"Gesamtertrag heute",
+      entity:"Entität", entry:"Prognoseeintrag", power:"PV-Prognoseleistung", today:"Gesamtertrag heute",
       remaining:"Restertrag heute", tomorrow:"Gesamtertrag morgen", l1:"L1", l2:"L2", l3:"L3",
       ev_l1:"Ladestrom L1", ev_l2:"Ladestrom L2", ev_l3:"Ladestrom L3", current:"Verbraucherstrom", output:"Strom-Sollwert",
       switch:"Freigabeschalter", enable_switch:"Ladefreigabe", shed_switches:"Lastabwurf",
@@ -121,7 +121,7 @@ const backupMessages = {
     cancel: "Cancel import",
     review: "Review draft",
     reviewHelp: "Review the assignments. You can go back to change them.",
-    forecastEntry: "Select a Forecast.Solar entry",
+    forecastEntry: "Select a PV forecast",
     scope: {
       pv_power_entity:"PV power", grid_power_entity:"Grid power", battery_power_entity:"Battery power",
       battery_soc_entity:"State of charge", forecast_power_entity:"Forecast PV power", forecast_remaining_entity:"Remaining PV forecast",
@@ -132,7 +132,7 @@ const backupMessages = {
       rules:"Rule", device_rules:"Device sequence", battery_rules:"Battery rule", formulas:"Formula",
     },
     roles: {
-      entity:"Entity", entry:"Forecast.Solar entry", power:"Forecast PV power", today:"Total production today",
+      entity:"Entity", entry:"Forecast entry", power:"Forecast PV power", today:"Total production today",
       remaining:"Remaining production today", tomorrow:"Total production tomorrow", l1:"L1", l2:"L2", l3:"L3",
       ev_l1:"Charging current L1", ev_l2:"Charging current L2", ev_l3:"Charging current L3", current:"Load current", output:"Current setpoint",
       switch:"Enable switch", enable_switch:"Charge enable", shed_switches:"Load shedding",
@@ -242,6 +242,11 @@ function el(tag, value, className) {
   if (value != null) node.textContent = value;
   if (className) node.className = className;
   return node;
+}
+
+function forecastOption(entry) {
+  const provider = entry.domain === "swiss_solar_forecast" ? "Swiss Solar Forecast" : "Forecast.Solar";
+  return [entry.id, entry.title === provider ? provider : `${provider} · ${entry.title}`];
 }
 
 function finiteNumber(value) {
@@ -832,7 +837,7 @@ export class OpenHemsSettings extends HTMLElement {
         if (field.domain !== "forecast_solar_entry") {
           return entityField(() => this.hass, label, draft.assignments[field.slot] || "", [field.domain], update);
         }
-        const entries = [["", t.forecastEntry], ...this.config.forecast_solar_entries.map(entry => [entry.id, entry.title])];
+        const entries = [["", t.forecastEntry], ...(this.config.forecast_solar_entries || []).map(forecastOption)];
         const selected = {entry: draft.assignments[field.slot]};
         return this.field(label, selected, "entry", entries, {after: update, changeDraft: false});
       });
@@ -1237,6 +1242,7 @@ export class OpenHemsSettings extends HTMLElement {
   }
 
   forecasts() {
+    const t = (de, en) => this.german ? de : en;
     // Migrate legacy sources only when the user edits the forecast settings.
     const data = this.config.data;
     const previous = {};
@@ -1244,37 +1250,46 @@ export class OpenHemsSettings extends HTMLElement {
       if (data[legacy]) previous[field] = data[legacy];
       delete data[legacy];
     }
-    if (Object.keys(previous).length && !this.work.forecasts.length) {
-      this.work.forecasts.push({id: "previous-forecast", name: "Bestehende PV-Prognose", ...previous});
+    const forecasts = this.work.forecasts;
+    if (Object.keys(previous).length && !forecasts.length) {
+      forecasts.push({id: "previous-forecast", name: t("Bestehende PV-Prognose", "Existing PV forecast"), ...previous});
     }
     const entries = this.config.forecast_solar_entries || [];
-    const choices = [["", "Einzelne Sensoren"], ...entries.map(entry => [entry.id, entry.title])];
-    const rows = this.work.forecasts.map(row => {
-      const available = row.entry && !entries.some(entry => entry.id === row.entry)
-        ? [...choices, [row.entry, "Forecast.Solar-Eintrag nicht verfügbar"]] : choices;
+    const rows = forecasts.map(row => {
+      const current = entries.find(item => item.id === row.entry);
+      const available = entries.filter(item => !forecasts.some(other => other !== row && other.entry === item.id));
+      const choices = [["", t("Einzelne Sensoren", "Individual sensors")], ...available.map(forecastOption)];
+      if (row.entry && !current) choices.push([row.entry, t("Prognoseeintrag nicht verfügbar", "Forecast entry unavailable")]);
       const sensors = row.entry ? [] : [
-        this.field("PV-Leistung jetzt (W oder kW)", row, "power", "entity"),
-        this.field("PV-Gesamtertrag heute (Wh oder kWh)", row, "today", "entity"),
-        this.field("PV-Restertrag heute (Wh oder kWh)", row, "remaining", "entity"),
-        this.field("PV-Ertrag morgen (Wh oder kWh)", row, "tomorrow", "entity"),
+        this.field(t("PV-Leistung jetzt (W oder kW)", "PV power now (W or kW)"), row, "power", "entity"),
+        this.field(t("PV-Gesamtertrag heute (Wh oder kWh)", "Total energy today (Wh or kWh)"), row, "today", "entity"),
+        this.field(t("PV-Restertrag heute (Wh oder kWh)", "Remaining energy today (Wh or kWh)"), row, "remaining", "entity"),
+        this.field(t("PV-Ertrag morgen (Wh oder kWh)", "Energy tomorrow (Wh or kWh)"), row, "tomorrow", "entity"),
       ];
-      return this.box(row.name || "PV-Prognose", this.fields(
+      const fields = this.fields(
         this.field("Name", row, "name"),
-        this.field("Quelle", row, "entry", available, {render: true, after: entry => {
+        this.field(t("Quelle", "Source"), row, "entry", choices, {render: true, after: entry => {
           if (!entry) return;
-          delete row.power;
-          delete row.today;
-          delete row.remaining;
-          delete row.tomorrow;
-          row.name ||= entries.find(item => item.id === entry)?.title || "Forecast.Solar";
+          for (const key of ["power", "today", "remaining", "tomorrow"]) delete row[key];
+          if (!row.name || row.name === current?.title) row.name = entries.find(item => item.id === entry)?.title || "";
         }}),
         ...sensors,
-      ), this.removeButton(this.work.forecasts, row));
+      );
+      const card = this.box(row.name || t("PV-Prognose", "PV forecast"), fields);
+      if (current?.domain === "swiss_solar_forecast") {
+        card.append(el("p", current.run_entity
+          ? t("Open HEMS prüft zusätzlich das Alter des Prognoselaufs.", "Open HEMS also checks the age of the forecast run.")
+          : t("Aktiviere bei Swiss Solar Forecast den Diagnosesensor «Prognoselauf», damit Open HEMS auch ältere Wetterdaten erkennt. Bis dahin gilt das Meldealter der Sensoren.",
+              "Enable the forecast run diagnostic sensor in Swiss Solar Forecast to detect outdated weather data. Until then, Open HEMS checks sensor report times.")));
+      }
+      card.append(this.removeButton(forecasts, row, t("Entfernen", "Remove")));
+      return card;
     });
     return [
-      el("p", "Wähle pro Anlage einen Forecast.Solar-Eintrag oder einzelne Prognosesensoren. Die Werte der Quellen werden addiert."),
+      el("p", t("Wähle eine Anlage aus Swiss Solar Forecast oder Forecast.Solar oder ordne einzelne Sensoren zu. Open HEMS addiert alle Quellen. Erfasse jede Dachfläche nur einmal.",
+                "Select a plant from Swiss Solar Forecast or Forecast.Solar, or assign individual sensors. Open HEMS adds all sources. Include each roof plane only once.")),
       ...rows,
-      this.button("PV-Prognose hinzufügen", () => this.add(this.work.forecasts, {name: ""})),
+      this.button(t("PV-Prognose hinzufügen", "Add PV forecast"), () => this.add(forecasts, {name: ""})),
     ];
   }
 
@@ -1833,7 +1848,9 @@ export class OpenHemsSettings extends HTMLElement {
     if (!["number", "string", "boolean"].includes(typeof value)) return {status: "Wert fehlt"};
     const maxAge = row.max_age ?? this.defaultConditionAge(row.entity);
     const age = (Date.now() - this.reportedConditionAt(row.entity, state)) / 1000;
-    return {value, unit, stale: maxAge != null && age > maxAge};
+    const run = this.config.rule_forecast_runs?.[row.entity];
+    const runAge = run ? (Date.now() - Date.parse(this.hass.states[run]?.state)) / 1000 : 0;
+    return {value, unit, stale: maxAge != null && (age > maxAge || !Number.isFinite(runAge) || runAge < 0 || runAge > maxAge)};
   }
 
   updateConditionValues() {

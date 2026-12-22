@@ -37,7 +37,13 @@ from .formula import DEFAULT_FORMULA_DECIMALS, MAX_FORMULA_DECIMALS
 from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX, WALLBOX_RULE_TARGET
 from .outputs import check_outputs
 from .readings import pv_sources
-from .solar_forecast import FORECAST_SOLAR, SolarForecast, forecast_entries
+from .solar_forecast import (
+    FORECAST_PROVIDERS,
+    SWISS_SOLAR,
+    SolarForecast,
+    forecast_entries,
+    run_for_sensor,
+)
 from .tariff_source import async_fetch_prices
 from .vse_source import async_catalog
 from .vse_tariffs import ZONE, Book, TariffError
@@ -148,6 +154,15 @@ def _revision(entry: ConfigEntry) -> str:
 
 
 def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
+    forecast_sensors = (
+        [
+            item.entity_id
+            for item in er.async_get(hass).entities.values()
+            if item.domain == "sensor" and item.platform in FORECAST_PROVIDERS
+        ]
+        if hass
+        else []
+    )
     return {
         "title": entry.title,
         "revision": _revision(entry),
@@ -190,13 +205,14 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
         },
         "pv_dispatch_supported": True,
         "rule_forecast_age_seconds": MAX_FORECAST_AGE.total_seconds(),
-        "rule_forecast_entities": [
-            item.entity_id
-            for item in er.async_get(hass).entities.values()
-            if item.domain == "sensor" and item.platform == FORECAST_SOLAR
-        ]
+        "rule_forecast_entities": forecast_sensors,
+        "rule_forecast_runs": {
+            sensor: run
+            for sensor in forecast_sensors
+            if (run := run_for_sensor(hass, sensor))
+        }
         if hass
-        else [],
+        else {},
         "rule_calculation_units": CALCULATION_UNITS,
         "rule_sample_age_seconds": MAX_SAMPLE_AGE.total_seconds(),
     }
@@ -233,6 +249,51 @@ def _phase_mapping(load: dict, grid: dict, voltage: dict) -> tuple:
             )
         ),
     )
+
+
+def _validate_forecasts(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    forecasts: list[dict],
+    preparing_import: bool,
+) -> None:
+    """Reject unrelated entries and avoid counting a Swiss roof twice."""
+    configured = SolarForecast(hass, {}, forecasts)
+    registry = er.async_get(hass)
+    selected = {row["entry"] for row in forecasts if "entry" in row}
+    previous = {
+        row.get("entry")
+        for row in entry.options.get(WORKSPACE, {}).get("forecasts", [])
+    }
+    sources = []
+    for source in forecasts:
+        sensors = configured.entities(source)
+        if entry_id := source.get("entry"):
+            provider = hass.config_entries.async_get_entry(entry_id)
+            if (provider and provider.domain not in FORECAST_PROVIDERS) or (
+                not provider
+                and entry_id not in previous
+                and not any(sensors.values())
+                and not preparing_import
+            ):
+                raise vol.Invalid("PV-Prognosen: Unbekannter Prognoseeintrag")
+        else:
+            for entity_id in sensors.values():
+                sensor = registry.async_get(entity_id) if entity_id else None
+                if (
+                    sensor
+                    and sensor.platform == SWISS_SOLAR
+                    and sensor.config_entry_id in selected
+                ):
+                    raise vol.Invalid(
+                        "PV-Prognosen: Dieselbe Anlage ist in mehreren Quellen enthalten. "
+                        "Swiss Solar Forecast enthält bereits alle Dachflächen."
+                    )
+        sources.extend(entity for entity in sensors.values() if entity)
+    if len(sources) != len(set(sources)):
+        raise vol.Invalid(
+            "PV-Prognosen: Dieselbe Entität ist in mehreren Quellen enthalten"
+        )
 
 
 def _validated(
@@ -286,17 +347,7 @@ def _validated(
                     )
     forecasts = workspace["forecasts"]
     if hass and forecasts:
-        configured = SolarForecast(hass, core, forecasts)
-        sources = [
-            entity
-            for source in forecasts
-            for entity in configured.entities(source).values()
-            if entity is not None
-        ]
-        if len(sources) != len(set(sources)):
-            raise vol.Invalid(
-                "PV-Prognosen: Dieselbe Entität ist in mehreren Quellen enthalten"
-            )
+        _validate_forecasts(hass, entry, forecasts, preparing_import)
     old = entry.options.get(WORKSPACE, {})
     cycle = workspace["battery_cycle"]
     previous_cycle = old.get("battery_cycle", {})

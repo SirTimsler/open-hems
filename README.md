@@ -156,7 +156,9 @@ Für einen Verbraucher wie die Waschmaschine kannst du unter **Lasten** das Scha
 
 ## PV-Prognosen
 
-Öffne in der Open-HEMS-Konfiguration **PV-Prognosen**. Füge bestehende Forecast.Solar-Einträge hinzu oder wähle Prognosesensoren manuell aus. Die Integration summiert die aktuelle prognostizierte Leistung, den verbleibenden Tagesertrag und den Ertrag des Folgetages aus allen zugeordneten Quellen. Bei Forecast.Solar-Einträgen mit unterstützter Prognoseaktion stellt der Sensor für den Folgetagesertrag zusätzlich stündliche Durchschnittsleistungen bereit. Siehe [Konfigurationsanleitung](docs/KONFIGURATION.md#pv-prognosen).
+Unter **Konfiguration → PV-Prognosen** kannst du [Swiss Solar Forecast](https://github.com/prusuino/ha_swiss_solar_forecast), Forecast.Solar oder einzelne Sensoren auswählen. Open HEMS übernimmt die prognostizierte Leistung, den Gesamtertrag für heute und morgen sowie den heutigen Restertrag. Verfügbare Stundenwerte fliessen in die PV-Verteilung und die Schätzung der Akkurestlaufzeit ein.
+
+Enthält deine Schweizer Anlage bereits Nordost und Südwest, wähle sie nur einmal aus. Entferne beim Wechsel die bisherigen Prognosen derselben Dachflächen aus Open HEMS, da die Werte aller Quellen addiert werden. Die [Konfigurationsanleitung](docs/KONFIGURATION.md#pv-prognosen) beschreibt den Wechsel und die Prüfung des Prognosealters.
 
 ## Wirkungsgrad & freie Berechnungen
 

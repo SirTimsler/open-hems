@@ -23,6 +23,7 @@ from custom_components.open_hems.settings import (
     websocket_savings,
 )
 from tests.test_open_hems import HomeAssistantTestCase
+from tests.test_solar_forecast import add_provider
 
 FRONTEND = Path(__file__).resolve().parents[1] / "custom_components/open_hems/frontend"
 
@@ -106,6 +107,54 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             yield page, button, calls
             self.assertFalse(errors)
             await browser.close()
+
+    async def test_swiss_forecast_choice_save_and_reload(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        swiss = await add_provider(self.hass)
+        solar = await add_provider(self.hass, "forecast_solar")
+        second = await add_provider(self.hass, "forecast_solar")
+        async with self.panel() as (page, button, _):
+            await button("Konfiguration").click()
+            await button("PV-Prognosen").click()
+            await button("PV-Prognose hinzufügen").click()
+            source = page.get_by_label("Quelle", exact=True)
+            await source.select_option(value=solar.entry_id)
+            await button("PV-Prognose hinzufügen").click()
+            await source.last.select_option(value=second.entry_id)
+            await button("«PV-Prognosen» speichern").click()
+            await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            await expect(source).to_have_count(2)
+            await source.first.select_option(label="Swiss Solar Forecast · Hausdach")
+            await button("Entfernen").last.click()
+            await expect(source).to_have_value(swiss.entry_id)
+            await expect(
+                page.get_by_text("Aktiviere bei Swiss Solar Forecast", exact=False)
+            ).to_be_visible()
+            await expect(page.get_by_label("Name", exact=True)).to_have_value(
+                "Hausdach"
+            )
+            await button("«PV-Prognosen» speichern").click()
+            await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            forecasts = entry.options["workspace"]["forecasts"]
+            self.assertEqual([row["entry"] for row in forecasts], [swiss.entry_id])
+            for width in (360, 1280):
+                await page.set_viewport_size({"width": width, "height": 820})
+                await page.reload()
+                await button("Konfiguration").click()
+                await button("PV-Prognosen").click()
+                await expect(source).to_have_value(swiss.entry_id)
+                self.assertTrue(
+                    await source.evaluate(
+                        "s => s.getBoundingClientRect().right <= innerWidth"
+                    )
+                )
+            await button("PV-Prognose hinzufügen").click()
+            await expect(
+                source.last.locator(f'option[value="{swiss.entry_id}"]')
+            ).to_have_count(0)
+            await source.last.select_option(value=solar.entry_id)
+            await expect(source.last).to_have_value(solar.entry_id)
 
     async def test_savings_show_midmonth_start_on_mobile_and_desktop(self):
         self.set_measurements()

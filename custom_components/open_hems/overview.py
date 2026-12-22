@@ -41,7 +41,7 @@ from .readings import (
     fresh as reading_is_fresh,
 )
 from .settings import async_register_settings
-from .solar_forecast import FORECAST_SOLAR
+from .solar_forecast import FORECAST_PROVIDERS
 from .tariff_source import TARIFF_SOURCE_AGE
 from .vse_tariffs import ZONE
 from .workspace import (
@@ -87,7 +87,7 @@ async def async_show_overview(hass: HomeAssistant, version: str) -> None:
         hass,
         frontend_url_path=_PANEL_PATH,
         webcomponent_name="open-hems-overview",
-        module_url=f"{_MODULE_PATH}?v={version}-startup1",
+        module_url=f"{_MODULE_PATH}?v={version}-swiss1",
         sidebar_title="Open HEMS",
         sidebar_icon="mdi:home-lightning-bolt-outline",
         require_admin=True,
@@ -375,7 +375,7 @@ def overview_snapshot(
     def is_forecast(entity_id: str) -> bool:
         registered = registry.async_get(entity_id)
         return entity_id in forecast_entities or (
-            registered is not None and registered.platform == FORECAST_SOLAR
+            registered is not None and registered.platform in FORECAST_PROVIDERS
         )
 
     phase_currents: dict[str, float | None] = {}

@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Open HEMS einrichten",
-        "description": "Ordne die vorhandenen Entitäten für PV-, Netz- und Batteriemessung zu. PV-Prognosen und Verbraucherregeln richtest du später in der Open-HEMS-Konfiguration ein.",
+        "description": "Ordne die vorhandenen Entitäten für PV-, Netz- und Batteriemessung zu. Swiss Solar Forecast, Forecast.Solar und Verbraucherregeln richtest du später in der Open-HEMS-Konfiguration ein.",
         "data": {
           "pv_power_entity": "PV-Leistung je Erzeuger (W oder kW)",
           "grid_power_entity": "Netzleistung",
@@ -17,7 +17,7 @@
       },
       "reconfigure": {
         "title": "Open HEMS neu konfigurieren",
-        "description": "Ordne die vorhandenen Entitäten für PV-, Netz- und Batteriemessung zu. PV-Prognosen und Verbraucherregeln richtest du später in der Open-HEMS-Konfiguration ein.",
+        "description": "Ordne die vorhandenen Entitäten für PV-, Netz- und Batteriemessung zu. Swiss Solar Forecast, Forecast.Solar und Verbraucherregeln richtest du später in der Open-HEMS-Konfiguration ein.",
         "data": {
           "pv_power_entity": "PV-Leistung je Erzeuger (W oder kW)",
           "grid_power_entity": "Netzleistung",
