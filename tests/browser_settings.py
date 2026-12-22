@@ -3,9 +3,10 @@
 import json
 import os
 from contextlib import asynccontextmanager
+from datetime import datetime
 from inspect import isawaitable, unwrap
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from urllib.parse import urlsplit
 
 from homeassistant.components import frontend
@@ -19,6 +20,7 @@ from custom_components.open_hems.settings import (
     websocket_import,
     websocket_preview,
     websocket_save,
+    websocket_savings,
 )
 from tests.test_open_hems import HomeAssistantTestCase
 
@@ -36,6 +38,7 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             calls.append(message)
             handler = {
                 "open_hems/overview": websocket_overview,
+                "open_hems/savings": websocket_savings,
                 "open_hems/settings": websocket_get,
                 "open_hems/settings/import": websocket_import,
                 "open_hems/settings/save": websocket_save,
@@ -96,6 +99,61 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             yield page, button, calls
             self.assertFalse(errors)
             await browser.close()
+
+    async def test_savings_show_midmonth_start_on_mobile_and_desktop(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        costs = self.hass.data["open_hems"][entry.entry_id].energy_costs
+        costs.config = {"enabled": True, "fixed_buy_price": 0.30, "feed_price": 0.05}
+        costs.data["days"] = {
+            "2026-11-28": {"sampled": 120, "priced": 120},
+            "2026-12-15": {
+                "sampled": 60,
+                "priced": 60,
+                "reference_seconds": 60,
+                "reference": 8,
+            },
+            "2026-12-22": {
+                "sampled": 60,
+                "priced": 60,
+                "reference_seconds": 60,
+                "reference": 2,
+            },
+        }
+        costs.data["starts"] = {
+            "2026-12-22": {
+                "measurement": "2026-12-22T00:00:00",
+                "savings": "2026-12-22T00:03:10",
+            }
+        }
+        now = datetime.fromisoformat("2026-12-22T12:00:00+00:00")
+        with patch("homeassistant.util.dt.utcnow", return_value=now):
+            async with self.panel() as (page, button, _):
+                period = page.locator(".overview-section > .savings-period")
+                await expect(period).to_contain_text("22.12.2026, 00:03:10")
+                await expect(period).to_contain_text(
+                    "Erster erfasster Vergleich 15.12.2026"
+                )
+                await button("Monat").click()
+                await expect(period).to_have_text("Ersparnis ab 15.12.2026")
+                await button("Jahr").click()
+                await expect(period).to_contain_text("Messbeginn 28.11.2026")
+                await page.locator(".open-savings").last.click()
+                dialog = page.get_by_role("dialog")
+                await expect(dialog.locator(".savings-dates")).to_contain_text(
+                    "15.12.2026"
+                )
+                await dialog.locator(".savings-from", has_text="15.12.").click()
+                await expect(
+                    dialog.locator("details[open] .savings-period")
+                ).to_have_text("Ersparnis ab 15.12.2026")
+                for width in (360, 1280):
+                    await page.set_viewport_size({"width": width, "height": 800})
+                    self.assertTrue(
+                        await dialog.evaluate("d => d.scrollWidth <= d.clientWidth")
+                    )
+                await button("Schliessen").click()
+                await expect(period).to_contain_text("Ersparnis ab 15.12.2026")
 
     async def test_mobile_overview_timeout_retry_reconnect_and_late_reply(self):
         self.set_measurements()

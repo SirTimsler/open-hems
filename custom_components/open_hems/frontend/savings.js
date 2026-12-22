@@ -2,6 +2,8 @@
 const de = {
   title: "Geschätzte Ersparnis in CHF", close: "Schliessen", start: "Messbeginn", asOf: "Stand",
   unknownStart: "Messbeginn unbekannt", available: "Monatsdaten ab",
+  savingsFrom: "Ersparnis ab", firstComparison: "Erster erfasster Vergleich",
+  from: "ab", dayUnknown: "Genauer Starttag unbekannt",
   legacy: "Ältere Werte liegen nur als Gesamtsumme vor und lassen sich keinem Monat zuordnen.",
   year: "Jahr", total_saving: "Gesamt", pv_saving: "PV & Batterie", shift_saving: "Open HEMS",
   chart: "Monatsverlauf in CHF", list: "Monatsauswertung in CHF", month: "Monat",
@@ -27,6 +29,8 @@ const de = {
 const en = {
   title: "Estimated savings in CHF", close: "Close", start: "Measurement start", asOf: "As of",
   unknownStart: "Measurement start unknown", available: "Monthly data from",
+  savingsFrom: "Savings from", firstComparison: "First recorded comparison",
+  from: "from", dayUnknown: "Exact start day unknown",
   legacy: "Older amounts are only available as a combined total and cannot be assigned to individual months.",
   year: "Year", total_saving: "Total", pv_saving: "PV & battery", shift_saving: "Open HEMS",
   chart: "Monthly trend in CHF", list: "Monthly breakdown in CHF", month: "Month",
@@ -115,6 +119,10 @@ const styles = `
   .savings-row::-webkit-details-marker { display: none; }
   .savings-row > :first-child { text-align: start; }
   .savings-row > :last-child { font-weight: 650; }
+  .savings-row .savings-from { display: block; font-size: 11px; color: var(--accent); }
+  .savings-dates { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+  .savings-dates strong { display: block; }
+  .savings-body .savings-period { margin: 3px 0 10px; }
   .savings-body .savings-columns { font-size: 12px; color: var(--hems-muted); margin-top: 6px; }
   .savings-gap { color: var(--hems-muted); padding-block: 10px; font-size: 12px; }
   .savings-body details, .savings-gap { border-top: 1px solid var(--hems-line); scroll-margin-top: 68px; }
@@ -142,9 +150,42 @@ const styles = `
 
 const metrics = ["total_saving", "pv_saving", "shift_saving"];
 
+// Accounting dates use the installation's local calendar, even on a phone
+// in another time zone. Older totals may have no clock time or no exact day.
+function formatStart(value, language, compact = false) {
+  const t = language.startsWith("de") ? de : en;
+  if (value.length === 7) return t.dayUnknown;
+  const options = {day: "2-digit", month: "2-digit", timeZone: "UTC"};
+  if (!compact) options.year = "numeric";
+  if (!compact && value.length > 10) {
+    options.hour = "2-digit";
+    options.minute = "2-digit";
+    options.second = "2-digit";
+  }
+  const at = new Date(value.length > 10 ? value + "Z" : value);
+  return new Intl.DateTimeFormat(language, options).format(at);
+}
+
+export function savingsPeriod(starts, language, el, overall) {
+  const t = language.startsWith("de") ? de : en;
+  const line = el("div", null, "savings-period");
+  const comparison = starts?.savings;
+  if (comparison) {
+    const text = comparison.length === 7 ? t.dayUnknown : t.savingsFrom + " " + formatStart(comparison, language);
+    line.append(el("strong", text));
+  }
+  const earlier = overall?.savings && overall.savings !== comparison && overall.savings.length > 7;
+  if (starts?.measurement?.length > 7 && starts.measurement !== comparison && !(comparison && earlier)) {
+    line.append(el("span", t.start + " " + formatStart(starts.measurement, language)));
+  }
+  if (earlier) {
+    line.append(el("span", t.firstComparison + " " + formatStart(overall.savings, language)));
+  }
+  return line;
+}
+
 export function savingsDialog(hass, entry, language, initialMetric, el) {
   const t = language.startsWith("de") ? de : en;
-  const date = new Intl.DateTimeFormat(language, {day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC"});
   const shortMonth = new Intl.DateTimeFormat(language, {month: "short", timeZone: "UTC"});
   const fullMonth = new Intl.DateTimeFormat(language, {month: "long", year: "numeric", timeZone: "UTC"});
   const amount = new Intl.NumberFormat(language, {minimumFractionDigits: 2, maximumFractionDigits: 2});
@@ -184,6 +225,7 @@ export function savingsDialog(hass, entry, language, initialMetric, el) {
       box.append(line);
     }
     box.append(el("strong", t.formula + " · " + fullMonth.format(new Date(row.month + "-01"))));
+    if (row.starts) box.append(savingsPeriod(row.starts, language, el));
     if (row.reference != null) {
       line(t.reference, row.reference);
       line(t.net, row.reference_net, "−");
@@ -216,7 +258,13 @@ export function savingsDialog(hass, entry, language, initialMetric, el) {
     const summary = el("summary", null, "savings-row");
     const at = new Date(row.month + "-01");
     const label = [fullMonth.format(at)];
-    summary.append(el("span", shortMonth.format(at)));
+    const month = el("span", shortMonth.format(at));
+    const start = row.starts?.savings || row.starts?.measurement;
+    if (start?.length >= 10 && start.slice(8, 10) !== "01") {
+      month.append(el("span", t.from + " " + formatStart(start, language, true), "savings-from"));
+      label.push(t.from + " " + formatStart(start, language));
+    }
+    summary.append(month);
     for (const key of ["pv_saving", "shift_saving", "total_saving"]) {
       summary.append(el("span", money(row[key])));
       label.push(t[key] + " " + money(row[key]));
@@ -286,11 +334,20 @@ export function savingsDialog(hass, entry, language, initialMetric, el) {
 
   function render(data) {
     body.replaceChildren();
-    const dates = [];
-    if (data.legacy_archive) dates.push(t.unknownStart);
-    if (data.first_day) dates.push((data.legacy_archive ? t.available : t.start) + " " + date.format(new Date(data.first_day)));
-    dates.push(t.asOf + " " + date.format(new Date(data.as_of)));
-    body.append(el("p", dates.join(" · ")));
+    const dates = el("div", null, "savings-dates");
+    function addDate(name, value) {
+      const item = el("div");
+      item.append(el("small", name), el("strong", formatStart(value, language)));
+      dates.append(item);
+    }
+    if (data.legacy_archive) body.append(el("p", t.unknownStart));
+    const first = data.starts?.measurement || data.first_day;
+    if (first) addDate(data.legacy_archive ? t.available : t.start, first);
+    if (data.starts?.savings && data.starts.savings !== first) {
+      addDate(data.legacy_archive ? t.firstComparison : t.savingsFrom, data.starts.savings);
+    }
+    addDate(t.asOf, data.as_of);
+    body.append(dates);
     if (data.legacy_archive) body.append(el("small", t.legacy));
     if (!data.months.length) {
       body.append(el("p", t.empty));

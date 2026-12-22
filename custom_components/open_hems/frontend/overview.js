@@ -388,7 +388,7 @@ function frontendAsset(path) {
   return asset.href;
 }
 
-const [{supplyCard, runtimeCard}, {savingsDialog}, {pvSummary}] = await Promise.all([
+const [{supplyCard, runtimeCard}, {savingsDialog, savingsPeriod}, {pvSummary}] = await Promise.all([
   import(frontendAsset("island.js")),
   import(frontendAsset("savings.js")),
   import(frontendAsset("pv-dispatch.js")),
@@ -644,6 +644,9 @@ template.innerHTML = `
     .cost-periods button { border:1px solid var(--hems-line); border-radius:7px; background:var(--hems-surface); color:var(--hems-ink); cursor:pointer; font:inherit; padding:5px 9px; }
     .cost-periods button[aria-pressed="true"] { border-color:var(--hems-primary); font-weight:650; }
     .cost-metadata { display:block; margin:8px 0 0; }
+    .savings-period { display:flex; flex-wrap:wrap; gap:3px 16px; font-size:13px; margin-bottom:9px; }
+    .savings-period:empty { display:none; }
+    .savings-period > span { color:var(--hems-muted); }
     .cost-events { margin-top:9px; }
     .cost-events ul { list-style:none; padding:0; margin:6px 0 0; }
     .cost-events li { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:4px 12px; padding:6px 0; border-top:1px solid var(--hems-line); }
@@ -1185,7 +1188,7 @@ class OpenHemsOverview extends HTMLElement {
       selector.append(button);
     }
     heading.append(element("h2", t.energyCosts), selector);
-    card.append(heading);
+    card.append(heading, savingsPeriod(period.starts, this.language, element, data.starts));
     const chf = new Intl.NumberFormat(this.language, {style:"currency", currency:"CHF"});
     const money = value => typeof value === "number" ? chf.format(value) : "–";
     const kwh = new Intl.NumberFormat(this.language, {maximumFractionDigits:2});

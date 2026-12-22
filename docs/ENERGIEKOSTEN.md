@@ -28,7 +28,11 @@ Die Tarifregeln bleiben pausiert. Der Bezugspreis dient ausschliesslich der Bewe
 
 ## Kachel und Berechnung
 
-Wähle in der Systemübersicht **Heute**, **Monat** oder **Jahr**. Die Abdeckung zeigt, für welchen Anteil des Zeitraums Energie und gültige Preise vorliegen. Bei Verwendung der Netzleistung kennzeichnet die Kachel die umgerechneten kWh als Schätzung. Die Auswertung beginnt mit der Einrichtung. Ist die Abdeckung unvollständig, stellen die angezeigten Beträge die erfassten Teilwerte dar. Zähler-Resets, längere Messlücken und Tarifintervalle ohne Preis bleiben offen. Die Rechnung erfasst die verbrauchsabhängigen Kosten. Grundgebühren, Leistungspreise und andere feste Rechnungspositionen können separat anfallen.
+Wähle in der Systemübersicht **Heute**, **Monat** oder **Jahr**. Unter **Ersparnis ab** steht der Beginn des ersten auswertbaren Vergleichs im gewählten Zeitraum. Dazu zählt auch eine berechnete Ersparnis von 0 CHF. Liegt der erste erfasste Vergleich vor diesem Zeitraum, siehst du zusätzlich dessen Datum.
+
+Der **Messbeginn** kann früher liegen. Wenn beispielsweise die ersten Messwerte am 14. Dezember vorliegen, der Hausverbrauch und ein gültiger Bezugspreis aber erst ab dem 15. Dezember gemeinsam verfügbar sind, beginnt der Hausvergleich am 15. Dezember. Auch ein ausgewerteter Lastvergleich zählt für den Beginn der Ersparnis. Open HEMS speichert für neue Intervalle die Uhrzeit in der lokalen Zeit der Anlage. Für ältere Tageswerte zeigt es nur das Datum.
+
+Die Abdeckung zeigt, für welchen Anteil des Kalenderzeitraums Energie und gültige Preise vorliegen. Bei Verwendung der Netzleistung kennzeichnet die Kachel die umgerechneten kWh als Schätzung. Ist die Abdeckung unvollständig, stellen die angezeigten Beträge die erfassten Teilwerte dar. Zähler-Resets, längere Messlücken und Tarifintervalle ohne Preis bleiben offen. Die Rechnung erfasst die verbrauchsabhängigen Kosten. Grundgebühren, Leistungspreise und andere feste Rechnungspositionen können separat anfallen.
 
 | Anzeige | Berechnung |
 | --- | --- |
@@ -45,7 +49,7 @@ Die Kachel rechnet mit dem historischen Tarif zum Messzeitpunkt. Wenn du später
 
 Tippe unter **Systemübersicht → Energiekosten & Ersparnis** auf **PV & Batterie**, **Open HEMS** oder **Ersparnis gesamt**. Das Popup zeigt den ersten erfassten Messtag und den Stand beim Öffnen. Die Grafik beginnt mit dem gewählten Beitrag. Über der Grafik kannst du das Jahr und den Beitrag wechseln. Die Monatsliste zeigt alle drei Beträge in CHF, unabhängig von der Auswahl **Heute**, **Monat** oder **Jahr** auf der Übersicht.
 
-Ein Tipp auf einen Balken oder eine Monatszeile öffnet den Rechenweg. Für den Vergleich bewertet Open HEMS den Hausverbrauch mit den jeweils gültigen Bezugspreisen und zieht die effektiven Netzkosten für dieselben Zeiträume ab. Die Netzkosten entsprechen den Bezugskosten abzüglich der Einspeisevergütung. Open HEMS zeigt diese Aufteilung, wenn sie sich für denselben Zeitraum belegen lässt.
+Beginnt die Berechnung mitten im Monat, steht unter dem Monatsnamen zum Beispiel **ab 15.12.**. Ein Tipp auf einen Balken oder eine Monatszeile öffnet den Rechenweg mit dem vollständigen Startdatum. Fehlt bei älteren Monatssummen der genaue Starttag, weist Open HEMS darauf hin. Für den Vergleich bewertet Open HEMS den Hausverbrauch mit den jeweils gültigen Bezugspreisen und zieht die effektiven Netzkosten für dieselben Zeiträume ab. Die Netzkosten entsprechen den Bezugskosten abzüglich der Einspeisevergütung. Open HEMS zeigt diese Aufteilung, wenn sie sich für denselben Zeitraum belegen lässt.
 
 Angenommen, der Hausverbrauch hätte bei reinem Netzbezug 57.48 CHF gekostet. Bei 31.20 CHF Bezugskosten und 6.20 CHF Einspeisevergütung betragen die Netzkosten 25.00 CHF. Eine Korrektur um −0.31 CHF berücksichtigt die übliche Startzeit der verschobenen Lasten.
 

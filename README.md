@@ -123,7 +123,7 @@ Für eine manuelle Installation kopierst du den Ordner `custom_components/open_h
 
 ## Energiekosten & Ersparnis
 
-Konfiguriere unter **Konfiguration → Energiekosten** die kumulativen Zähler für Netzbezug und Einspeisung sowie die Einspeisevergütung. Die Übersicht zeigt die anhand der Messwerte ermittelten Nettokosten in CHF und geschätzte Einsparungen durch PV, Batterie und gesteuerte Verbraucher. Tippe in der Systemübersicht auf eine Ersparniskachel, um den Messbeginn, die Monatsgrafik und die [Berechnung pro Monat](docs/ENERGIEKOSTEN.md#monatliche-ersparnis-nachvollziehen) zu sehen.
+Konfiguriere unter **Konfiguration → Energiekosten** die kumulativen Zähler für Netzbezug und Einspeisung sowie die Einspeisevergütung. Die Übersicht zeigt die Nettokosten in CHF und die geschätzte Ersparnis durch PV, Batterie und gesteuerte Verbraucher. **Ersparnis ab** nennt den ersten auswertbaren Vergleich im gewählten Zeitraum. Tippe auf eine Ersparniskachel, um den Messbeginn, die Monatsgrafik und die [Berechnung pro Monat](docs/ENERGIEKOSTEN.md#monatliche-ersparnis-nachvollziehen) zu sehen.
 
 ## Systemübersicht
 

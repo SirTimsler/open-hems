@@ -61,6 +61,81 @@ class EnergyCostsTest(unittest.TestCase):
             value,
         )
 
+    def test_savings_start_at_first_valid_comparison_in_local_time(self):
+        from custom_components.open_hems.energy_costs import COST_HISTORY_SCHEMA
+
+        zone = ZoneInfo("Europe/Zurich")
+        self.start = datetime(2026, 12, 14, 23, 7, 12, tzinfo=UTC)
+        self.load.workspace["energy_costs"] = {"enabled": True, "feed_price": 0.05}
+        self.load.accounting_prices.return_value = (self.price(73, 180, 0.30),)
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        costs.update(self.start, 1000, zone, grid_power=1000)
+        self.assertEqual(costs.snapshot(self.start, zone)["starts"], {})
+        early = self.start + timedelta(seconds=60)
+        costs.update(early, 1000, zone, grid_power=1000)
+        self.assertEqual(
+            costs.snapshot(early, zone)["starts"],
+            {"measurement": "2026-12-15T00:07:12"},
+        )
+        now = self.start + timedelta(seconds=120)
+        costs.update(now, 1000, zone, grid_power=1000)
+        expected = {
+            "measurement": "2026-12-15T00:07:12",
+            "savings": "2026-12-15T00:08:25",
+        }
+        report = costs.snapshot(now, zone)
+        self.assertEqual(report["starts"], expected)
+        for period in report["periods"].values():
+            self.assertEqual(period["starts"], expected)
+            self.assertEqual(period["total_saving"], 0)
+        details = costs.savings_details(now, zone)
+        self.assertEqual(details["months"][0]["starts"], expected)
+        later = now + timedelta(days=410)
+        costs._today = later.astimezone(zone).date()
+        costs._prune(later.timestamp())
+        backup = costs.export_history()
+        self.assertEqual(backup["starts"], {"2026-12": expected})
+        restored = EnergyCosts(self.hass, self.entry, self.load)
+        restored.data.update(COST_HISTORY_SCHEMA(backup))
+        self.assertEqual(restored.savings_details(now, zone), details)
+        self.assertEqual(restored.snapshot(later, zone)["starts"], expected)
+        self.assertEqual(
+            restored.snapshot(later, zone)["periods"]["month"]["starts"], {}
+        )
+
+    def test_existing_days_do_not_gain_a_fictitious_time_after_upgrade(self):
+        self.load.workspace["energy_costs"]["fixed_buy_price"] = 0.30
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        costs.data["days"] = {
+            "2026-12-01": {"missing_comparisons": 1},
+            "2026-12-09": {"sampled": 60},
+            "2026-12-12": {"priced": 60, "reference_seconds": 60},
+        }
+        self.tick(costs, 36000)
+        day = self.tick(costs, 36060, imported=1, house=2)
+        self.assertEqual(day["starts"]["savings"], "2026-12-12")
+        now = self.start + timedelta(hours=11)
+        expected = {"measurement": "2026-12-09", "savings": "2026-12-12"}
+        self.assertEqual(
+            costs.snapshot(now, UTC)["periods"]["month"]["starts"], expected
+        )
+        self.assertEqual(costs.savings_details(now, UTC)["starts"], expected)
+
+    def test_partial_month_preserves_unknown_day_in_old_archive(self):
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        old = {"priced": 60, "reference_seconds": 60}
+        costs.data.update(
+            archived=dict(old),
+            archived_months={"2025-02": old},
+            first_archived_day="2025-02-16",
+            days={"2025-02-27": {"priced": 60, "reference_seconds": 60}},
+        )
+        expected = {"measurement": "2025-02-16", "savings": "2025-02"}
+        self.assertEqual(costs.savings_details(self.start, UTC)["starts"], expected)
+        costs._today = self.start.date()
+        costs._prune(self.start.timestamp())
+        self.assertEqual(costs.export_history()["starts"]["2025-02"], expected)
+
     def test_savings_archive_combines_split_month_once_and_preserves_first_day(self):
         from custom_components.open_hems.energy_costs import COST_HISTORY_SCHEMA
 
@@ -90,6 +165,7 @@ class EnergyCostsTest(unittest.TestCase):
         now = datetime(2026, 4, 24, tzinfo=zone)
         expected = costs.savings_details(now, zone)
         self.assertEqual(expected["first_day"], "2025-03-02")
+        self.assertEqual(expected["starts"]["savings"], "2025-03-02")
         self.assertFalse(expected["legacy_archive"])
         january, march = expected["months"]
         self.assertEqual(january["total_saving"], 0)
@@ -137,6 +213,7 @@ class EnergyCostsTest(unittest.TestCase):
         result = costs.savings_details(self.start, UTC)
         self.assertTrue(result["legacy_archive"])
         self.assertEqual(result["first_day"], "2026-09-01")
+        self.assertEqual(result["starts"]["savings"], "2026-10-05")
         december, october, september = result["months"]
         self.assertIsNone(december["import_cost"])
         self.assertIsNone(december["feed_credit"])
@@ -172,6 +249,15 @@ class EnergyCostsTest(unittest.TestCase):
         from custom_components.open_hems.energy_costs import COST_HISTORY_SCHEMA
 
         base = {"version": 1, "days": {}, "archived": {}, "events": []}
+        for value in ("2026-12-14", "2026-12-15T24:61:00", "2026-12", "invalid"):
+            with self.subTest(value=value), self.assertRaises(vol.Invalid):
+                COST_HISTORY_SCHEMA(
+                    {
+                        **base,
+                        "days": {"2026-12-15": {"sampled": 60}},
+                        "starts": {"2026-12-15": {"measurement": value}},
+                    }
+                )
         for month, day in (
             ("2026-13", "2026-12-01"),
             ("2026-12", "2026-11-30"),
@@ -348,6 +434,31 @@ class EnergyCostsTest(unittest.TestCase):
         self.assertEqual(day["coverage"], 50)
         self.assertAlmostEqual(day["total_saving"], 0.15)
 
+    def test_delayed_load_comparison_uses_earliest_booked_interval(self):
+        self.load.workspace["energy_costs"] = {
+            "enabled": True,
+            "feed_price": 0.05,
+            "fixed_buy_price": 0.30,
+        }
+        costs = EnergyCosts(self.hass, self.entry, self.load)
+        for seconds in (0, 60, 120):
+            now = self.start + timedelta(seconds=seconds)
+            costs.update(now, None, UTC, grid_power=1000)
+        self.assertNotIn("savings", costs.snapshot(now, UTC)["starts"])
+        actual = self.start.timestamp() + 60
+        costs._compare(
+            {
+                "name": "Boiler",
+                "start": actual,
+                "reference": self.start.timestamp(),
+                "offset": -1,
+                "profile": {str(int(actual // 60)): 0.01},
+            }
+        )
+        self.assertEqual(
+            costs.snapshot(now, UTC)["starts"]["savings"], "2026-12-12T00:00:00"
+        )
+
     def test_load_comparison_accounts_for_lost_export_and_never_counts_it_twice(self):
         self.load.managed.active = [
             {
@@ -450,6 +561,8 @@ class EnergyCostsTest(unittest.TestCase):
         report = costs.snapshot(self.start + timedelta(seconds=60), UTC)["periods"]
         self.assertAlmostEqual(report["today"]["cost"], 0.2)
         self.assertAlmostEqual(report["month"]["cost"], 0.4)
+        self.assertEqual(report["today"]["starts"]["savings"], "2026-12-13T00:00:00")
+        self.assertEqual(report["month"]["starts"]["savings"], "2026-12-12T23:59:30")
 
     def test_repeated_poll_does_not_fill_a_ten_minute_counter_gap(self):
         costs = EnergyCosts(self.hass, self.entry, self.load)
