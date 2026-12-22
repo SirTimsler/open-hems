@@ -2,6 +2,8 @@
 
 ## Noch nicht veröffentlicht
 
+- Beim direkten Start der Companion App mit Open HEMS übernimmt die Systemübersicht die Verbindung auch dann, wenn Home Assistant sie schon während des Ladens übergibt. Der Wechsel über die Seitenleiste entfällt.
+
 - Unter **Energiekosten & Ersparnis** steht, ab wann die Ersparnis im gewählten Zeitraum berechnet wurde. Die Monatsliste kennzeichnet einen Start mitten im Monat. Neue Messintervalle enthalten die Uhrzeit, bisherige Tageswerte behalten das bekannte Datum.
 
 - Aktivierung, Ladegrenzen, Betriebsart, PV-Freigabe, Tarife und PV-Verteilung stehen zusammen unter **Regeln → Batteriezyklus nach Ladezustand**. Unter **Batterie** bleiben Fronius-Anbindung, Entladeprofile und Angaben für die Restlaufzeit.
