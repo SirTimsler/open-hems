@@ -29,7 +29,7 @@ FRONTEND = Path(__file__).resolve().parents[1] / "custom_components/open_hems/fr
 
 class SettingsBrowserTest(HomeAssistantTestCase):
     @asynccontextmanager
-    async def panel(self):
+    async def panel(self, *, early_properties=False):
         panel = self.hass.data[frontend.DATA_PANELS]["open-hems"]
         module_url = panel.config["_panel_custom"]["module_url"]
         errors, calls = [], []
@@ -70,8 +70,12 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                     <style>html,body {height:100%;margin:0}</style>
                     <open-hems-overview></open-hems-overview>
                     <script type="module">
-                      import "PANEL_MODULE_URL";
-                      document.querySelector("open-hems-overview").hass = {
+                      const early = EARLY_PROPERTIES;
+                      const moduleUrl = "PANEL_MODULE_URL";
+                      if (!early) await import(moduleUrl);
+                      const panel = document.querySelector("open-hems-overview");
+                      panel.narrow = true;
+                      panel.hass = {
                         language:"de-CH", themes:{darkMode:true}, states:{},
                         async callWS(msg) {
                           const reply = await window.callWS(msg);
@@ -79,7 +83,10 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                           return reply.result;
                         },
                       };
-                    </script>""".replace("PANEL_MODULE_URL", module_url),
+                      if (early) await import(moduleUrl);
+                    </script>""".replace("PANEL_MODULE_URL", module_url).replace(
+                        "EARLY_PROPERTIES", json.dumps(early_properties)
+                    ),
                 )
 
         async with async_playwright() as pw:
@@ -154,6 +161,33 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                     )
                 await button("Schliessen").click()
                 await expect(period).to_contain_text("Ersparnis ab 15.12.2026")
+
+    async def test_panel_receives_properties_set_before_registration(self):
+        # On a direct launch HA can attach hass and narrow while the overview
+        # module is still waiting for its dependencies. Do not remount the panel.
+        self.set_measurements()
+        await self.add_open_hems()
+        async with self.panel(early_properties=True) as (page, button, calls):
+            await expect(button("Konfiguration")).to_be_enabled()
+            await expect(button("Info zu Grundlast")).to_be_visible()
+            self.assertEqual([c["type"] for c in calls], ["open_hems/overview"])
+            panel = page.locator("open-hems-overview")
+            self.assertTrue(
+                await panel.evaluate("p => p.menu.narrow && p.hasAttribute('dark')")
+            )
+            await page.set_viewport_size({"width": 1280, "height": 820})
+            await panel.evaluate("""p => {
+              p.narrow = false;
+              p.hass = {...p._hass, connection: {}, language: "en", themes: {darkMode: false}};
+            }""")
+            await expect(button("Configuration")).to_be_enabled()
+            self.assertTrue(
+                await panel.evaluate("p => !p.menu.narrow && !p.hasAttribute('dark')")
+            )
+            await page.reload()
+            await expect(button("Konfiguration")).to_be_enabled()
+            await button("Konfiguration").click()
+            await expect(button("Regeln")).to_be_visible()
 
     async def test_mobile_overview_timeout_retry_reconnect_and_late_reply(self):
         self.set_measurements()

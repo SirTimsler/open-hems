@@ -807,6 +807,15 @@ class OpenHemsOverview extends HTMLElement {
   }
 
   connectedCallback() {
+    // HA can set these on an unregistered element while the panel imports
+    // its modules. Replay those values through the setters and unmask them
+    // for subsequent connection and layout updates.
+    for (const key of ["narrow", "hass"]) {
+      if (!Object.hasOwn(this, key)) continue;
+      const value = this[key];
+      delete this[key];
+      if (value != null) this[key] = value;
+    }
     this.render();
     document.addEventListener("visibilitychange", this.resume);
     window.addEventListener("online", this.resume);
