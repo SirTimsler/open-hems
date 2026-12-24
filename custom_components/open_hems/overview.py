@@ -87,7 +87,7 @@ async def async_show_overview(hass: HomeAssistant, version: str) -> None:
         hass,
         frontend_url_path=_PANEL_PATH,
         webcomponent_name="open-hems-overview",
-        module_url=f"{_MODULE_PATH}?v={version}-swiss1",
+        module_url=f"{_MODULE_PATH}?v={version}-battery-rules1",
         sidebar_title="Open HEMS",
         sidebar_icon="mdi:home-lightning-bolt-outline",
         require_admin=True,
@@ -189,25 +189,61 @@ def _active_rules(load: LoadController, now: datetime) -> list[dict]:
 
     cycle = load.battery_cycle
     if cycle.active and cycle.status is not None:
-        if cycle.mode_rule or cycle.enabled:
+        plan = cycle.plan
+        for rule in sorted(plan.selected.values(), key=lambda row: -row["priority"]):
+            action = rule["action"]
+            target = None
+            status = cycle.status
+            if action == "reserve":
+                target = f"{rule['lower_soc']:g} %"
+                if not plan.block:
+                    status = (
+                        "battery_reserve_active"
+                        if plan.at_reserve
+                        else "battery_reserve_ready"
+                    )
+            elif action == "charge_limit":
+                target = f"{rule['upper_soc']:g} %"
+                if plan.phase and not plan.block:
+                    status = "battery_phase_" + plan.phase
+            elif action == "pv_priority" and not plan.block:
+                status = (
+                    "battery_priority_done"
+                    if plan.phase == "discharge"
+                    else "battery_priority_ready"
+                )
+            elif (
+                action == "release"
+                and not plan.block
+                and plan.mode in ("automatic", "charge_only")
+                and cycle.status == plan.status
+            ):
+                status = "battery_gate_ready"
+            elif action in ("profile", "discharge_power", "charge_power"):
+                direction = "charge" if action == "charge_power" else "discharge"
+                if direction not in plan.power:
+                    continue
+                target = f"{plan.power[direction]:g} W"
+            elif action == "dispatch":
+                status = plan.block or "battery_dispatch_ready"
             rules.append(
                 {
-                    "kind": "battery_mode" if cycle.mode_rule else "battery_cycle",
-                    "name": cycle.mode_rule,
-                    "tariff_level": cycle.tariff_level,
-                    "status": cycle.status,
+                    "kind": "battery_" + action,
+                    "name": rule["name"],
+                    "target": target,
+                    "tariff_level": cycle.tariff_level if action == "mode" else None,
+                    "status": status,
                     "command_status": cycle.command_status,
                 }
             )
-        if cycle.profile and cycle.profile_rule:
+        if not plan.selected or plan.tariff == "unknown":
             rules.append(
                 {
-                    "kind": "battery_profile",
-                    "name": cycle.profile_rule,
-                    "target": cycle.profile["name"],
-                    "status": "battery_profile_active"
-                    if cycle.confirmed_watts is not None
-                    else "battery_profile_pending",
+                    "kind": "battery_mode",
+                    "name": None,
+                    "tariff_level": cycle.tariff_level,
+                    "status": cycle.status,
+                    "command_status": cycle.command_status,
                 }
             )
     return rules
@@ -555,11 +591,25 @@ def overview_snapshot(
                 "command_status": cycle.command_status,
                 "rule_name": cycle.mode_rule,
                 "dispatch": load.pv_dispatch.status,
-                "cycle_selected": cycle.enabled
+                "cycle_selected": "charge_limit" in cycle.plan.selected
                 and cycle.status is not None
                 and not cycle.mode_rule,
             }
         )
+        if "charge" in cycle.plan.power:
+            rule = cycle.plan.selected["charge_power"]
+            groups["battery_cycle"].append(
+                {
+                    "name": rule["name"],
+                    "role": "battery_charge_power",
+                    "virtual": True,
+                    "value": cycle.confirmed_limits.get("charge"),
+                    "unit": "W",
+                    "requested_watts": rule["watts"],
+                    "rule_name": rule["name"],
+                    "status": cycle.status,
+                }
+            )
         if cycle.profile:
             groups["battery_cycle"].append(
                 {
@@ -576,10 +626,10 @@ def overview_snapshot(
                 }
             )
         if (
-            cycle.enabled
-            and not supply.paused
-            and cycle.config.get("pv_release") != "none"
-            and "min_surplus_w" in cycle.config
+            not supply.paused
+            and (gate := cycle.plan.selected.get("release"))
+            and gate.get("pv_release") != "none"
+            and "min_surplus_w" in gate
         ):
             groups["battery_cycle"].append(
                 {

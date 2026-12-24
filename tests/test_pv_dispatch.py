@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest import TestCase
 
+import homeassistant  # noqa: F401 - load the Core validation backend first
 import voluptuous as vol
 
 from custom_components.open_hems.backup import (
@@ -13,6 +14,7 @@ from custom_components.open_hems.backup import (
     resolve_portable,
 )
 from custom_components.open_hems.battery_cycle import CycleState
+from custom_components.open_hems.battery_rules import BatteryPlan, plan_battery_rules
 from custom_components.open_hems.outputs import controlled_outputs
 from custom_components.open_hems.pv_dispatch import PVDispatch
 from custom_components.open_hems.pv_planning import (
@@ -23,6 +25,7 @@ from custom_components.open_hems.pv_planning import (
     whole_steps,
 )
 from custom_components.open_hems.workspace import (
+    split_battery_rules,
     validate_battery_sources,
     validate_workspace,
 )
@@ -75,6 +78,30 @@ CYCLE = {
 }
 
 
+def tariff_step(state, settings, now, soc, pv, level, blocked=None):
+    config = split_battery_rules({"battery_cycle": settings})
+    config["current_tariff_level"] = level
+    plan = plan_battery_rules(
+        None,
+        config,
+        NOW,
+        price=None,
+        window=False,
+        block_priority=-10002,
+        grid_block=blocked,
+    )
+    state.observe_soc(settings, soc)
+    return state.step(
+        settings,
+        now,
+        soc=soc,
+        pv=pv,
+        surplus=None,
+        blocked=plan.block,
+        direction=plan.direction(config, state.phase),
+    )
+
+
 class DispatchTest(TestCase):
     def test_tariffs_change_direction_without_losing_pv_priority(self):
         cycle = CycleState()
@@ -95,9 +122,7 @@ class DispatchTest(TestCase):
             ("high", None, "hold", "charge"),
         ):
             with self.subTest(level=level, soc=soc):
-                result = cycle.step(
-                    settings, 0, soc=soc, pv=None, surplus=None, tariff_level=level
-                )
+                result = tariff_step(cycle, settings, 0, soc, None, level)
                 self.assertEqual((result[0], cycle.phase), (mode, phase))
 
     def test_tariffs_respect_pv_release_and_protection(self):
@@ -112,15 +137,7 @@ class DispatchTest(TestCase):
         }
 
         def step(now, pv, level="high", blocked=None):
-            return cycle.step(
-                settings,
-                now,
-                soc=79,
-                pv=pv,
-                surplus=None,
-                tariff_level=level,
-                blocked=blocked,
-            )[0]
+            return tariff_step(cycle, settings, now, 79, pv, level, blocked)[0]
 
         self.assertEqual(step(0, None), "hold")
         self.assertEqual(step(5, 0), "discharge_only")
@@ -260,7 +277,8 @@ class DispatchTest(TestCase):
             controlled_outputs(None, {**GRID, "workspace": raw}),
             {"number.feed_in", "select.mode", "switch.grid"},
         )
-        raw["battery_cycle"]["enabled"] = False
+        for rule in raw["battery_rules"]:
+            rule["enabled"] = False
         self.assertFalse(controlled_outputs(None, {**GRID, "workspace": raw}))
 
     def test_bad_settings_rejected_at_save(self):
@@ -351,13 +369,14 @@ class PVGuardTests(TestCase):
         self.config = validate_workspace(
             {"loads": [HEAT, EV], "battery_cycle": CYCLE}, GRID, core=self.core
         )
-        self.cycle = self.config["battery_cycle"]
+        self.rules = {r["action"]: r for r in self.config["battery_rules"]}
         self.control = SimpleNamespace(
             workspace=self.config,
             hass=SimpleNamespace(states=self.states),
             battery_cycle=SimpleNamespace(
                 mode="select.mode",
                 state=CycleState(),
+                plan=BatteryPlan(selected=self.rules),
                 mode_rule=None,
                 requested_mode="charge_only",
                 command_status=None,
@@ -388,6 +407,10 @@ class PVGuardTests(TestCase):
         )
 
     def evaluate(self, amps=0, block=None):
+        battery = self.control.battery_cycle
+        battery.state.observe_soc(CYCLE, float(self.states["sensor.soc"].state))
+        battery.plan.mode = battery.requested_mode
+        battery.plan.phase = battery.state.phase
         return self.controller.plan(
             self.config,
             GRID["grid_limits"],
@@ -399,20 +422,18 @@ class PVGuardTests(TestCase):
         )
 
     def test_low_tariff_keeps_pv_loads_available_after_reaching_target(self):
-        self.cycle["tariff_modes"] = {"high": "automatic", "low": "charge_only"}
+        settings = {
+            **CYCLE,
+            "tariff_modes": {"high": "automatic", "low": "charge_only"},
+        }
         battery = self.control.battery_cycle
         self.publish("sensor.soc", 90, "%")
         self.publish("sensor.battery", 0, "W")
         self.publish("sensor.grid", -1600, "W")
 
         def select(level):
-            battery.requested_mode, _ = battery.state.step(
-                self.cycle,
-                NOW.timestamp(),
-                soc=90,
-                pv=2600,
-                surplus=1600,
-                tariff_level=level,
+            battery.requested_mode, _ = tariff_step(
+                battery.state, settings, NOW.timestamp(), 90, 2600, level
             )
             return self.evaluate()
 
@@ -440,18 +461,18 @@ class PVGuardTests(TestCase):
         self.assertEqual(self.evaluate().reason, "pv_waiting_mode")
         cycle.command_status = None
         self.assertEqual(self.evaluate().selected.signal, -1600)
-        self.config["battery_cycle"]["dispatch"]["loads"][1]["priority"] = 5
+        self.rules["dispatch"]["loads"][1]["priority"] = 5
         self.assertEqual(self.evaluate().selected.signal, 6)
         self.publish("sensor.grid", 0, "W")
         self.assertEqual(self.evaluate().reason, "pv_charging")
         self.publish("sensor.battery", 500, "W")
         self.assertEqual(self.evaluate().reason, "pv_import")
-        for target in ("hold", "discharge_only", "charge_only"):
+        for target in ("hold", "discharge_only"):
             cycle.requested_mode = target
-            self.assertEqual(self.evaluate().reason, "battery_rule_priority")
+            self.assertEqual(self.evaluate().reason, "pv_mode_blocked")
 
     def test_optimized_hourly_profile_withdraws_early_step_when_clouds_arrive(self):
-        self.cycle["dispatch"].update(deadline="16:00", strategy="optimized")
+        self.rules["pv_priority"].update(deadline="16:00", strategy="optimized")
         self.controller.hourly = {
             NOW + timedelta(hours=i): 2600 if i < 3 else 1100 for i in range(4)
         }

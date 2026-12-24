@@ -16,6 +16,7 @@ from .energy_costs import costs_store
 from .migration import (
     async_remove_legacy_efficiency,
     migrate_battery_order,
+    migrate_battery_rules,
     migrate_input_rules,
     migrate_tariff_rules,
 )
@@ -33,7 +34,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Upgrade input gates, legacy efficiency profiles and rule ordering."""
-    if entry.version > 6:
+    if entry.version > 7:
         return False
     if entry.version < 3:
         migrate_input_rules(hass, entry)
@@ -43,6 +44,8 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         migrate_tariff_rules(hass, entry)
     if entry.version < 6:
         migrate_battery_order(hass, entry)
+    if entry.version < 7:
+        migrate_battery_rules(hass, entry)
     return True
 
 

@@ -8,8 +8,7 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.core import HomeAssistant
 
-from .battery_cycle import fronius_profile_entities
-from .battery_rules import has_battery_mode_rule
+from .battery_cycle import battery_outputs
 from .const import DOMAIN
 from .load_management import GRID_LIMITS, WALLBOX
 from .workspace import WORKSPACE
@@ -18,11 +17,13 @@ _CLAIMS = f"{DOMAIN}_output_owners"
 
 
 def dispatch_loads(config: Mapping[str, Any]) -> list[dict]:
-    """Only explicit references of an enabled cycle can own PV actuators."""
-    cycle = config.get("battery_cycle", {})
-    if not cycle.get("enabled"):
-        return []
-    refs = {item["load"] for item in cycle.get("dispatch", {}).get("loads", ())}
+    """Claim every possible allocation until its final stop has completed."""
+    refs = {
+        ref["load"]
+        for rule in config.get("battery_rules", ())
+        if rule["enabled"] and rule["action"] == "dispatch"
+        for ref in rule["loads"]
+    }
     return [
         row
         for row in config.get("loads", ())
@@ -56,11 +57,7 @@ def controlled_outputs(hass: HomeAssistant, options: Mapping[str, Any]) -> set[s
     for rule in config.get("device_rules", ()):
         if rule["enabled"]:
             targets.update(step["entity"] for step in (*rule["start"], *rule["stop"]))
-    cycle = config.get("battery_cycle", {})
-    if cycle.get("enabled") or has_battery_mode_rule(config):
-        targets.update((cycle.get("mode_entity"), cycle.get("grid_charge_switch")))
-        if cycle.get("discharge_profiles"):
-            targets.add(fronius_profile_entities(hass, cycle.get("mode_entity"))[0])
+    targets.update(battery_outputs(hass, config))
     return {entity for entity in targets if entity}
 
 

@@ -66,7 +66,7 @@ export function autonomySettings(panel) {
   const t = translate(panel.hass.language);
   // Keep existing island settings and backups usable with detection off.
   const cfg = panel.work.island ||= {};
-  const capacity = panel.work.battery_cycle.dispatch?.capacity_kwh;
+  const capacity = panel.work.battery_cycle.capacity_kwh;
   const number = (label, key, fallback, min, max) => panel.field(label, cfg, key, "number", {default:fallback, min, max});
   return panel.box(t("Akkurestlaufzeit", "Battery runtime"),
     node("p", t("Die Schätzung gilt im Netz- und Inselbetrieb. Sie verwendet Grundlast oder aktuelle Hausleistung und die PV-Prognose. Die Reserve dient nur der Berechnung.",
@@ -79,8 +79,8 @@ export function autonomySettings(panel) {
     node("small", t("Ohne Ladeleistung wird keine Nachladung angenommen. Die Grundlast ist auch ohne Kapazitätsangabe als Regelquelle verfügbar.",
       "No recharging is assumed without a charge limit. Baseload is available in rules even without a capacity.")),
     ...(capacity ? [node("small", t(
-      `Bei leerer Kapazität verwendet Open HEMS ${capacity} kWh aus der PV-Verteilung.`,
-      `A blank capacity uses ${capacity} kWh from PV allocation.`))] : []));
+      `Bei leerer Kapazität verwendet Open HEMS ${capacity} kWh aus den Batteriedaten.`,
+      `A blank capacity uses ${capacity} kWh from the battery ratings.`))] : []));
 }
 
 function status(t, key) {

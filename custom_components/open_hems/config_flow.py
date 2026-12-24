@@ -177,7 +177,7 @@ _OPTIONS_SCHEMA = vol.Schema(
 class OpenHemsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Configure an Open HEMS installation."""
 
-    VERSION = 6
+    VERSION = 7
 
     @staticmethod
     @callback
@@ -231,7 +231,8 @@ class OpenHemsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     validate_battery_sources(cycle, core)
                     validate_cost_source(costs, core)
                     if (
-                        cycle.get("dispatch")
+                        workspace.get("battery_rules")
+                        or cycle.get("dispatch")
                         or workspace.get("island", {}).get("mode", "off") != "off"
                     ):
                         validate_workspace(workspace, entry.options, core=core)

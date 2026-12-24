@@ -13,8 +13,7 @@ from homeassistant.helpers.sun import get_astral_event_date
 from homeassistant.util import dt as dt_util
 
 from .autonomy import solar_intervals
-from .battery_cycle import CycleState
-from .battery_rules import battery_cycle_block
+from .battery_rules import BatteryPlan
 from .const import CONF_BATTERY_POWER, CONF_GRID_POWER
 from .load_management import DEFAULT_FUSE, DEFAULT_RESERVE
 from .managed_loads import SAMPLE_SKEW
@@ -241,12 +240,17 @@ class PVDispatch:
         *,
         block: str | None,
         can_increase: bool,
-        preview_mode: str | None = None,
-        preview_override: bool = False,
+        preview: BatteryPlan | None = None,
     ) -> DispatchPlan:
         """Evaluate the selected cycle against one coherent set of meter readings."""
-        cycle = config["battery_cycle"]
+        state = self.controller.battery_cycle
+        battery_plan = preview or state.plan
+        cycle = battery_plan.dispatch_config(config["battery_cycle"])
+        if not cycle:
+            return DispatchPlan(battery_plan.block or "load_disabled")
         policy = cycle["dispatch"]
+        mode = battery_plan.mode
+        charging = cycle["charging"]
         pv, net, battery, soc = energy_readings(self.hass, core, now, _AGE)
         if None in (pv, net, battery, soc):
             return DispatchPlan("missing_measurement")
@@ -260,19 +264,6 @@ class PVDispatch:
         samples = [self.hass.states.get(entity).last_reported for entity in sources]
         if max(samples) - min(samples) > SAMPLE_SKEW:
             return DispatchPlan("missing_measurement")
-        state = self.controller.battery_cycle
-        preview = preview_mode is not None
-        mode = preview_mode if preview else state.requested_mode
-        overridden = preview_override if preview else state.mode_rule is not None
-        if overridden and mode != "automatic":
-            block = block or "battery_rule_priority"
-        # An automatic exception can change the selector without releasing
-        # the energy reserved for the battery's PV target.
-        phase = CycleState(
-            phase=state.state.phase if state.mode == cycle["mode_entity"] else None
-        )
-        phase.observe_soc(cycle, soc)
-        charging = phase.phase == "charge"
         refs = {item["load"]: item["priority"] for item in policy["loads"]}
         limit = grid.get("fuse_a", DEFAULT_FUSE) - grid.get(
             "reserve_a", DEFAULT_RESERVE
@@ -299,7 +290,16 @@ class PVDispatch:
         free = max(0, min(pv, own - net - battery))
         base = max(0, pv + net + battery - own, (self.base or 0) - own)
         minimum = min((row["min_power_w"] for row in rows), default=0)
-        charge = self._forecast(cycle, now, soc, pv, base, minimum)
+        charge = (
+            self._forecast(cycle, now, soc, pv, base, minimum)
+            if (
+                cycle.get("upper_soc") is not None
+                and "strategy" in policy
+                and policy.get("capacity_kwh")
+                and policy.get("charge_w")
+            )
+            else ChargePlan(0)
+        )
         if block:
             return DispatchPlan(block, charge=charge)
         if mode not in ("automatic", "charge_only"):
@@ -309,7 +309,7 @@ class PVDispatch:
         # Recover running power only for the total allocation. During charge
         # priority reclaim a previous early release if the forecast worsens.
         export = max(0, own - net)
-        if charging and active and self.early:
+        if charging and active and self.early and "charge_w" in policy:
             export = max(-net, min(export, max(0, free - policy["charge_w"])))
         if net > policy["margin_w"] or battery > policy["margin_w"]:
             return DispatchPlan("pv_import", charge=charge, budget=free)
@@ -339,7 +339,16 @@ class PVDispatch:
         if not eligible:
             return DispatchPlan("pv_profile", choice, charge, free)
         if (
-            self.controller._state(cycle["mode_entity"]) != mode
+            self.controller._state(cycle["mode_entity"])
+            != ("custom_limits" if battery_plan.power else mode)
+            or (
+                battery_plan.power
+                and (
+                    state.status != "battery_profile_active"
+                    or state.plan.mode != mode
+                    or state.plan.power != battery_plan.power
+                )
+            )
             or self.controller._state(cycle["grid_charge_switch"]) != "off"
             or (not preview and state.command_status)
         ):
@@ -420,13 +429,16 @@ class PVDispatch:
             self.status = {"reason": reason}
             await gather(*(self._stop(load, now) for load in self.loads))
 
-    async def update(self, now: datetime, priority: int, block: str | None) -> None:
+    async def update(self, now: datetime, block: str | None) -> None:
         control = self.controller
-        cycle = control.workspace.get("battery_cycle", {})
-        if not cycle.get("enabled") or not cycle.get("dispatch"):
+        battery = control.battery_cycle.plan
+        if battery.block or "dispatch" not in battery.selected:
+            if self.loads:
+                await self.stop(now, battery.block or "load_disabled")
+            else:
+                self.status = None
             return
         amps, oldest = control._read_currents(now)
-        block = battery_cycle_block(cycle, priority, block)
         # A full car or satisfied thermostat must not monopolise a slot
         # indefinitely when its request signal remains asserted.
         if self.running:
@@ -492,13 +504,23 @@ class PVDispatch:
                 at = max(now, dt_util.utcnow())
                 priority, guard = control._battery_and_rule_guards(at)
                 amps, _ = control._read_currents(at)
+                fresh = control.battery_cycle.evaluate(
+                    control.workspace,
+                    control._entry.data,
+                    at,
+                    price=control.current_price,
+                    window=control.current_window,
+                    block_priority=priority,
+                    grid_block=guard,
+                )
                 check = self.plan(
                     control.workspace,
                     control.grid,
                     control._entry.data,
                     at,
                     amps,
-                    block=battery_cycle_block(cycle, priority, guard),
+                    block=guard,
+                    preview=fresh,
                     can_increase=False,
                 )
                 if (

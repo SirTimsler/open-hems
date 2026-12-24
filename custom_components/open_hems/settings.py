@@ -54,7 +54,6 @@ from .workspace import (
     WORKSPACE,
     evaluate_draft_condition,
     valid_tariff_url,
-    validate_battery_sources,
     validate_workspace,
     with_input_polarities,
 )
@@ -69,17 +68,6 @@ _IMPORT = "open_hems/settings/import"
 _EXPORT = "open_hems/settings/export"
 _PREVIEW = "open_hems/settings/preview"
 _API_TEST = "open_hems/settings/test_tariff"
-_BATTERY_CONTROL_SETTINGS = {
-    "tariff_modes",
-    "after_upper_soc_mode",
-    "pv_release",
-    "min_pv_w",
-    "min_surplus_w",
-    "combination",
-    "stability_seconds",
-}
-
-
 @callback
 def async_register_settings(hass: HomeAssistant) -> None:
     hass.data[_SAVE_LOCK] = Lock()
@@ -178,8 +166,7 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
         if hass
         else [],
         "battery_rules_supported": True,
-        "battery_after_upper_soc_supported": True,
-        "battery_tariff_modes_supported": True,
+        "independent_battery_rules": True,
         "formulas_supported": True,
         "formula_decimals": {
             "default": DEFAULT_FORMULA_DECIMALS,
@@ -220,21 +207,35 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
 
 def _only_battery_control_changed(previous: dict, updated: dict) -> bool:
     old_workspace = previous.get(WORKSPACE, {})
-    old_cycle = old_workspace.get("battery_cycle", {})
-    if not old_cycle.get("enabled") or old_cycle.get("dispatch"):
+    old_rules = old_workspace.get("battery_rules", [])
+    new_rules = updated[WORKSPACE].get("battery_rules", [])
+    if len(old_rules) != len(new_rules) or not any(
+        rule["enabled"] for rule in old_rules
+    ):
         return False
-    new_cycle = updated[WORKSPACE]["battery_cycle"]
-    expected_cycle = {
-        key: value
-        for key, value in old_cycle.items()
-        if key not in _BATTERY_CONTROL_SETTINGS
-    }
-    expected_cycle.update(
-        (key, new_cycle[key]) for key in new_cycle.keys() & _BATTERY_CONTROL_SETTINGS
-    )
+    if any(rule["enabled"] and rule["action"] == "dispatch" for rule in old_rules):
+        return False
+    for old, new in zip(old_rules, new_rules, strict=True):
+        if old == new:
+            continue
+        if old["action"] not in {"release", "charge_limit"} or any(
+            old.get(k) != new.get(k)
+            for k in (
+                "action",
+                "id",
+                "enabled",
+                "priority",
+                "conditions",
+                "logic",
+                "start_time",
+                "end_time",
+                "upper_soc",
+            )
+        ):
+            return False
     return updated == {
         **previous,
-        WORKSPACE: {**old_workspace, "battery_cycle": expected_cycle},
+        WORKSPACE: {**old_workspace, "battery_rules": new_rules},
     }
 
 
@@ -323,8 +324,29 @@ def _validated(
     configured = {key: value for key, value in raw_options.items() if key != WORKSPACE}
     sections = _OPTIONS_SCHEMA(configured)
     options = {**entry.options, **sections}
+    raw_workspace = raw_options.get(WORKSPACE, {})
+    if not isinstance(raw_workspace, dict):
+        raise vol.Invalid("Konfiguration der Regeln prüfen.")
+    legacy = raw_workspace.get("battery_cycle", {})
+    if (
+        isinstance(legacy, dict)
+        and legacy.get("enabled")
+        and "after_upper_soc_mode" not in legacy
+        and not preparing_import
+    ):
+        selector = (
+            hass.states.get(legacy.get("mode_entity"))
+            if hass and isinstance(legacy.get("mode_entity"), str)
+            else None
+        )
+        supported = selector.attributes.get("options") if selector else None
+        if supported and "automatic" in supported:
+            raw_workspace = {
+                **raw_workspace,
+                "battery_cycle": {**legacy, "after_upper_soc_mode": "automatic"},
+            }
     workspace = validate_workspace(
-        raw_options.get(WORKSPACE, {}),
+        raw_workspace,
         options,
         core=core,
         require_phase_confirmation=not preparing_import,
@@ -350,39 +372,26 @@ def _validated(
         _validate_forecasts(hass, entry, forecasts, preparing_import)
     old = entry.options.get(WORKSPACE, {})
     cycle = workspace["battery_cycle"]
-    previous_cycle = old.get("battery_cycle", {})
-    if cycle["enabled"]:
-        selector = hass.states.get(cycle["mode_entity"]) if hass else None
-        supported = selector.attributes.get("options") if selector else None
-        known_options = isinstance(supported, (list, tuple)) and bool(supported)
-        new_cycle = not previous_cycle.get("enabled")
-        if new_cycle:
-            default_mode = (
-                "discharge_only"
-                if known_options and "automatic" not in supported
-                else "automatic"
-            )
-            cycle.setdefault("after_upper_soc_mode", default_mode)
-        if known_options and (modes := cycle.get("tariff_modes")):
-            if any(target not in supported for target in modes.values()):
+    selector = (
+        hass.states.get(cycle["mode_entity"])
+        if hass and cycle.get("mode_entity")
+        else None
+    )
+    supported = selector.attributes.get("options") if selector else None
+    if isinstance(supported, (list, tuple)) and supported:
+        for rule in workspace.get("battery_rules", ()):
+            if not rule["enabled"]:
+                continue
+            if rule["action"] == "mode" and rule["target"] not in supported:
                 raise vol.Invalid(
-                    "Regeln → Batteriezyklus · Der Betriebsart-Selektor unterstützt die gewählte "
-                    "Betriebsart für Hoch- oder Niedertarif nicht."
+                    f"{rule['name']} · Der Selektor unterstützt diese Betriebsart nicht."
                 )
-        elif (
-            known_options
-            and (mode := cycle.get("after_upper_soc_mode"))
-            and mode not in supported
-            and (
-                new_cycle
-                or mode != previous_cycle.get("after_upper_soc_mode")
-                or cycle["mode_entity"] != previous_cycle.get("mode_entity")
-            )
-        ):
-            raise vol.Invalid(
-                "Regeln → Batteriezyklus · Der Betriebsart-Selektor bietet die gewählte Betriebsart nach der Ladegrenze nicht an."
-            )
-    validate_battery_sources(cycle, core)
+            if rule["action"] == "charge_limit" and rule[
+                "after_upper_soc_mode"
+            ] not in ("unchanged", *supported):
+                raise vol.Invalid(
+                    f"{rule['name']} · Der Selektor unterstützt die Betriebsart nach der Ladegrenze nicht."
+                )
     tariff = options[TARIFF]
     mode = workspace["tariff_mode"]
     if mode in ("weekly", "off", "sensor"):
@@ -526,8 +535,8 @@ async def websocket_save(
             and history is None
             and core == previous_data
             and _only_battery_control_changed(previous_options, options)
-            and await coordinator.load.async_apply_battery_cycle_config(
-                options[WORKSPACE]["battery_cycle"]
+            and await coordinator.load.async_apply_battery_rules(
+                options[WORKSPACE]["battery_rules"]
             )
         ):
             connection.send_result(msg["id"], _snapshot(entry, hass))
