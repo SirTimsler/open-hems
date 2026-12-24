@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from time import monotonic
 
 from homeassistant.components import persistent_notification
@@ -30,6 +30,7 @@ from .const import (
 from .energy import SustainedCondition, energy_balance
 from .energy_costs import EnergyCosts
 from .formula import FormulaError, compile_formula, evaluate_formula
+from .formula_measurements import FormulaMeasurements
 from .load_controller import LoadController
 from .solar_forecast import SolarForecast
 from .solar_yield import SolarYield
@@ -66,6 +67,7 @@ class OpenHemsCoordinator(
         )
         self.solar_yield = SolarYield(hass)
         self.formulas = self.load.workspace.get("formulas", [])
+        self.measurements = FormulaMeasurements(hass, entry.entry_id, self.formulas)
         self._formula_instructions = {
             formula["id"]: compile_formula(formula["tokens"])
             for formula in self.formulas
@@ -86,6 +88,7 @@ class OpenHemsCoordinator(
     async def _async_setup(self) -> None:
         await self.load.battery_cycle.async_setup()
         await self.energy_costs.async_setup()
+        await self.measurements.async_setup()
         if self.load.vse:
             await self.load.vse.async_setup()
 
@@ -96,6 +99,7 @@ class OpenHemsCoordinator(
         elif self.load.vse:
             await self.load.vse.async_close()
         await self.energy_costs.async_close()
+        await self.measurements.async_close()
         self.dismiss_notification()
 
     def dismiss_notification(self) -> None:
@@ -182,14 +186,24 @@ class OpenHemsCoordinator(
             )
             recommended = washer_progress >= 1.0
             self._update_advisory(recommended, surplus, forecast["power"])
+        self.measurements.update(now)
         formula_values = {}
         self.formula_sources.clear()
         self.formula_errors.clear()
         for formula_id, instructions in self._formula_instructions.items():
             try:
                 reports: list[datetime] = []
+                measurements = None
+                if window := self.measurements.windows.get(formula_id):
+                    if window.last is None:
+                        continue
+                    reports.append(datetime.fromtimestamp(window.last.reported, UTC))
+                    measurements = window.last.values
                 formula_values[f"formula_{formula_id}"] = evaluate_formula(
-                    instructions, self.hass.states, reports=reports
+                    instructions,
+                    self.hass.states,
+                    reports=reports,
+                    measurements=measurements,
                 )
                 if reports:
                     self.formula_sources[f"formula_{formula_id}"] = min(reports)

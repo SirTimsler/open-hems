@@ -162,7 +162,7 @@ Enthält deine Schweizer Anlage bereits Nordost und Südwest, wähle sie nur ein
 
 ## Wirkungsgrad & freie Berechnungen
 
-Unter **Open HEMS → Konfiguration → Wirkungsgrad** kannst du eigene Formeln aus aktuellen Entitätswerten, Zahlenkonstanten, Rechenoperatoren und Klammern zusammenstellen. Die Bausteine lassen sich per Ziehen oder über Pfeiltasten neu anordnen. Jede gespeicherte Formel erscheint in der Systemübersicht und als Sensor in Home Assistant. Die [Anleitung zu freien Berechnungen](docs/WIRKUNGSGRAD.md) enthält Beispiele für Wechselrichter, Batterien und Heizungen.
+Unter **Open HEMS → Konfiguration → Wirkungsgrad** kannst du mit Live-Werten rechnen oder über eine feste Dauer, eine SOC-Differenz oder einen festen SOC-Bereich messen. Die Vorlage **Batteriezyklus** vergleicht Lade- und Entladeenergie über dieselbe SOC-Differenz. Bei 10 Prozentpunkten und einem Höchststand von 73 % misst sie von 63 auf 73 % und zurück auf 63 %. Die Bausteine lassen sich per Ziehen oder über Pfeiltasten neu anordnen. Jede gespeicherte Formel erscheint in der Systemübersicht und als Sensor in Home Assistant. Die [Anleitung zu freien Berechnungen](docs/WIRKUNGSGRAD.md) enthält Beispiele für Wechselrichter, Batterien und Heizungen.
 
 **Aktualisierung von Versionen vor 0.12.0:** Nach der Aktualisierung über HACS und einem Neustart von Home Assistant entfernt Open HEMS die bisherigen Wirkungsgradprofile, deren Entitäten und die gespeicherten Messdaten des alten Moduls. Batteriesteuerung und Entladeprofile bleiben erhalten. Passe Verweise in Dashboards und Automationen auf alte Wirkungsgradsensoren an die neuen Formelsensoren an.
 

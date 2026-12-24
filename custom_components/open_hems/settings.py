@@ -31,7 +31,13 @@ from .config_flow import (
     _load_options_error,
     pv_sources_error,
 )
-from .const import CONF_PV_POWER, DOMAIN, MAX_FORECAST_AGE, MAX_SAMPLE_AGE
+from .const import (
+    CONF_BATTERY_SOC,
+    CONF_PV_POWER,
+    DOMAIN,
+    MAX_FORECAST_AGE,
+    MAX_SAMPLE_AGE,
+)
 from .energy_costs import COST_HISTORY_SCHEMA
 from .formula import DEFAULT_FORMULA_DECIMALS, MAX_FORMULA_DECIMALS
 from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX, WALLBOX_RULE_TARGET
@@ -59,6 +65,7 @@ from .workspace import (
 )
 
 if TYPE_CHECKING:
+    from .coordinator import OpenHemsCoordinator
     from .load_controller import LoadController
 
 _SAVE_LOCK = f"{DOMAIN}_settings_lock"
@@ -141,6 +148,20 @@ def _revision(entry: ConfigEntry) -> str:
     return sha256(encoded.encode()).hexdigest()
 
 
+def formula_readouts(coordinator: OpenHemsCoordinator) -> dict:
+    """Read completed operands only for the editor of this installation."""
+    return {
+        key: {
+            **window.status(),
+            "value": coordinator.data.get(f"formula_{key}"),
+            "error": error.code
+            if (error := coordinator.formula_errors.get(key))
+            else None,
+        }
+        for key, window in coordinator.measurements.windows.items()
+    }
+
+
 def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
     forecast_sensors = (
         [
@@ -168,6 +189,9 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
         "battery_rules_supported": True,
         "independent_battery_rules": True,
         "formulas_supported": True,
+        "formula_readouts": formula_readouts(coordinator)
+        if hass and (coordinator := hass.data.get(DOMAIN, {}).get(entry.entry_id))
+        else {},
         "formula_decimals": {
             "default": DEFAULT_FORMULA_DECIMALS,
             "maximum": MAX_FORMULA_DECIMALS,
@@ -354,10 +378,11 @@ def _validated(
     if hass:
         registry = er.async_get(hass)
         for formula in workspace["formulas"]:
-            for token in formula["tokens"]:
-                if token["kind"] != "entity":
-                    continue
-                source = registry.async_get(token["entity"])
+            entities = [t["entity"] for t in formula["tokens"] if t["kind"] == "entity"]
+            if soc := formula.get("window", {}).get(CONF_BATTERY_SOC):
+                entities.append(soc)
+            for entity_id in entities:
+                source = registry.async_get(entity_id)
                 if (
                     source
                     and source.domain == Platform.SENSOR
@@ -462,6 +487,15 @@ def _validation_error(exc: Exception) -> tuple[str, dict[str, Any]]:
     """Describe an invalid profile using its visible position in the editor."""
     if isinstance(exc, vol.Invalid):
         match exc.path:
+            case ["formulas", int(index), "window", *_]:
+                return (
+                    f"Wirkungsgrad → Formel {index + 1} · Messdauer, SOC-Differenz, SOC-Grenzen und Entitäten prüfen.",
+                    {
+                        "translation_domain": DOMAIN,
+                        "translation_key": "formula_window",
+                        "translation_placeholders": {"formula": str(index + 1)},
+                    },
+                )
             case ["battery_cycle", "discharge_profiles", int(index), "name"]:
                 key = "discharge_profile_name"
                 hint = "Gib einen Profilnamen mit 1 bis 100 Zeichen ein."

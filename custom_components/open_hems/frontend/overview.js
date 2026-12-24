@@ -897,11 +897,21 @@ class OpenHemsOverview extends HTMLElement {
       this.showError("timeout");
     }, 10000);
     try {
-      const entries = await this._hass.callWS({ type: "open_hems/overview" });
+      const editor = this.settings;
+      const configuration = editor?.config;
+      const formulaEntry = editor?.active === "efficiency" && configuration?.formula_readouts
+        && editor.work.formulas.some(f => f.window) ? editor.entry : null;
+      const entries = await this._hass.callWS({
+        type: "open_hems/overview", ...(formulaEntry ? {formula_entry: formulaEntry} : {}),
+      });
       if (this.request !== request) return;
       if (!Array.isArray(entries)) {
         this.showError("responseError");
         return;
+      }
+      if (formulaEntry && this.settings === editor && editor.config === configuration) {
+        const readouts = entries.find(row => row.entry === formulaEntry)?.formula_readouts;
+        if (readouts) editor.updateMeasurementReadouts(readouts);
       }
       const updated = this.loadError || JSON.stringify(entries) !== JSON.stringify(this.entries);
       this.entries = entries;
@@ -1180,6 +1190,7 @@ class OpenHemsOverview extends HTMLElement {
   }
 
   formulaResult(row) {
+    if (row.status === "awaiting_calculation") return this.strings.awaiting_calculation;
     if (typeof row.value !== "number") return faultReason(row) ? this.strings.unavailable : "–";
     const places = row.decimals ?? 2;
     const formatted = new Intl.NumberFormat(this.language, {

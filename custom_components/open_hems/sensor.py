@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -257,10 +257,26 @@ class OpenHemsSensor(CoordinatorEntity[OpenHemsCoordinator], SensorEntity):
                 if forecast.hourly_updated_at
                 else None,
             }
-        if reported := self.coordinator.formula_sources.get(
-            self.entity_description.key
-        ):
-            return {"open_hems_oldest_source": reported.isoformat()}
+        if reported := self.coordinator.formula_sources.get(key):
+            attributes: dict[str, str | float | None] = {
+                "open_hems_oldest_source": reported.isoformat()
+            }
+            window = self.coordinator.measurements.windows.get(
+                key.removeprefix("formula_")
+            )
+            if window and window.last:
+                attributes.update(
+                    measurement_start=datetime.fromtimestamp(
+                        window.last.start, UTC
+                    ).isoformat(),
+                    measurement_end=datetime.fromtimestamp(
+                        window.last.end, UTC
+                    ).isoformat(),
+                )
+                if window.last.lower_soc is not None:
+                    attributes["measurement_lower_soc"] = window.last.lower_soc
+                    attributes["measurement_upper_soc"] = window.last.upper_soc
+            return attributes
         return None
 
     @property

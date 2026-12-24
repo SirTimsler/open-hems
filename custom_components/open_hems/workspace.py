@@ -28,7 +28,8 @@ from .const import (
     MAX_SAMPLE_AGE,
 )
 from .energy_costs import costs_grid_source
-from .formula import MAX_FORMULA_DECIMALS, FormulaError, compile_formula
+from .formula import MAX_FORMULA_DECIMALS, FormulaError, compile_formula, finite_number
+from .formula_measurements import METHODS
 from .load_management import (
     GRID_LIMITS,
     PHASES,
@@ -399,12 +400,41 @@ _WEEKLY = vol.Schema(
         vol.Required("price"): bounded(-10, 100),
     }
 )
+
+
+def _window_value(value: float) -> float:
+    if finite_number(value) is None:
+        raise vol.Invalid("Gültige Zahl für das Messfenster angeben")
+    return value
+
+
+_FORMULA_WINDOW = vol.Any(
+    {
+        vol.Required("mode"): "duration",
+        vol.Required("minutes"): vol.All(
+            _window_value, int, vol.Range(min=1, max=525600)
+        ),
+    },
+    {
+        vol.Required("mode"): "soc_delta",
+        vol.Required(CONF_BATTERY_SOC): _SENSOR,
+        vol.Required("delta"): vol.All(_window_value, bounded(0.1, 100)),
+    },
+    {
+        vol.Required("mode"): "soc",
+        vol.Required(CONF_BATTERY_SOC): _SENSOR,
+        vol.Required("start"): vol.All(_window_value, bounded(0, 100)),
+        vol.Required("end"): vol.All(_window_value, bounded(0, 100)),
+        vol.Optional("round_trip"): bool,
+    },
+)
 _FORMULA_TOKEN = vol.Any(
     vol.Schema(
         {
             vol.Required("kind"): "entity",
             vol.Required("entity"): cv.entity_id,
             vol.Optional("reference"): bool,
+            vol.Optional("measurement"): vol.In(METHODS),
         }
     ),
     vol.Schema(
@@ -425,6 +455,7 @@ _FORMULA = vol.Schema(
         **_META,
         vol.Optional("group"): _ID,
         vol.Optional("unit"): text(24),
+        vol.Optional("window"): _FORMULA_WINDOW,
         vol.Optional("decimals"): vol.All(
             int, vol.Range(min=0, max=MAX_FORMULA_DECIMALS)
         ),
@@ -1140,7 +1171,23 @@ def validate_workspace(
         if len(set(entities)) != len(entities) or forecasts.intersection(entities):
             raise vol.Invalid(f"{source['name']}: Prognosequelle bereits zugeordnet")
         forecasts.update(entities)
-    for formula in config["formulas"]:
+    for index, formula in enumerate(config["formulas"]):
+        window = formula.get("window")
+        inputs = [token for token in formula["tokens"] if token["kind"] == "entity"]
+        if window and window["mode"] == "soc" and window["start"] == window["end"]:
+            raise vol.Invalid(
+                "Start- und Ziel-SOC müssen verschieden sein.",
+                path=["formulas", index, "window", "end"],
+            )
+        if (window and not inputs) or any(
+            ("measurement" in token) != bool(window)
+            or (window and token.get("reference"))
+            for token in inputs
+        ):
+            raise vol.Invalid(
+                "Messfenster und Auswertung der Entitäten prüfen.",
+                path=["formulas", index, "window"],
+            )
         try:
             compile_formula(formula["tokens"])
         except FormulaError as error:
