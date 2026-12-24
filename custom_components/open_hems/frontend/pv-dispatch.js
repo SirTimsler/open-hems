@@ -94,10 +94,12 @@ export function pvLoadCard(panel, load) {
       field(t("Mindestpause (min)", "Minimum off time (min)"), "min_off", "number", {min:0, default:0}),
     ), field(t("Steuerung durch PV-Regel erlauben", "Allow PV rule control"), "enabled", "checkbox"));
   }
-  body.push(note(t("Unter Regeln im Batteriezyklus auswählen.", "Select this load in the battery cycle under Rules.")));
+  body.push(note(t("In der Regel für die PV-Überschussverteilung auswählen.", "Select this load in a solar surplus allocation rule.")));
   body.push(panel.button(t("PV-Verbraucher entfernen", "Remove PV load"), () => {
-    const plan = panel.work.battery_cycle.dispatch;
-    if (plan) plan.loads = plan.loads.filter(ref => ref.load !== load.id);
+    for (const plan of panel.work.battery_rules.filter(rule => rule.action === "dispatch")) {
+      plan.loads = plan.loads.filter(ref => ref.load !== load.id);
+      if (!plan.loads.length) plan.enabled = false;
+    }
     panel.work.loads.splice(panel.work.loads.indexOf(load), 1);
     panel.changed();
     panel.render();
@@ -105,30 +107,15 @@ export function pvLoadCard(panel, load) {
   return panel.box(load.name || t("Neuer PV-Verbraucher", "New PV load"), ...body);
 }
 
-export function pvRule(panel, cycle) {
+export function pvRule(panel, plan) {
   const t = translate(panel.hass.language);
-  const plan = cycle.dispatch;
-  const fields = [panel.field(t("PV-Überschuss auf Lasten verteilen", "Allocate surplus PV to loads"),
-    {enabled:!!plan}, "enabled", "checkbox", {render:true, after: enabled => {
-      if (!enabled) delete cycle.dispatch;
-      else {
-        cycle.dispatch = {loads:[], strategy:"fast", deadline:"16:00"};
-        cycle.after_upper_soc_mode ||= panel.afterUpperSocMode(cycle);
-        const capacity = panel.work.island?.capacity_kwh;
-        if (capacity) cycle.dispatch.capacity_kwh = capacity;
-        const charge = panel.work.island?.charge_w;
-        if (charge) cycle.dispatch.charge_w = charge;
-      }
-    }})];
-  if (plan) {
-    const input = (label,key,type,options) => panel.field(label,plan,key,type,options);
+  const input = (label,key,type,options) => panel.field(label,plan,key,type,options);
+  const fields = [];
+  if (plan.action === "pv_priority") {
     const sunset = plan.deadline === "sunset";
     fields.push(
-      note(cycle.tariff_modes
-        ? t("Der Ziel-SOC bestimmt den Vorrang der Batterie vor den PV-Verbrauchern. Die Tarifstufe bestimmt die Betriebsart.",
-          "The target SOC sets battery priority over PV loads. The tariff level selects the operating mode.")
-        : t("Die obere Ladegrenze ist das Ziel. Wähle oben als Betriebsart nach der Ladegrenze «Automatik».",
-          "The upper threshold is the target. Select Automatic above as the mode after reaching it.")),
+      note(t("Das Ziel stammt aus der aktiven Ladegrenze. Ohne Ladeziel behält die Batterie dauerhaft Vorrang.",
+        "The active charge target sets the goal. With no target the battery retains priority.")),
       panel.fields(
         input(t("Ladestrategie", "Charging strategy"), "strategy", [
           ["fast", t("Batterie schnellstmöglich laden", "Charge battery as early as possible")],
@@ -141,15 +128,17 @@ export function pvRule(panel, cycle) {
         : t("Bis zum Ziel bleibt nur die tatsächliche Einspeisung für andere Lasten. Die Prognose zeigt die früheste Zielzeit.",
           "Until the target is reached, only actual grid export goes to other loads. The forecast estimates the earliest target time.")),
       panel.fields(
-        input(t("Nutzbare Batteriekapazität (kWh)", "Usable battery capacity (kWh)"), "capacity_kwh", "number", {min:0.1}),
-        input(t("Maximale Ladeleistung (W)", "Maximum charge power (W)"), "charge_w", "number", {min:1}),
         input(t("Ladewirkungsgrad (%)", "Charging efficiency (%)"), "efficiency", "number", {min:1,max:100,default:95}),
         input(t("Prognosereserve (%)", "Forecast reserve (%)"), "reserve_pct", "number", {min:0,max:100,default:15}),
-        input(t("Leistungsreserve (W)", "Power margin (W)"), "margin_w", "number", {min:0,default:50}),
         panel.field(t("Bis Sonnenuntergang", "By sunset"), {sunset}, "sunset", "checkbox",
           {render:true, after: on => { plan.deadline = on ? "sunset" : "16:00"; }}),
         ...sunset ? [] : [input(t("Zielzeit", "Target time"), "deadline", "time")],
       ),
+    );
+    return panel.box(t("PV-Ladepriorität", "Solar charging priority"), ...fields);
+  } else {
+    fields.push(
+      input(t("Leistungsreserve (W)", "Power margin (W)"), "margin_w", "number", {min:0,default:50}),
       note(t("Wähle mindestens eine Last. Eine höhere Zahl gibt Vorrang. Bei gleicher Priorität gewinnt die Last mit der grössten nutzbaren Leistung.",
         "Select at least one load. A larger number takes precedence. Equal priorities favour the highest usable power.")),
     );

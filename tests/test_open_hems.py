@@ -208,6 +208,10 @@ class EnergyCalculationsTest(unittest.TestCase):
         self.assertEqual(window.progress(True, 150, 10, 15), 0)
 
 
+def battery_rule(workspace, action):
+    return next(rule for rule in workspace["battery_rules"] if rule["action"] == action)
+
+
 class HomeAssistantTestCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.directory = TemporaryDirectory()
@@ -1174,7 +1178,7 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
             await self.hass.config_entries.async_add(entry)
         dismiss.assert_any_call(self.hass, "open_hems_washing_machine")
         self.assertEqual(entry.state, ConfigEntryState.LOADED)
-        self.assertEqual(entry.version, 6)
+        self.assertEqual(entry.version, 7)
         self.assertEqual(entry.data, _LEGACY_DATA)
         self.assertEqual(self.hass.states.get(actuator).state, "on")
         self.assertIsNone(registry.async_get(diagnostic))
@@ -1224,13 +1228,15 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         )
         _, options = _validated(entry, draft, [], self.hass)
         workspace = options["workspace"]
-        self.assertEqual(workspace["battery_cycle"]["rule_priority"], 0.5)
+        self.assertEqual(battery_rule(workspace, "reserve")["priority"], 0.5)
+        self.assertEqual(battery_rule(workspace, "charge_limit")["priority"], 0.5)
         load = self.hass.data[DOMAIN][entry.entry_id].load
-        row, override = load.preview(
-            workspace, options, dt_util.utcnow(), core=draft["data"]
-        )
-        self.assertEqual(row["overridden_by"], "Automatik")
-        self.assertEqual(override["action"], "battery_mode")
+        self.hass.states.async_set("sensor.soc", 45, {"unit_of_measurement": "%"})
+        rows = load.preview(workspace, options, dt_util.utcnow(), core=draft["data"])
+        self.assertEqual(rows[0]["action"], "battery_mode")
+        self.assertEqual(rows[1]["action"], "battery_reserve")
+        self.assertEqual(rows[2]["action"], "battery_charge_limit")
+        self.assertEqual(rows[0]["effective_mode"], "automatic")
 
     async def test_battery_input_order_survives_migration_import_and_reload(self):
         self.set_measurements()
@@ -1283,18 +1289,25 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         }
         core, options = _validated(entry, draft, [], self.hass)
         # Recreate a v5 save with no explicit cycle position and a threshold of 1.
-        options["workspace"]["battery_cycle"]["priority"] = 1
+        options["workspace"]["battery_cycle"] = {
+            **draft["options"]["workspace"]["battery_cycle"],
+            "priority": 1,
+            "after_upper_soc_mode": "automatic",
+        }
+        options["workspace"]["battery_rules"] = [
+            battery_rule(options["workspace"], "mode")
+        ]
         self.assertTrue(await self.hass.config_entries.async_unload(entry.entry_id))
         self.hass.config_entries.async_update_entry(
             entry, version=5, data=core, options=options
         )
         self.assertTrue(await self.hass.config_entries.async_setup(entry.entry_id))
-        self.assertEqual(entry.version, 6)
+        self.assertEqual(entry.version, 7)
         saved = _snapshot(entry)["options"]["workspace"]
         self.assertNotIn("priority", saved["battery_cycle"])
-        self.assertEqual(saved["battery_cycle"]["rule_priority"], 1)
+        self.assertEqual(battery_rule(saved, "charge_limit")["priority"], 1)
         self.assertEqual(saved["permissions"], options["workspace"]["permissions"])
-        self.assertEqual(saved["battery_rules"][0]["priority"], 1)
+        self.assertEqual(battery_rule(saved, "mode")["priority"], 1)
 
         connection = MagicMock()
         unwrap(websocket_import)(
@@ -1321,7 +1334,7 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         async def check(now, blocked):
             row = load.preview(saved, entry.options, now)[0]
             self.assertEqual(row["priority"], 1)
-            self.assertEqual(row["action"], "blocked" if blocked else "battery_cycle")
+            self.assertEqual(row["action"], "blocked" if blocked else "battery_reserve")
             cycle.update(
                 now, block_priority=load._input_block_priority(now), grid_block=None
             )
@@ -1369,14 +1382,17 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         for store in stores:
             await store.async_save({"sample": 4})
         self.assertTrue(await self.hass.config_entries.async_setup(entry.entry_id))
-        self.assertEqual(entry.version, 6)
+        self.assertEqual(entry.version, 7)
         self.assertNotIn("inverter", entry.options)
         self.assertNotIn("battery", entry.options)
         self.assertNotIn("heating", entry.options)
+        saved = entry.options["workspace"]
+        self.assertNotIn("profiles", saved)
+        self.assertEqual(saved["groups"], workspace["groups"])
         self.assertEqual(
-            entry.options["workspace"],
-            {key: val for key, val in workspace.items() if key != "profiles"},
+            battery_rule(saved, "charge_limit")["after_upper_soc_mode"], "automatic"
         )
+        self.assertFalse(any(rule["enabled"] for rule in saved["battery_rules"]))
         self.assertIsNone(registry.async_get(old))
         for store in stores:
             self.assertIsNone(await store.async_load())
@@ -1513,7 +1529,7 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         previous["wallbox"] = {**previous["wallbox"], "follow_tariff": True}
         self.hass.config_entries.async_update_entry(entry, options=previous, version=4)
         self.assertTrue(await self.hass.config_entries.async_setup(entry.entry_id))
-        self.assertEqual(entry.version, 6)
+        self.assertEqual(entry.version, 7)
         self.assertNotIn("switches", entry.options["tariff"])
         migrated = entry.options["workspace"]
         load, = migrated["loads"]
@@ -2731,7 +2747,7 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         self.hass.states.async_set(grid_charge, "on")
         self.hass.states.async_set(soc, 80, {"unit_of_measurement": "%"})
         draft = _snapshot(entry, self.hass)
-        self.assertTrue(draft["battery_after_upper_soc_supported"])
+        self.assertTrue(draft["independent_battery_rules"])
         draft["data"]["battery_soc_entity"] = soc
         config = {
             "enabled": True,
@@ -2746,7 +2762,8 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         del config["after_upper_soc_mode"]
         core, options = _validated(entry, draft, [], self.hass)
         self.assertEqual(
-            options["workspace"]["battery_cycle"]["after_upper_soc_mode"], "automatic"
+            battery_rule(options["workspace"], "charge_limit")["after_upper_soc_mode"],
+            "automatic",
         )
         self.hass.config_entries.async_update_entry(entry, data=core, options=options)
         self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
@@ -2776,9 +2793,9 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
 
         async def save(after_upper_soc_mode):
             current = _snapshot(entry, self.hass)
-            current["options"]["workspace"]["battery_cycle"]["after_upper_soc_mode"] = (
-                after_upper_soc_mode
-            )
+            battery_rule(current["options"]["workspace"], "charge_limit")[
+                "after_upper_soc_mode"
+            ] = after_upper_soc_mode
             connection = MagicMock()
             await unwrap(websocket_save)(
                 self.hass,
@@ -2955,7 +2972,12 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         saved = connection.send_result.call_args.args[1]
         self.assertTrue(saved["battery_rules_supported"])
         self.assertEqual(
-            saved["options"]["workspace"]["battery_rules"][2]["target"], "hold"
+            next(
+                r
+                for r in saved["options"]["workspace"]["battery_rules"]
+                if r["id"] == "manual"
+            )["target"],
+            "hold",
         )
         coordinator = self.hass.data[DOMAIN][entry.entry_id]
         load = coordinator.load
@@ -3005,7 +3027,9 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
             )
 
         draft = _snapshot(entry)
-        draft["options"]["workspace"]["battery_cycle"]["enabled"] = False
+        for rule in draft["options"]["workspace"]["battery_rules"]:
+            if rule["action"] in ("charge_limit", "reserve", "release"):
+                rule["enabled"] = False
         core, settings = _validated(entry, draft, [])
         self.hass.config_entries.async_update_entry(entry, data=core, options=settings)
         self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
@@ -3023,7 +3047,7 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
     async def test_tariff_cycle_save_reload_transition_and_forecast_exception(self):
         entry = await self.add_open_hems()
         draft = _snapshot(entry, self.hass)
-        self.assertTrue(draft["battery_tariff_modes_supported"])
+        self.assertTrue(draft["independent_battery_rules"])
         states = self.hass.states
         modes = {"high": "automatic", "low": "charge_only"}
         selector = {"options": ["automatic", "hold", "charge_only", "discharge_only"]}
@@ -3091,7 +3115,15 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         )
         connection.send_error.assert_not_called()
         stored = _snapshot(entry, self.hass)["options"]["workspace"]
-        self.assertEqual(stored["battery_cycle"]["tariff_modes"], modes)
+        self.assertNotIn("tariff_modes", stored["battery_cycle"])
+        self.assertEqual(
+            {
+                r["conditions"][0]["value"]: r["target"]
+                for r in stored["battery_rules"]
+                if r["action"] == "mode" and r["id"] != "forecast"
+            },
+            modes,
+        )
         coordinator = self.hass.data[DOMAIN][entry.entry_id]
         load = coordinator.load
         cycle = load.battery_cycle
@@ -3126,14 +3158,15 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
                     timestamp=at.timestamp(),
                 )
                 before = (cycle.state.phase, len(calls))
-                row = load.preview(stored, entry.options, at)[0]
+                preview = load.preview(stored, entry.options, at)
+                row = next(r for r in preview if r["name"] == "Niedertarif")
                 self.assertEqual((cycle.state.phase, len(calls)), before)
                 await load.async_update(at)
                 if cycle._task:
                     await cycle._task
-                if not cycle.mode_rule:
-                    self.assertEqual(row["battery_target"], cycle.requested_mode)
-                    self.assertEqual(row["tariff_level"], cycle.tariff_level)
+                reserve = next(r for r in preview if r["name"] == "Entladegrenze")
+                self.assertEqual(reserve["effective_mode"], cycle.requested_mode)
+                self.assertEqual(row["tariff_level"], cycle.tariff_level)
                 return row
 
         with patch.object(
@@ -3157,7 +3190,11 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
             self.assertEqual((await tick(15 * 3600, 18))["tariff_level"], "unknown")
             self.assertEqual(calls[-1], "charge_only")
             snapshot = overview_snapshot(coordinator, dt_util.utcnow())
-            self.assertEqual(snapshot["active_rules"][0]["tariff_level"], "unknown")
+            self.assertTrue(
+                any(
+                    r.get("tariff_level") == "unknown" for r in snapshot["active_rules"]
+                )
+            )
 
     async def test_higher_battery_mode_rule_temporarily_overrides_cycle(self):
         entry = await self.add_open_hems()
@@ -3243,7 +3280,7 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         self.assertEqual(overview_cycle()["value"], "battery_phase_charge")
         self.assertEqual(
             overview_snapshot(coordinator, dt_util.utcnow())["active_rules"][0]["kind"],
-            "battery_cycle",
+            "battery_reserve",
         )
         snapshot = overview_snapshot(coordinator, dt_util.utcnow())
         self.assertNotIn(
@@ -3256,13 +3293,16 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         active_rules = overview_snapshot(coordinator, dt_util.utcnow())["active_rules"]
         self.assertEqual(
             [(rule["kind"], rule["name"]) for rule in active_rules],
-            [("battery_mode", "Gute Prognose")],
+            [
+                ("battery_mode", "Gute Prognose"),
+                ("battery_reserve", "Entladegrenze"),
+                ("battery_charge_limit", "Ladegrenze"),
+            ],
         )
         self.assertIsNone(overview_cycle()["value"])
         self.assertFalse(overview_cycle()["cycle_selected"])
-        self.assertEqual(
-            preview["Batteriezyklus nach Ladezustand"]["overridden_by"], "Gute Prognose"
-        )
+        self.assertEqual(preview["Entladegrenze"]["action"], "battery_reserve")
+        self.assertEqual(preview["Ladegrenze"]["effective_mode"], "automatic")
         self.assertEqual(cycle.mode_rule, "Gute Prognose")
         self.assertEqual(self.hass.states.get(mode).state, "automatic")
 
@@ -3340,7 +3380,7 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
 
         async def save(**changes):
             draft = _snapshot(entry)
-            draft["options"]["workspace"]["battery_cycle"].update(changes)
+            battery_rule(draft["options"]["workspace"], "release").update(changes)
             connection = MagicMock()
             await unwrap(websocket_save)(
                 self.hass,
@@ -3382,12 +3422,12 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
             await save(pv_release="none")
             self.assertEqual(cycle.status, "battery_charging")
             self.assertEqual(calls, ["hold", "charge_only"])
-            self.assertEqual(cycle.config["min_surplus_w"], 750)
+            self.assertEqual(cycle.plan.selected["release"]["min_surplus_w"], 750)
 
             draft = _snapshot(entry)
             for key in ("pv_power_entity", "grid_power_entity", "battery_power_entity"):
                 draft["data"].pop(key)
-            draft["options"]["workspace"]["battery_cycle"].pop("min_surplus_w")
+            battery_rule(draft["options"]["workspace"], "release").pop("min_surplus_w")
             _validated(entry, draft, [])
 
             async def tick(soc):
@@ -3690,7 +3730,9 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
             before = calls.copy()
             with patch.object(dt_util, "utcnow", return_value=at):
                 rows = control.preview(entry.options["workspace"], entry.options, at)
-                self.assertEqual(rows[0]["dispatch"]["signal"], -500)
+                self.assertEqual(
+                    next(r["dispatch"] for r in rows if "dispatch" in r)["signal"], -500
+                )
                 self.assertEqual(calls, before)
                 self.assertIn("dispatch", str(overview_snapshot(coordinator, at)))
             states.async_set("binary_sensor.plugged", "on", timestamp=at.timestamp())
@@ -3738,8 +3780,11 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
             self.assertEqual(calls[-1], ("number.amps", 8))
             with patch.object(dt_util, "utcnow", return_value=at):
                 rows = control.preview(entry.options["workspace"], entry.options, at)
-                self.assertEqual(rows[0]["overridden_by"], "PV morgen")
-                self.assertEqual(rows[0]["dispatch"], dispatch.status)
+                self.assertEqual(rows[0]["name"], "PV morgen")
+                self.assertEqual(
+                    next(r["dispatch"] for r in rows if "dispatch" in r),
+                    dispatch.status,
+                )
                 self.assertEqual(dispatch.status["reason"], "pv_selected")
             await tick(365, battery=-100)
             self.assertEqual(dispatch.status["reason"], "pv_import")
@@ -3750,7 +3795,12 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
             self.assertEqual(control.battery_cycle.requested_mode, "hold")
             with patch.object(dt_util, "utcnow", return_value=at):
                 rows = control.preview(entry.options["workspace"], entry.options, at)
-                self.assertEqual(rows[0]["dispatch"]["reason"], "input_permission")
+                self.assertEqual(
+                    next(r for r in rows if r["name"] == "PV-Überschuss verteilen")[
+                        "reason"
+                    ],
+                    "input_permission",
+                )
                 self.assertEqual(rows[1]["reason"], "input_permission")
             states.async_set("binary_sensor.upper", "on", timestamp=at.timestamp())
             await tick(375)
@@ -3766,12 +3816,19 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
             await tick(652, soc=44, battery=500, export=1000, heat=750)
             self.assertEqual(control.battery_cycle.mode_rule, "PV morgen")
             self.assertEqual(control.battery_cycle.state.phase, "charge")
+            # The override cannot bypass 78 %. Wait for charge-only feedback.
+            self.assertEqual(control.battery_cycle.requested_mode, "charge_only")
+            self.assertEqual(dispatch.status["reason"], "pv_waiting_mode")
+            await tick(653, soc=44, battery=500, export=1000, heat=0)
+            self.assertEqual(calls[-1], ("number.feed", 3000))
+            # Fresh readings after the stop and the 15 second restart delay.
+            await tick(670, soc=44, battery=500, export=1000, heat=0)
             self.assertEqual(dispatch.status["reason"], "pv_selected")
             self.assertEqual(calls[-1], ("number.feed", -1000))
             control.supply.active = True
             control.supply.state = "uncertain"
             with patch.object(control.supply, "update"):
-                await tick(655)
+                await tick(675)
             self.assertEqual(calls[-1], ("number.feed", 3000))
             self.assertFalse(
                 await control._command("number.feed", "set_value", value=-1000)
@@ -4148,7 +4205,7 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
             await coordinator.async_refresh()
             self.assertTrue(ctl.supply.paused)
             self.assertTrue(
-                await ctl.async_apply_battery_cycle_config(ctl.battery_cycle.config)
+                await ctl.async_apply_battery_rules(ctl.workspace["battery_rules"])
             )
             self.assertFalse(
                 await ctl._command("select.battery", "select_option", option="hold")
@@ -4490,7 +4547,7 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
             self.hass, connection, {**msg, "configuration": draft, "confirmations": []}
         )
         self.assertIn("select.mode", connection.send_error.call_args.args[2])
-        self.assertFalse(second.options["workspace"]["battery_cycle"]["enabled"])
+        self.assertFalse(second.options["workspace"].get("battery_rules"))
         await self.hass.config_entries.async_unload(second.entry_id)
         self.hass.config_entries.async_update_entry(second, options=dict(first.options))
         with patch(
@@ -4603,11 +4660,11 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
 
         await tick(45, "off", "charge_only", "charge")
         await tick(61, "on", "automatic", "discharge")
-        await tick("unavailable", "on", "automatic", "discharge")
+        await tick("unavailable", "on", "hold", "discharge")
         self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
         await tick(54, "on", "automatic", "discharge")
         await tick(50, "off", "automatic", "discharge")
-        await tick(29, "on", "automatic", "charge")
+        await tick(29, "on", "charge_only", "charge")
         await tick(40, "off", "charge_only", "charge")
 
     async def test_shedding_does_not_wait_for_hourly_solar_and_unload_cancels_fetch(

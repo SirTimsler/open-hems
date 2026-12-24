@@ -329,31 +329,50 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             await label("Reserve für die Schätzung (%)").fill("30")
             await button("«Batterie» speichern").click()
             await expect(page.locator(".footer")).to_contain_text("Gespeichert")
-            await button("Zum Batteriezyklus").click()
-            await label("PV-Batteriesteuerung aktiv").check()
-            await label("Laden bis (%)").fill("75")
-            await label("Neuer Ladezyklus bei (%)").fill("35")
-            await label("Betriebsart nach der Ladegrenze").select_option("automatic")
-            await label("Mindest-PV-Leistung (W)").fill("600")
-            await label("Tarifabhängige Batteriesteuerung").check()
-            await expect(label("Untere SOC-Grenze (%)")).to_have_value("35")
-            await expect(label("Betriebsart nach der Ladegrenze")).to_have_count(0)
-            await label("Tarifabhängige Batteriesteuerung").uncheck()
-            await label("PV-Überschuss auf Lasten verteilen").check()
-            await expect(label("Laden bis (%)")).to_have_count(1)
-            await expect(label("Ziel-SOC (%)")).to_have_count(0)
-            await label("PV-Überschuss auf Lasten verteilen").uncheck()
+            await button("Zu den Batterieregeln").click()
+            await expect(
+                page.get_by_text("Batteriezyklus nach Ladezustand")
+            ).to_have_count(0)
+
+            async def add(kind, name, field, value):
+                await label("Aktion der neuen Regel").select_option(kind)
+                await button("Regel hinzufügen").click()
+                card = (
+                    page.locator("details[open]")
+                    .filter(has=label("Regelname", exact=True))
+                    .last
+                )
+                await card.get_by_label("Regelname").fill(name)
+                await card.get_by_label(field, exact=True).fill(value)
+                await card.get_by_label("Regel aktiv").check()
+                await card.locator("summary").click()
+
+            await add("battery_reserve", "Reserve", "Untere SOC-Grenze (%)", "30")
+            await add("battery_charge_limit", "Ziel", "Laden bis (%)", "75")
+            await add("battery_release", "Sonne", "Mindest-PV-Leistung (W)", "600")
+            await button("HT- und NT-Regeln anlegen").click()
+            await expect(page.locator(".rule-item")).to_have_count(5)
+            await expect(label("Tarifabhängige Batteriesteuerung")).to_have_count(0)
             await button("«Regeln» speichern").click()
             await expect(page.locator(".footer")).to_contain_text("Gespeichert")
-            cycle = entry.options["workspace"]["battery_cycle"]
-            self.assertTrue(cycle["enabled"])
-            self.assertEqual(cycle["upper_soc"], 75)
-            self.assertEqual(cycle["min_pv_w"], 600)
-            self.assertEqual(cycle["mode_entity"], "select.mode")
+            work = entry.options["workspace"]
+            self.assertEqual(work["battery_cycle"]["mode_entity"], "select.mode")
+            self.assertNotIn("enabled", work["battery_cycle"])
+            self.assertEqual(work["battery_rules"][0]["lower_soc"], 30)
+            self.assertEqual(work["battery_rules"][1]["upper_soc"], 75)
+            self.assertEqual(work["battery_rules"][2]["min_pv_w"], 600)
+            self.assertEqual(
+                [r["target"] for r in work["battery_rules"][-2:]],
+                ["automatic", "charge_only"],
+            )
+            self.assertFalse(any(r["enabled"] for r in work["battery_rules"][-2:]))
+            await page.get_by_text("Ziel", exact=True).click()
             await label("Laden bis (%)").fill("55")
             await button("Batterie").click()
             await button("Änderungen verwerfen").click()
-            await button("Zum Batteriezyklus").click()
+            await button("Zu den Batterieregeln").click()
+            if not await label("Laden bis (%)").is_visible():
+                await page.get_by_text("Ziel", exact=True).click()
             await expect(label("Laden bis (%)")).to_have_value("75")
             await page.set_viewport_size({"width": 1280, "height": 820})
             await page.reload()
@@ -374,7 +393,7 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             )
             await button("«Regeln» speichern").click()
             await expect(page.locator(".footer")).to_contain_text("Gespeichert")
-            stored = entry.options["workspace"]["battery_rules"][0]["conditions"][0]
+            stored = entry.options["workspace"]["battery_rules"][-1]["conditions"][0]
             self.assertEqual(stored["source"], "entity")
             self.assertEqual(
                 stored["entity"],
@@ -548,13 +567,14 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             await expect(page.get_by_text("Fronius Netzladefreigabe")).to_be_visible()
             await button("Regeln").click()
             first = page.locator(".rule-item summary").first
-            active = "Der Batteriezyklus steuert die Betriebsart"
+            active = "Wirksame Betriebsart · Nur Laden"
             blocked = "Eingangsfreigabe fehlt"
-            await expect(first).to_contain_text("Batteriezyklus")
-            await expect(page.get_by_text(active)).to_be_visible()
+            await expect(first).to_contain_text("Entladegrenze")
+            await expect(page.get_by_text(active).first).to_be_visible()
+            await button("Freigabe · Nach oben").click()
             await button("Freigabe · Nach oben").click()
             await expect(first).to_contain_text("Freigabe")
-            await expect(page.get_by_text(blocked)).to_be_visible()
+            await expect(page.get_by_text(blocked).first).to_be_visible()
             await button("«Regeln» speichern").click()
             await expect(page.locator(".footer")).to_contain_text("Gespeichert")
             self.assertNotIn("priority", entry.options["workspace"]["battery_cycle"])
@@ -564,15 +584,132 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             await button("Konfiguration").click()
             await button("Regeln").click()
             await expect(first).to_contain_text("Freigabe")
-            await expect(page.get_by_text(blocked)).to_be_visible()
+            await expect(page.get_by_text(blocked).first).to_be_visible()
             await button("Freigabe · Ziehen zum Verschieben").drag_to(
                 page.locator(".rule-item summary").last
             )
-            await expect(page.get_by_text(active)).to_be_visible()
+            await expect(page.get_by_text(active).first).to_be_visible()
             await button("«Regeln» speichern").click()
             await expect(page.locator(".footer")).to_contain_text("Gespeichert")
             await page.reload()
             await button("Konfiguration").click()
             await button("Regeln").click()
-            await expect(first).to_contain_text("Batteriezyklus")
-            await expect(page.get_by_text(active)).to_be_visible()
+            await expect(first).to_contain_text("Entladegrenze")
+            await expect(page.get_by_text(active).first).to_be_visible()
+
+    async def test_independent_power_rules_copy_move_and_delete(self):
+        entry = await self.add_open_hems()
+        async with self.panel() as (page, button, _):
+            await button("Konfiguration").click()
+            await button("Regeln").click()
+            await page.get_by_label("Aktion der neuen Regel").select_option(
+                "battery_charge_power"
+            )
+            await button("Regel hinzufügen").click()
+            await page.get_by_label("Regelname").fill("Morgen")
+            await page.get_by_label("Maximale Ladeleistung (W)").fill("1200")
+            await button("Regel duplizieren").click()
+            cards = page.locator(".rule-item")
+            await expect(cards).to_have_count(2)
+            await cards.last.get_by_label("Maximale Ladeleistung (W)").fill("600")
+            await button("Morgen (Kopie) · Nach oben").click()
+            await button("«Regeln» speichern").click()
+            await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            one, two = entry.options["workspace"]["battery_rules"]
+            self.assertNotEqual(one["id"], two["id"])
+            self.assertGreater(two["priority"], one["priority"])
+            self.assertEqual((one["watts"], two["watts"]), (1200, 600))
+            await page.set_viewport_size({"width": 1280, "height": 820})
+            await page.reload()
+            await button("Konfiguration").click()
+            await button("Regeln").click()
+            await expect(cards.first).to_contain_text("Morgen (Kopie)")
+            await cards.first.locator("summary").click()
+            await button("Regel entfernen").click()
+            await button("«Regeln» speichern").click()
+            await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            self.assertEqual(entry.options["workspace"]["battery_rules"], [one])
+
+    async def test_migrated_forecast_priority_and_pv_cards(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        self.hass.states.async_set("sensor.soc", 30, {"unit_of_measurement": "%"})
+        self.hass.states.async_set("switch.grid_charge", "off")
+        self.hass.states.async_set(
+            "select.mode",
+            "hold",
+            {"options": ["charge_only", "hold", "automatic", "discharge_only"]},
+        )
+        draft = _snapshot(entry)
+        draft["data"]["battery_soc_entity"] = "sensor.soc"
+        draft["options"]["workspace"] = {
+            "battery_cycle": {
+                "enabled": True,
+                "mode_entity": "select.mode",
+                "grid_charge_switch": "switch.grid_charge",
+                "pv_release": "none",
+                "upper_soc": 50,
+                "lower_soc": 30,
+                "rule_priority": 5,
+                "tariff_modes": {"high": "automatic", "low": "charge_only"},
+                "dispatch": {
+                    "loads": [{"load": "heat"}],
+                    "capacity_kwh": 15.8,
+                    "charge_w": 5000,
+                },
+            },
+            "loads": [
+                {"name": "Heizung", "id": "heat", "mode": "pv", "min_power_w": 750}
+            ],
+            "battery_rules": [
+                {
+                    "id": "sun",
+                    "name": "Prognose",
+                    "priority": 10,
+                    "enabled": True,
+                    "action": "mode",
+                    "target": "automatic",
+                },
+                {
+                    "id": "backup",
+                    "name": "Ersatz",
+                    "priority": 4,
+                    "enabled": True,
+                    "action": "mode",
+                    "target": "hold",
+                },
+            ],
+        }
+        core, options = _validated(entry, draft, [], self.hass)
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        async with self.panel() as (page, button, _):
+            await button("Konfiguration").click()
+            await button("Regeln").click()
+            cards = page.locator(".rule-item")
+            await expect(cards).to_have_count(8)
+            await expect(cards.first).to_contain_text("Begrenzt durch Entladegrenze")
+            await expect(cards.last).to_contain_text("Übersteuert durch Prognose")
+            await button("Entladegrenze · Nach oben").click()
+            await expect(cards.first).to_contain_text("Entladegrenze")
+            await page.get_by_text("PV-Ladepriorität", exact=True).first.click()
+            await page.get_by_label("Ladestrategie").select_option("optimized")
+            await page.get_by_text("PV-Überschuss verteilen", exact=True).first.click()
+            await page.get_by_label("Leistungsreserve (W)").fill("65")
+            await expect(page.get_by_label("Heizung · 750 W")).to_be_checked()
+            await button("«Regeln» speichern").click()
+            await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            await page.set_viewport_size({"width": 1280, "height": 820})
+            await page.reload()
+            await button("Konfiguration").click()
+            await button("Regeln").click()
+            await expect(cards.first).to_contain_text("Entladegrenze")
+            await expect(cards.nth(1)).to_contain_text("Begrenzt durch Entladegrenze")
+            saved = entry.options["workspace"]["battery_rules"]
+            self.assertEqual(
+                next(r["strategy"] for r in saved if r["action"] == "pv_priority"),
+                "optimized",
+            )
+            self.assertEqual(
+                next(r["margin_w"] for r in saved if r["action"] == "dispatch"), 65
+            )

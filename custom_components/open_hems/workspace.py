@@ -263,31 +263,20 @@ _DEVICE_RULE = vol.Schema(
     }
 )
 BATTERY_MODES = ("automatic", "hold", "charge_only", "discharge_only")
-_BATTERY_RULE = vol.Schema(
-    {
-        **_META,
-        vol.Required("action"): vol.In(("mode", "profile")),
-        vol.Required("target"): _ID,
-        vol.Optional("priority", default=0): _PRIORITY,
-        vol.Optional("enabled", default=False): bool,
-        **_RULE_CONDITIONS,
-        vol.Optional("start_time"): str,
-        vol.Optional("end_time"): str,
-    }
+_DISPATCH_LOADS = vol.All(
+    [
+        {
+            vol.Required("load"): _ID,
+            vol.Optional("priority", default=0): vol.All(
+                int, vol.Range(min=0, max=10000)
+            ),
+        }
+    ],
+    vol.Length(max=40),
 )
 _DISPATCH = vol.Schema(
     {
-        vol.Required("loads"): vol.All(
-            [
-                {
-                    vol.Required("load"): _ID,
-                    vol.Optional("priority", default=0): vol.All(
-                        int, vol.Range(min=0, max=10000)
-                    ),
-                }
-            ],
-            vol.Length(min=1, max=40),
-        ),
+        vol.Required("loads"): vol.All(_DISPATCH_LOADS, vol.Length(min=1)),
         vol.Required("capacity_kwh"): bounded(0.1, 10000),
         vol.Required("charge_w"): bounded(1, 1000000),
         vol.Optional("strategy", default="fast"): vol.In(("fast", "optimized")),
@@ -299,10 +288,85 @@ _DISPATCH = vol.Schema(
         vol.Optional("margin_w", default=50): bounded(0, 100000),
     }
 )
+_POWER_W = bounded(1, 1000000)
+_BATTERY_ACTIONS = {
+    "mode": {vol.Required("target"): vol.In(BATTERY_MODES)},
+    "profile": {vol.Required("target"): _ID},
+    "reserve": {vol.Required("lower_soc"): bounded(0, 100)},
+    "charge_limit": {
+        vol.Required("upper_soc"): bounded(0, 100),
+        vol.Optional("before_upper_soc_mode", default="unchanged"): vol.In(
+            ("unchanged", "charge_only")
+        ),
+        vol.Optional("after_upper_soc_mode", default="unchanged"): vol.In(
+            ("unchanged", *BATTERY_MODES)
+        ),
+    },
+    "release": {
+        vol.Optional("pv_release", default="thresholds"): vol.In(
+            ("thresholds", "none")
+        ),
+        vol.Optional("min_pv_w"): _POWER_W,
+        vol.Optional("min_surplus_w"): _POWER_W,
+        vol.Optional("combination", default="all"): vol.In(("all", "any")),
+        vol.Optional("stability_seconds", default=30): bounded(0, 3600),
+        vol.Optional("charge_phase_only", default=False): bool,
+    },
+    "charge_power": {vol.Required("watts"): _POWER_W},
+    "discharge_power": {vol.Required("watts"): _POWER_W},
+    "pv_priority": {
+        key: value
+        for key, value in _DISPATCH.schema.items()
+        if key.schema in {"strategy", "deadline", "efficiency", "reserve_pct"}
+    },
+    "dispatch": {
+        vol.Required("loads"): _DISPATCH_LOADS,
+        vol.Optional("margin_w", default=50): bounded(0, 100000),
+    },
+}
+_BATTERY_SCHEMAS = {
+    action: vol.Schema(
+        {
+            **_META,
+            vol.Required("action"): action,
+            vol.Optional("priority", default=0): bounded(
+                -10000, AUTOMATIC_BATTERY_PRIORITY
+            ),
+            vol.Optional("enabled", default=False): bool,
+            **_RULE_CONDITIONS,
+            vol.Optional("start_time"): str,
+            vol.Optional("end_time"): str,
+            **fields,
+        }
+    )
+    for action, fields in _BATTERY_ACTIONS.items()
+}
+
+
+def _battery_rule(row: dict) -> dict:
+    if (
+        not isinstance(row, dict)
+        or not isinstance(row.get("action"), str)
+        or row["action"] not in _BATTERY_SCHEMAS
+    ):
+        raise vol.Invalid("Ungültige Batterieaktion")
+    return _BATTERY_SCHEMAS[row["action"]](row)
+
+
+# Only wiring, hardware ratings and reusable profiles remain after migration.
+_BATTERY_HARDWARE = (
+    "mode_entity",
+    "grid_charge_switch",
+    "discharge_profiles",
+    "capacity_kwh",
+    "charge_w",
+)
 _BATTERY_CYCLE = vol.Schema(
     {
         vol.Optional("enabled", default=False): bool,
         vol.Optional("mode_entity"): domain("select"),
+        vol.Optional("capacity_kwh"): bounded(0.1, 10000),
+        vol.Optional("charge_w"): _POWER_W,
         vol.Optional("grid_charge_switch"): _SWITCH,
         vol.Optional("tariff_modes"): {
             vol.Required("high"): vol.In(BATTERY_MODES),
@@ -470,7 +534,7 @@ _SCHEMA = vol.Schema(
             [_PERMISSION], vol.Length(max=40)
         ),
         vol.Optional("battery_cycle", default=dict): _BATTERY_CYCLE,
-        vol.Optional("battery_rules"): vol.All([_BATTERY_RULE], vol.Length(max=40)),
+        vol.Optional("battery_rules"): vol.All([_battery_rule], vol.Length(max=100)),
         vol.Optional("forecasts", default=list): vol.All(
             [_FORECAST], vol.Length(max=12)
         ),
@@ -614,11 +678,133 @@ def upgrade_battery_order(workspace: dict) -> dict:
     return result
 
 
+def split_battery_rules(workspace: dict) -> dict:
+    """Upgrade a saved v6 entry or backup without changing existing rule IDs."""
+    workspace = upgrade_battery_order(workspace)
+    old = workspace.get("battery_cycle", {})
+    if not old.keys() - set(_BATTERY_HARDWARE):
+        return workspace
+    cycle = _BATTERY_CYCLE(old)
+    hardware = {key: cycle[key] for key in _BATTERY_HARDWARE if key in cycle}
+    result = {**workspace, "battery_cycle": hardware}
+    # Older editors also serialised default fields on untouched installations.
+    if not cycle["enabled"] and cycle == _BATTERY_CYCLE(hardware):
+        return result
+    rules = list(workspace.get("battery_rules", ()))
+    ids = {row["id"] for row in rules}
+    converted = []
+
+    def add(action: str, name: str, **fields: Any) -> None:
+        key = (
+            "battery_"
+            + action
+            + ("_" + fields["conditions"][0]["value"] if action == "mode" else "")
+        )
+        candidate = key
+        index = 1
+        while candidate in ids:
+            index += 1
+            candidate = f"{key}_{index}"
+        ids.add(candidate)
+        converted.append(
+            _battery_rule(
+                {
+                    "id": candidate,
+                    "name": name,
+                    "action": action,
+                    "priority": battery_cycle_priority(cycle),
+                    "enabled": cycle["enabled"],
+                    **fields,
+                }
+            )
+        )
+
+    if cycle["enabled"] and cycle["lower_soc"] >= cycle["upper_soc"]:
+        raise vol.Invalid(
+            "Die untere Ladezustandsgrenze muss kleiner als die obere sein"
+        )
+    add("reserve", "Entladegrenze", lower_soc=cycle["lower_soc"])
+    tariffs = cycle.get("tariff_modes")
+    if tariffs:
+        for level, label in (("high", "Hochtarif"), ("low", "Niedertarif")):
+            add(
+                "mode",
+                label,
+                target=tariffs[level],
+                conditions=[{"source": "tariff_level", "op": "eq", "value": level}],
+            )
+    add(
+        "charge_limit",
+        "Ladegrenze",
+        upper_soc=cycle["upper_soc"],
+        before_upper_soc_mode="unchanged" if tariffs else "charge_only",
+        after_upper_soc_mode="unchanged"
+        if tariffs
+        else cycle.get("after_upper_soc_mode", "discharge_only"),
+    )
+    if (
+        cycle["pv_release"] == "thresholds"
+        or "min_pv_w" in cycle
+        or "min_surplus_w" in cycle
+    ):
+        add(
+            "release",
+            "PV-Ladefreigabe",
+            charge_phase_only=True,
+            **{
+                key: cycle[key]
+                for key in (
+                    "pv_release",
+                    "min_pv_w",
+                    "min_surplus_w",
+                    "combination",
+                    "stability_seconds",
+                )
+                if key in cycle
+            },
+        )
+    if plan := cycle.get("dispatch"):
+        hardware.update({key: plan[key] for key in ("capacity_kwh", "charge_w")})
+        for action, name in (
+            ("pv_priority", "PV-Ladepriorität"),
+            ("dispatch", "PV-Überschuss verteilen"),
+        ):
+            add(
+                action,
+                name,
+                **{key.schema: plan[key.schema] for key in _BATTERY_ACTIONS[action]},
+            )
+    # Stable order keeps ties behind permissions and ahead of existing modes.
+    result["battery_rules"] = converted + rules
+    return result
+
+
+def validate_rule_sources(rules: list, core: dict) -> None:
+    """Validate all potentially active alternatives, not just today's winners."""
+    for rule in rules:
+        if not rule["enabled"] or rule["action"] in (
+            "mode",
+            "profile",
+            "charge_power",
+            "discharge_power",
+        ):
+            continue
+        validate_battery_sources(
+            {
+                "enabled": True,
+                "pv_release": rule.get("pv_release", "none"),
+                "min_surplus_w": rule.get("min_surplus_w"),
+                "dispatch": rule["action"] == "dispatch",
+            },
+            core,
+        )
+
+
 def validate_workspace(
     raw: dict, options: dict, *, core=None, require_phase_confirmation: bool = True
 ) -> dict:
     """Check references, electrical mappings and the weekly time table."""
-    config = upgrade_battery_order(_SCHEMA(raw))
+    config = split_battery_rules(_SCHEMA(raw))
     island = config.get("island", {})
     if island.get("mode", "off") != "off":
         grid = options.get(GRID_LIMITS, {})
@@ -862,37 +1048,6 @@ def validate_workspace(
         for action in (*rule["start"], *rule["stop"]):
             _check_device_action(rule["name"], action, used_outputs)
     cycle = config["battery_cycle"]
-    if dispatch := cycle.get("dispatch"):
-        if core is not None:
-            validate_battery_sources(cycle, core)
-        refs = [row["load"] for row in dispatch["loads"]]
-        if len(refs) != len(set(refs)) or not set(refs) <= pv_ids:
-            raise vol.Invalid(
-                "PV-Verteilung · Vorhandene PV-Verbraucher jeweils einmal auswählen."
-            )
-        if (
-            cycle["enabled"]
-            and not cycle.get("tariff_modes")
-            and cycle.get("after_upper_soc_mode") != "automatic"
-        ):
-            raise vol.Invalid(
-                "PV-Verteilung · Nach Erreichen des Ziel-SOC Automatik wählen."
-            )
-    if cycle["enabled"]:
-        if not cycle.get("mode_entity") or not cycle.get("grid_charge_switch"):
-            raise vol.Invalid("Batterie: Betriebsart und Netzladefreigabe zuordnen")
-        if cycle["lower_soc"] >= cycle["upper_soc"]:
-            raise vol.Invalid(
-                "Regeln → Batteriezyklus · Die untere Ladezustandsgrenze muss kleiner als die obere sein"
-            )
-        if cycle["pv_release"] == "thresholds" and not (
-            cycle.get("min_pv_w") or cycle.get("min_surplus_w")
-        ):
-            raise vol.Invalid("Regeln → Batteriezyklus · Setze mindestens eine PV-Schwelle oder wähle «Ohne zusätzliche Freigabe».")
-        if cycle["grid_charge_switch"] in used_outputs:
-            raise vol.Invalid(
-                "Batterie: Netzladefreigabe wird bereits durch die Laststeuerung bedient"
-            )
     battery_rules = config.get("battery_rules", ())
     discharge_profiles = cycle.get("discharge_profiles", ())
     profile_ids = {profile["id"] for profile in discharge_profiles}
@@ -900,19 +1055,61 @@ def validate_workspace(
         {rule["id"] for rule in battery_rules}
     ) != len(battery_rules):
         raise vol.Invalid("Batterie: Doppelte Kennung bei Regeln oder Entladeprofilen")
-    if any(rule["enabled"] and rule["action"] == "mode" for rule in battery_rules):
+    if core is not None:
+        validate_rule_sources(battery_rules, core)
+    if any(rule["enabled"] and rule["action"] != "profile" for rule in battery_rules):
         if not cycle.get("mode_entity") or not cycle.get("grid_charge_switch"):
             raise vol.Invalid("Batterie: Betriebsart und Netzladefreigabe zuordnen")
         if cycle["grid_charge_switch"] in used_outputs:
             raise vol.Invalid(
                 "Batterie: Netzladefreigabe wird bereits durch die Laststeuerung bedient"
             )
+    # Reject a permanent contradiction immediately. Conditional pairs are
+    # checked against the actual winners in each evaluation.
+    first_by_action = {}
+    for row in sorted(battery_rules, key=lambda item: -item["priority"]):
+        if row["enabled"]:
+            first_by_action.setdefault(row["action"], row)
+    reserve = first_by_action.get("reserve")
+    target = first_by_action.get("charge_limit")
+    if (
+        reserve
+        and target
+        and not any(
+            r.get("start_time") or r.get("conditions") for r in (reserve, target)
+        )
+        and reserve["lower_soc"] >= target["upper_soc"]
+    ):
+        raise vol.Invalid(
+            "Die untere Ladezustandsgrenze muss kleiner als die obere sein"
+        )
     for rule in battery_rules:
-        allowed = BATTERY_MODES if rule["action"] == "mode" else profile_ids
-        if rule["target"] not in allowed:
-            raise vol.Invalid(
-                f"{rule['name']}: Gültige Betriebsart oder vorhandenes Entladeprofil wählen"
-            )
+        action = rule["action"]
+        if action == "profile" and rule["target"] not in profile_ids:
+            raise vol.Invalid(f"{rule['name']} · Vorhandenes Entladeprofil wählen")
+        if action == "dispatch":
+            refs = [row["load"] for row in rule["loads"]]
+            if (rule["enabled"] and not refs) or len(refs) != len(set(refs)) or not set(refs) <= pv_ids:
+                raise vol.Invalid(
+                    "PV-Verteilung · Vorhandene PV-Verbraucher jeweils einmal auswählen."
+                )
+        if rule["enabled"]:
+            if (
+                action == "release"
+                and rule["pv_release"] == "thresholds"
+                and not (rule.get("min_pv_w") or rule.get("min_surplus_w"))
+            ):
+                raise vol.Invalid(
+                    f"{rule['name']} · Mindestens eine PV-Schwelle setzen."
+                )
+            if (
+                action == "pv_priority"
+                and rule["strategy"] == "optimized"
+                and not (cycle.get("charge_w") and cycle.get("capacity_kwh"))
+            ):
+                raise vol.Invalid(
+                    f"{rule['name']} · Unter Batterie Kapazität und maximale Ladeleistung zuordnen."
+                )
         start, end = rule.get("start_time"), rule.get("end_time")
         if (start is not None or end is not None) and (
             not start

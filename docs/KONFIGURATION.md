@@ -16,7 +16,7 @@ Für die Entitätsauswahl suche nach dem Anzeigenamen oder der Entitäts-ID. Die
 | **Start** | Einrichtungsstand, Sicherung der Einstellungen und Gerätegruppen. |
 | **Zuleitung** | Hauptsicherung je Aussenleiter, Regelreserve, Netzstrom und Netzspannung für L1–L3, Netzfrequenz, zulässige Schieflast und optional [Backup / Inselbetrieb](INSELBETRIEB.md). |
 | **Benachrichtigungen** | Empfänger, Antwortfrist für Lastfreigaben und [Meldungen zu Regeln und Versorgungsart](INSELBETRIEB.md#freigaben-und-benachrichtigungen). |
-| **Regeln** | Batteriezyklus und Betriebsarten festlegen, Lasten schalten und Geräteabläufe mit Schaltern, Zahlenwerten, Auswahloptionen und Tasten einrichten. Bedingungen können Entitäten, den aktuellen Preis, Hoch- und Niedertarif, das Tariffenster und die lokale Uhrzeit vergleichen. |
+| **Regeln** | Batterieregeln einzeln priorisieren, Lasten schalten und Geräteabläufe mit Schaltern, Zahlenwerten, Auswahloptionen und Tasten einrichten. Bedingungen können Entitäten, den aktuellen Preis, Hoch- und Niedertarif, das Tariffenster und die lokale Uhrzeit vergleichen. |
 | **Lasten** | Schaltbare Lasten und [PV-Verbraucher mit oder ohne Kontakt](#pv-überschuss-mit-ziel-soc-verteilen) anlegen. Leistungsstufen, Stromgrenzen und Mindestzeiten festlegen. |
 | **Messungen** | Sensoren für Energie, Leistung und weitere Messgrössen zuordnen, benennen und gruppieren. |
 | **PV-Prognosen** | Swiss Solar Forecast, Forecast.Solar oder einzelne Prognosesensoren zuordnen und kombinieren. |
@@ -93,7 +93,7 @@ Bleibt der Fehler bestehen, vergleiche die Ansicht in der Home-Assistant-App mit
 
 Mehrere Einträge können dieselben Sensoren lesen. Ein schreibender Ausgang darf jeweils nur einem aktiven Eintrag gehören. Open HEMS prüft diese Zuordnung beim Import, Speichern und Starten. Bei einem Konflikt startet der zweite Eintrag nicht. Deaktiviere die bisherige Steuerung oder entlade den bisherigen Eintrag, bevor du die andere Installation neu lädst.
 
-Die Neukonfiguration in Home Assistant prüft benötigte Messungen genauso wie das Panel. Wenn du den Ladezustand entfernen willst, deaktiviere zuerst den Batteriezyklus. Vor dem Entfernen der Netzleistung kannst du die Kostenerfassung auf separate Energiezähler umstellen. Prüfe auch die PV-Überschussfreigabe.
+Die Neukonfiguration in Home Assistant prüft benötigte Messungen genauso wie das Panel. Wenn du den Ladezustand entfernen willst, deaktiviere zuerst die davon abhängigen Batterieregeln. Vor dem Entfernen der Netzleistung kannst du die Kostenerfassung auf separate Energiezähler umstellen. Prüfe auch die PV-Überschussfreigabe.
 
 ## Prioritäten und Vorschau
 
@@ -105,11 +105,9 @@ Eine **Eingangsfreigabe** gibt die gewünschte Stellung eines Eingangs vor. Ein 
 
 ### Eingangsfreigaben für die Batterie
 
-Ziehe eine Eingangsfreigabe **über den Batteriezyklus nach Ladezustand**, wenn die Batterie auf diesen Eingang warten soll. Alle dort aktivierten Freigaben müssen erfüllt sein. Fehlt eine davon, fordert Open HEMS **Halten** an und pausiert die PV-Verteilung. Auch eine höher platzierte Betriebsartregel kann diese Sperre bei aktivem Zyklus nicht aufheben. Eine Freigabe **unter dem Zyklus** lässt den Zyklus und die PV-Verteilung weiterlaufen. Für einzelne Entladeprofile gilt die Position der jeweiligen Profilregel.
+Ziehe eine Eingangsfreigabe über die Regeln, die darauf warten sollen. Bei gleichem Rang gewinnt die Freigabe. Eine fehlende Freigabe für die gewählte Betriebsart oder eine benötigte Grenze führt zu **Halten**. Eine gesperrte Überschussverteilung stoppt die zugeordneten Lasten. Ziehe die Freigabe über alle Batterieregeln, um die gesamte Steuerung davon abhängig zu machen.
 
-Die **Fronius Netzladefreigabe** bleibt unter **Batterie → Fronius-Anbindung** zugeordnet. Vor der PV-Ladefreigabe schaltet Open HEMS «Netzladen erlauben» aus und wartet auf die Rückmeldung. Diese Prüfung gilt unabhängig von der Reihenfolge.
-
-Beim Update und beim Import älterer Sicherungen übernimmt Open HEMS die bisherige Zahlengrenze eines aktiven Zyklus in die Reihenfolge. Bei gleichem Rang steht die Freigabe über dem Zyklus. Bisher untergeordnete Betriebsartregeln bleiben untergeordnet. Falls sich alte Sperren und die Reihenfolge der Betriebsartregeln widersprechen, bleibt die strengere Sperre erhalten. Prüfe in diesem Fall die Reihenfolge und die **Regelvorschau**.
+Die **Fronius Netzladefreigabe** bleibt unter **Batterie → Fronius-Anbindung** zugeordnet. Vor **Automatik** und **Nur Laden** schaltet Open HEMS die Netzladefreigabe aus und wartet auf die Rückmeldung. Eine Regel kann diese Prüfung nicht aufheben.
 
 ### Grundlast und Restlaufzeit als Bedingung
 
@@ -156,65 +154,63 @@ Wenn mehrere Geräteabläufe dieselbe Entität oder dasselbe in Home Assistant r
 
 ## Batterieregeln und Entladeprofile
 
-Starte Home Assistant nach einem Update der Integration vollständig neu und öffne danach Open HEMS erneut. So lädt Home Assistant auch die neue Unterstützung für Batterieregeln im Hintergrund.
+Starte Home Assistant nach dem Update vollständig neu und öffne Open HEMS erneut. Beim ersten Start und beim Import älterer Sicherungen zerlegt Open HEMS den bisherigen Batteriezyklus. Die eingestellten Grenzen, Tarifstufen, PV-Schwellen und Lasten erscheinen als einzelne Regeln an der bisherigen Position. Bestehende Regelkennungen und die Zuordnung der Entitäten bleiben erhalten. Ein deaktivierter Zyklus erzeugt keine aktiven Regeln. Prüfe nach der Übernahme die Reihenfolge und **Regelvorschau**. Die Entladegrenze gilt jetzt auch bei einer vorrangigen Prognoseregel.
 
-1. Lege unter **Batterie → Entladeprofile** ein Profil an, zum Beispiel **Grundverbrauch** mit **300 W**. Wähle **«Batterie» speichern**, bevor du zu **Regeln** wechselst. Fehlt der Name oder ist die maximale Entladeleistung ungültig, nennt die Meldung die Profilnummer und die Ansicht springt zum Eingabefeld.
-2. Füge unter **Regeln → Regel hinzufügen** eine Regel vom Typ **Batterie-Entladeprofil** hinzu und wähle das Profil aus. **Von 22:00 bis 06:00** läuft über Mitternacht. Optional kannst du weitere Bedingungen hinzufügen, etwa ob die Wärmepumpe läuft. Das oberste passende Entladeprofil gewinnt.
-3. Der **Batteriezyklus nach Ladezustand** erscheint beim Aktivieren standardmässig ganz oben. Ziehe benötigte [Eingangsfreigaben](#eingangsfreigaben-für-die-batterie) und **Batterie-Betriebsart**-Regeln, die bei erfüllten Bedingungen übernehmen sollen, darüber. Auch während dieser Zeit merkt sich der Zyklus die zuletzt erreichte Ladezustandsgrenze. Nur die gewinnende Betriebsartregel steuert den Ausgang. Nach ihrer Freigabe setzt Open HEMS den Zyklus in der gespeicherten Phase fort. Fehlende Messwerte ändern die Phase nicht. Wenn der Zyklus deaktiviert ist und keine Betriebsartregel greift, gibt Open HEMS die Steuerung bei erfüllten Freigaben an die Fronius-Automatik zurück.
+Wähle unter **Regeln → Regel hinzufügen** die gewünschte Aktion. Jede Karte hat einen eigenen Namen, Aktivierung, Zeitfenster und Bedingungen. Ein Zeitfenster von 22:00 bis 06:00 läuft über Mitternacht. Ziehe die Karte an die gewünschte Stelle oder verwende die Pfeile. Mit **Regel duplizieren** erhältst du eine deaktivierte Kopie mit eigenen Bedingungen. Speichere mit **«Regeln» speichern**.
 
-Mit **Automatik** übernimmt Fronius die Wahl zwischen Laden und Entladen. Wähle **Nur Entladen**, wenn die Regel ausschliesslich die Entladung erlauben soll.
+Pro Funktion gilt die oberste passende Regel. So können eine Betriebsart, eine Reserve und zwei Watt-Limits gleichzeitig wirken. Auf den Karten und in der Vorschau steht, welche Regel Vorrang hat. Die Vorschau zeigt die daraus resultierende Betriebsart und sendet keine Befehle. Unter **Systemübersicht → Aktive Regeln** siehst du die aktuelle Auswahl. **Batterie** in der Systemübersicht zeigt die Rückmeldungen.
 
-Unter **Systemübersicht → Aktive Regeln** siehst du die gerade ausgewählte Betriebsart-Regel und gegebenenfalls die Entladeregel. Die Rückmeldung des Fronius steht unter **Batterie** in der Kategorienliste.
+| Aktion | Wirkung |
+| --- | --- |
+| Batterie-Betriebsart | Automatik, Nur Laden, Nur Entladen oder Halten wählen. |
+| Batterie-Entladegrenze | An und unter der Grenze die Entladung sperren. Eine höhere Betriebsartregel kann die Reserve nicht aufheben. Zwei Reserven konkurrieren über ihre Reihenfolge. |
+| Batterie-Ladegrenze | Das Ziel setzt den Umschaltpunkt. Wähle, ob die Betriebsartregeln gelten oder die Ladegrenze selbst eine Betriebsart anfordert. Bei zwei Anforderungen an die Betriebsart gewinnt die höher platzierte Regel. |
+| PV-Ladefreigabe | PV-Leistung und/oder Überschuss mit Stabilitätszeit prüfen. Wahlweise nur in der Ladephase. |
+| Batterie-Ladeleistung | Die erlaubte Ladeleistung in Watt begrenzen. |
+| Batterie-Entladeleistung | Die erlaubte Entladeleistung in Watt begrenzen. |
+| Batterie-Entladeprofil | Bei **Nur Entladen** das unter **Batterie** hinterlegte Profil verwenden. Bei gleichzeitiger Entladeleistungsregel gewinnt die höher platzierte Vorgabe. |
+| PV-Ladepriorität | Den PV-Überschuss bis zum Ladeziel zuerst der Batterie anbieten. Ohne aktives Ziel bleibt der Vorrang bestehen. |
+| PV-Überschussverteilung | Aus den ausgewählten PV-Verbrauchern unter **Lasten** einen geeigneten Verbraucher bestimmen. |
 
-Das Entladeprofil wirkt bei **Nur Entladen**. Beim Laden oder Halten bleibt die Entladung gesperrt. Nach Ende des Profils gilt wieder die normale Entladeleistung des Wechselrichters. Die Systemübersicht zeigt die Regel, den angeforderten Wert und das bestätigte Limit. Der bestätigte Wert kann wegen der Auflösung des Fronius kleiner ausfallen.
+### Leistung begrenzen
 
-Open HEMS findet **Max. Entladeleistung (W)** und die zugehörige Modbus-Rückmeldung anhand der ausgewählten Betriebsart derselben Batterie in der Fronius-Modbus-Integration. Beide Entitäten müssen verfügbar sein. Bei fehlender Rückmeldung zum Entladeprofil fordert Open HEMS **Halten** an.
+Trage unter **Batterie → Entladeprofile** zum Beispiel «Grundverbrauch» mit 300 W ein und speichere vor dem Wechsel zu **Regeln**. Ein Entladeprofil allein übernimmt den Wechselrichter nicht. Die direkten Watt-Limits wirken auch in **Automatik**. Sie begrenzen die Leistung in einer bereits erlaubten Richtung. Der Hausverbrauch und das PV-Angebot bestimmen die tatsächliche Leistung.
+
+Open HEMS ermittelt die Watt-Entitäten und die Modbus-Rückmeldung derselben Batterie über die Fronius-Modbus-Integration. Beim Wechsel der Limits kann die Batterie kurz halten, bis die Einstellungen bestätigt sind. Die bestätigte Leistung kann wegen der Geräteschrittweite etwas niedriger ausfallen. Fehlen die erforderlichen Rückmeldungen oder überschreitet die Vorgabe den Gerätebereich, fordert der Regler **Halten** an. Die maximale Ladeleistung unter **Batteriedaten für die PV-Planung** dient nur der Prognose.
 
 ## Batterie mit PV laden und für den Hausverbrauch entladen
 
-1. Wähle unter **Messungen** den Batterie-Ladezustand. Wenn du PV-Schwellen verwenden möchtest, wähle auch die PV-Leistung. Für die Überschussschwelle brauchst du die Netzleistung und die vorzeichenbehaftete Batterieleistung. Prüfe die beiden Vorzeicheneinstellungen.
-2. Wähle unter **Batterie** die Fronius-Entitäten **Betriebsart** und **Netzladen erlauben (Modbus)**. Der Betriebsart-Selektor muss Halten, nur Laden und nur Entladen anbieten. Wähle **«Batterie» speichern**.
-3. Öffne **Regeln → Batteriezyklus nach Ladezustand** oder wähle unter Batterie **Zum Batteriezyklus**. Auch ein deaktivierter Zyklus bleibt in der Liste sichtbar. Wähle **PV-Batteriesteuerung aktiv**, setze die Grenzen und die gewünschte PV-Freigabe. Prüfe die Regelvorschau und wähle **«Regeln» speichern**.
+1. Ordne unter **Messungen** den Batterie-Ladezustand zu. PV-Schwellen benötigen die PV-Leistung. Für die Überschussschwelle und die Verteilung braucht es ausserdem die Netzleistung und die Batterieleistung mit den passenden Vorzeichen.
+2. Wähle unter **Batterie** die Fronius-Entitäten **Betriebsart** und **Netzladen erlauben (Modbus)**. Speichere die Zuordnung.
+3. Lege unter **Regeln** eine **Batterie-Entladegrenze** und eine **Batterie-Ladegrenze** an. Für einen wiederkehrenden Zyklus wählst du beispielsweise bei 30 % die Entladegrenze und bei 50 % das Ziel. Mit **Nur Laden** bis zum Ziel und **Nur Entladen** danach wechselt die Richtung erst wieder bei 30 %. Mit **Automatik** nach dem Ziel ist weiteres PV-Laden möglich. Ohne aktive Entladegrenze beginnt unterhalb des Ziels wieder die Ladephase.
+4. Ergänze bei Bedarf eine **PV-Ladefreigabe**. Eine Schwelle von 300 W Überschuss und 1’000 W PV-Leistung mit UND muss bei einer Stabilitätszeit von 30 Sekunden so lange durchgehend erfüllt sein. ODER verlangt nur eine der beiden Schwellen. Ohne zusätzliche Freigabe bestimmt der Wechselrichter den Ladestart aus PV.
 
-| Einstellung | Bedeutung | Beispiel |
-| --- | --- | --- |
-| **Laden bis (%)** | Bei dieser oberen Grenze wechselt Open HEMS in die gewählte Betriebsart. | 80 % |
-| **Betriebsart nach der Ladegrenze** | **Automatik**, **Halten**, **Nur Laden** oder **Nur Entladen**. Bei neuen Einrichtungen ist Automatik vorausgewählt, sofern der Betriebsart-Selektor sie anbietet. Bei bestehenden Einrichtungen ohne gesetzte Auswahl gilt weiterhin Nur Entladen. | Automatik |
-| **Neuer Ladezyklus bei (%)** | Bei dieser unteren Grenze wechselt die Batterie in die Ladephase. Wähle einen bei deinem Fronius erreichbaren Wert auf oder über der eingestellten Mindest- und Notstromreserve. | 45 % |
-| **Zusätzliche PV-Freigabe** | **Ohne zusätzliche Freigabe** überlässt dem Fronius den Ladestart aus verfügbarer PV-Energie. **Nach PV-Schwellen** prüft die eingetragenen Wattwerte und die Stabilitätszeit. | Ohne zusätzliche Freigabe |
-| **Mindest-PV-Überschuss (W)** | Geschätzter Überschuss nach Hausverbrauch. Die laufende Batterieladung wird zurückgerechnet. Batterieeinspeisung zählt nicht als PV-Überschuss. | 300 W |
-| **Mindest-PV-Leistung (W)** | Aktuelle gesamte PV-Produktion. | 1’000 W |
-| **Schwellen verknüpfen** | **UND** verlangt beide eingetragenen Schwellen. **ODER** erlaubt Laden, sobald eine der eingetragenen Schwellen erfüllt ist. Du kannst eines der Felder leer lassen. | UND |
-| **PV-Freigabe stabil für (s)** | So lange muss die PV-Bedingung vor dem Start oder Wiederanlauf durchgehend erfüllt sein. | 30 s |
+Für die Überschussschwelle berücksichtigt Open HEMS die laufende Batterieladung und zieht Batterieeinspeisung ab. Bei einer unerfüllten Schwelle bleibt in Automatik oberhalb der Reserve die Entladung möglich, sofern die Messwerte gültig sind. Die Leistungswerte für PV-Schwellen benötigen eine Aktualisierung alle 30 Sekunden, der Ladezustand alle 120 Sekunden. Ein fehlender benötigter SOC oder widersprüchliche aktive Grenzen führen zu **Halten**. Nach einem Neustart übernimmt Open HEMS die zuletzt gespeicherte Phase für dieselbe Betriebsart-Entität und dasselbe Ladeziel.
 
-Ohne PV-Verteilung gilt folgende Vereinfachung. Wenn du nur die PV-Freigabe oder die Betriebsart nach der Ladegrenze änderst, übernimmt Open HEMS die Einstellungen direkt. Eine laufende Ladung bleibt freigegeben, solange sie die neuen Bedingungen erfüllt. Bei **Nach PV-Schwellen** gilt nach einer Pause die eingestellte Stabilitätszeit. Die eingetragenen Schwellen bleiben beim Wechsel zur anderen Option gespeichert.
-
-In der Ladephase sperrt Open HEMS die Entladung und bestätigt vor der Ladefreigabe, dass die Modbus-Netzladefreigabe ausgeschaltet ist. Der Fronius regelt die tatsächliche Ladeleistung. Fällt eine konfigurierte PV-Freigabe weg, pausiert die Batterie bis zur erneuten Freigabe. Nach Erreichen der oberen Grenze gilt die gewählte Betriebsart. Mit **Automatik** entscheidet Fronius über Laden und Entladen, während Open HEMS die Netzladefreigabe ausgeschaltet hält. Die obere Grenze ist in diesem Modus ein Umschaltpunkt. Fronius kann mit verfügbarem PV-Strom darüber hinaus laden. Die zusätzlichen PV-Schwellen gelten für die Ladephase. **Halten** und **Nur Laden** können den nächsten Zyklus verzögern, weil die Entladung gesperrt bleibt. Sobald die Batterie die untere SoC-Grenze erreicht, beginnt der nächste Ladezyklus. Die Leistungswerte für konfigurierte PV-Schwellen müssen alle 30 Sekunden gemeldet werden, der Ladezustand alle 120 Sekunden. Nach einem Neustart wird die zuletzt gespeicherte Phase für dieselbe Betriebsart-Entität übernommen. Bei der ersten Einrichtung zwischen den beiden Grenzen beginnt Open HEMS mit der Ladephase.
-
-In der **Systemübersicht → Batterie** stehen die Phase, der Grund für die Ladefreigabe oder Sperre und die Rückmeldung zu den Fronius-Befehlen. Eine Sperre kann beispielsweise durch fehlende Phasenstrommessungen, zu wenig PV-Überschuss oder die noch aktive Netzladefreigabe ausgelöst werden. Unter **Ausgänge** kannst du die Fronius-Entitäten einer Gerätegruppe zuordnen. Solange Open HEMS die Batterie per Zyklus oder Betriebsartregel steuert, hat diese Steuerung Vorrang vor konkurrierenden Geräteabläufen, auch vor der Tarif-Ladevorlage. Für einen manuellen Test am Fronius deaktiviere zuerst den Batteriezyklus und die Betriebsartregeln. Beim Deaktivieren fordert Open HEMS einmal **Halten** an. Wähle danach am Fronius **Automatik**, wenn der Wechselrichter die Batterie wieder selbst regeln soll.
+Für einen manuellen Test deaktiviere zuerst die Batterieregeln und speichere. Die Steuerung fordert beim Beenden im Netzbetrieb **Halten** an. Wähle am Wechselrichter anschliessend die gewünschte Betriebsart. Während der Steuerung haben die Batterieregeln Vorrang vor konkurrierenden Geräteabläufen.
 
 ## PV-Strom für den Hochtarif reservieren
 
-Aktiviere den Batteriezyklus unter **Regeln** und wähle unter **Stromtarife** einen [VSE- oder Wochentarif mit zwei Preisstufen](STROMTARIFE.md#hoch--und-niedertarif-als-regel-verwenden). Öffne **Regeln → Batteriezyklus nach Ladezustand → Kostenoptimierung** und aktiviere **Tarifabhängige Batteriesteuerung**. Prüfe die Regelvorschau und speichere die Änderungen.
+Wähle unter **Stromtarife** einen [VSE- oder Wochentarif mit zwei Preisstufen](STROMTARIFE.md#hoch--und-niedertarif-als-regel-verwenden). **HT- und NT-Regeln anlegen** erstellt zwei getrennte, zunächst deaktivierte Betriebsartregeln. Bearbeite sie einzeln, aktiviere die gewünschten Regeln und prüfe die Vorschau.
 
-| Tarifstufe | Vorauswahl | Wirkung |
+| Reihenfolge im Beispiel | Bedingung | Ergebnis |
 | --- | --- | --- |
-| Hochtarif (HT) | Automatik | Fronius darf PV-Überschuss speichern und den Hausverbrauch bis zur unteren SOC-Grenze aus der Batterie decken. |
-| Niedertarif (NT) | Nur Laden | PV-Überschuss darf die Batterie laden. Fehlende Energie für das Haus kommt aus dem Netz. Die Batterie darf auch nach Erreichen des Ziel-SOC nicht entladen. |
+| 1. Reserve | SOC ≤ 30 % | Entladen gesperrt |
+| 2. Prognose-Ausnahme | NT UND PV-Prognose morgen > 15 kWh | Automatik oberhalb der Reserve |
+| 3. Niedertarif | NT | Nur Laden aus PV |
+| 4. Hochtarif | HT | Automatik für den Eigenverbrauch |
+| 5. Ladegrenze | Ziel 50 % | In beiden Feldern **Betriebsartregeln folgen** wählen |
+| 6. PV-Ladepriorität | Ladephase | Batterie gegenüber zusätzlichen PV-Verbrauchern bevorzugen |
 
-Die Wahl gilt ab dem Tarifwechsel, auch zwischen den SOC-Grenzen. Bei 60 % SOC, einer unteren Grenze von 40 % und einem Ziel von 80 % darf die Batterie im HT bereits den Haushalt versorgen. Die Ladephase bestimmt weiterhin den Vorrang der Batterie bei der PV-Verteilung. In dieser Phase gelten zusätzliche PV-Schwellen für die Ladung. Solange sie bei gültigen Messwerten nicht erfüllt sind, erlaubt **Automatik** oberhalb der unteren Grenze nur die Entladung.
-
-Bei unbekannter Tarifstufe sperrt der Zyklus die Entladung. Er erlaubt PV-Laden nur, wenn beide Betriebsarten es zulassen. Andernfalls gilt **Halten**. Die Tarifsteuerung fordert keine Netzladung an. **Regelvorschau** und **Systemübersicht → Aktive Regeln** zeigen Tarifstufe und Betriebsart. Die Tarifsteuerung ist anfangs ausgeschaltet. Wenn du sie ausschaltest, gilt wieder die bisherige **Betriebsart nach der Ladegrenze**.
+Die Tarifstufe passt sich dem ausgewählten Tarifplan an. Bei fehlender Tarifstufe und ohne andere passende Betriebsart bleibt die Entladung gesperrt. Kann jede konfigurierte Tarifregel laden, bleibt PV-Ladung möglich. Andernfalls gilt **Halten**.
 
 ### Ausnahme über die Regelpriorität
 
-Lege bei Bedarf eine **Batterie-Betriebsart** mit **Automatik** an. Kombiniere zum Beispiel **Tarifstufe = Niedertarif** und **PV-Prognose morgen > 15 kWh** über **AND**. Wähle für die Prognose die passende Entität. Ziehe die Regel über den Batteriezyklus und aktiviere sie.
-
-Solange die Ausnahme greift, steuert Fronius die Batterie mit seiner eigenen Mindestreserve. Soll auch die Ausnahme eine höhere SOC-Grenze einhalten, ergänze diese als Bedingung. Open HEMS verfolgt die SOC-Phase weiter und prüft bei aktivem Zyklus auch in **Automatik** die ausgeschaltete Netzladefreigabe. Die PV-Verteilung bleibt nach Bestätigung der Betriebsart verfügbar. Bei ausbleibender oder veralteter Prognose greift wieder die nächste passende Regel.
+Erstelle eine **Batterie-Betriebsart** mit **Automatik** und verknüpfe Niedertarif und die gewählte Prognose-Entität mit UND. Verschiebe die Ausnahme über die NT-Regel. Bei 42 % SOC und guter Prognose darf die Batterie den Haushalt versorgen. Bei fehlender oder zu niedriger Prognose greift wieder die NT-Regel. Bei 30 % SOC sperrt die Reserve die Entladung auch bei guter Prognose. Der Beispielwert von 15 kWh wird beim Update nicht automatisch eingetragen.
 
 ## PV-Überschuss mit Ziel-SOC verteilen
 
-Unter **Lasten → PV-Verbraucher hinzufügen** hinterlegst du Mindestleistung, Maximalleistung und Schrittweite einmal je Gerät. Unter **Regeln → Batteriezyklus nach Ladezustand → PV-Verteilung** wählst du die Geräte aus. Die Regel speichert ihre Kennungen und die optionale Priorität. Änderungen an den Leistungswerten gelten damit auch in der Regel. Die Zuordnung bleibt beim Umbenennen erhalten.
+Unter **Lasten → PV-Verbraucher hinzufügen** hinterlegst du Mindestleistung, Maximalleistung und Schrittweite einmal je Gerät. Unter **Regeln → PV-Überschussverteilung** wählst du die Geräte aus. Die Regel speichert ihre Kennungen und die optionale Priorität. Änderungen an den Leistungswerten gelten damit auch in der Regel. Die Zuordnung bleibt beim Umbenennen erhalten.
 
 ### Lasten einrichten
 
@@ -233,9 +229,9 @@ Ein Zahlenwert genügt ohne Freigabeschalter, wenn das Gerät damit auch stoppen
 ### Batterie und Regel einrichten
 
 1. Ordne unter **Messungen** PV-Leistung, Netzleistung, Batterieleistung und SOC mit korrekten Vorzeichen zu. Unter **PV-Prognosen** kannst du mehrere Dachflächen kombinieren.
-2. Ordne unter **Batterie** die Betriebsart und die Netzladefreigabe zu und speichere. Aktiviere unter **Regeln** den Batteriezyklus. Wähle nach der Ladegrenze **Automatik** oder aktiviere die Tarifsteuerung im Batteriezyklus. Für direktes Laden aus PV eignet sich **Ohne zusätzliche Freigabe**.
-3. Aktiviere unter **Regeln → Batteriezyklus nach Ladezustand** die PV-Verteilung. Für das Ladeziel und die untere Grenze gelten die Werte im Abschnitt **Ladezustand** derselben Regel. Beispielsweise beginnt bei 78 % ein neuer Ladezyklus bis 80 %.
-4. Gib nutzbare Batteriekapazität, maximale Ladeleistung, Ladewirkungsgrad und eine Zielzeit oder Sonnenuntergang an. Die Prognosereserve reduziert die erwartete künftige Erzeugung. Die Leistungsreserve in W bleibt bei der Auswahl der Stufen frei.
+2. Ordne unter **Batterie** Betriebsart und Netzladefreigabe zu und speichere. Für die optimierte Planung hinterlege dort auch nutzbare Kapazität und maximale Ladeleistung.
+3. Aktiviere die gewünschten Regeln für Lade- und Entladegrenze. Beispielsweise beginnt bei 78 % eine neue Ladephase bis 80 %.
+4. Wähle in der **PV-Ladepriorität** Strategie und Planungsdaten. Die Prognosereserve reduziert die erwartete künftige Erzeugung. Lege eine **PV-Überschussverteilung** an. Ihre Leistungsreserve in W bleibt bei der Auswahl der Stufen frei.
 5. Wähle mindestens eine Last. Prüfe die schreibgeschützte Regelvorschau. Erst mit **Steuerung durch PV-Regel erlauben** an der jeweiligen Last und der gespeicherten Zuordnung übernimmt Open HEMS deren Ausgänge. Beim Speichern kann der Regler direkt Befehle senden.
 
 **Batterie schnellstmöglich laden** lässt Fronius mit dem verfügbaren PV-Überschuss laden. Bis zum Ziel nutzt eine Last nur die verbleibende Einspeisung, z. B. an der Ladeleistungsgrenze. Bei 15,79 kWh nutzbarer Kapazität, 44 % SOC, Ziel 80 % und 95 % Wirkungsgrad fehlen rund 5,98 kWh. Ab 11 Uhr mit 2 kW Überschuss ist das Ziel gegen 14 Uhr erreichbar. Danach kann eine Last mit 750-W-Stufen bei 50 W Reserve 1’500 W nutzen. Bei 500 W bleibt sie aus.
@@ -250,7 +246,7 @@ Die Leistungsbilanz zählt den gemessenen Verbrauch der laufenden Last einmal zu
 
 Für **ASKOHEAT+** kannst du eine vorhandene Home-Assistant-Zahlenentität für [Load Feedin, Register 202](https://www.download.askoma.com/askofamily_plus/modbus/askoheat-modbus.html) verwenden. Aktiviere den passenden Gerätemodus und vermeide weitere Schreiber auf dem Messwert. Die Integration öffnet selbst keine Modbus-Verbindung. Änderungen überträgt sie im Regelzyklus von rund fünf Sekunden, unveränderte aktive Einspeisewerte spätestens nach rund 30 Sekunden. Beim Stoppen meldet sie einen positiven Bezug in Höhe der aufgerundeten Maximalleistung und schaltet einen zugewiesenen Freigabeschalter aus. Prüfe am Gerät, dass Heizung und eigene Abschaltung bei Kommunikationsausfall wie vorgesehen funktionieren.
 
-Die Regel benötigt aktuelle Leistungs- und Phasenmessungen innerhalb von 15 Sekunden. PV-, Netz-, Batterie- und laufende Geräteleistung dürfen höchstens fünf Sekunden auseinanderliegen. Netzbezug oder Batterieentladung über der Leistungsreserve, fehlende Messwerte, Überlast und gesperrte Eingänge stoppen die PV-Freigabe. Im Zyklus erlauben **Automatik** und **Nur Laden** die Verteilung. Bei einer vorrangigen Betriebsartregel erlaubt nur **Automatik** die Verteilung. Bei aktivem Inselschutz pausiert sie auch bei unklarer Versorgung. Der Regler kann bei einer unterbrochenen Verbindung keine physische Abschaltung garantieren. **Systemübersicht → Batterie** zeigt die letzte Entscheidung und **Geräte und Messungen** die Rückmeldung der Ausgänge.
+Die Regel benötigt aktuelle Leistungs- und Phasenmessungen innerhalb von 15 Sekunden. PV-, Netz-, Batterie- und laufende Geräteleistung dürfen höchstens fünf Sekunden auseinanderliegen. Netzbezug oder Batterieentladung über der Leistungsreserve, fehlende Messwerte, Überlast und gesperrte Eingänge stoppen die PV-Freigabe. Die bestätigten Betriebsarten **Automatik** und **Nur Laden** erlauben die Verteilung. Bei aktivem Inselschutz pausiert sie auch bei unklarer Versorgung. Der Regler kann bei einer unterbrochenen Verbindung keine physische Abschaltung garantieren. **Systemübersicht → Batterie** zeigt die letzte Entscheidung und **Geräte und Messungen** die Rückmeldung der Ausgänge.
 
 ## Laststeuerung je Aussenleiter einrichten
 

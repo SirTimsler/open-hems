@@ -31,7 +31,7 @@
     },
     "error": {
       "workspace": "Check grid and backup measurements in Open HEMS → Configuration.",
-      "battery_soc": "The active battery cycle requires a state of charge sensor.",
+      "battery_soc": "Active battery rules require a state of charge sensor.",
       "battery_power": "Solar control requires PV power. Both the surplus threshold and PV load allocation also require grid and battery power.",
       "cost_grid": "Active energy cost tracking requires grid power.",
       "duplicate_pv_source": "Each PV entity can only be selected once.",
@@ -45,7 +45,7 @@
     "step": {
       "init": {
         "title": "Configure Open HEMS",
-        "description": "Open [Open HEMS in the sidebar](/open-hems) and select Configuration. Save your changes in each tab before switching tabs. Configure the Fronius connection and runtime estimate under Battery. Under Rules, configure the battery cycle and use baseload as a condition. Place required input permissions above the cycle. You can edit the existing settings here.",
+        "description": "Open [Open HEMS in the sidebar](/open-hems) and select Configuration. Save your changes in each tab before switching tabs. Configure the Fronius connection and runtime estimate under Battery. Under Rules, prioritize individual battery functions and use baseload as a condition. Place required input permissions above the affected rules. You can edit the existing settings here.",
         "sections": {
           "grid_limits": {
             "name": "Grid connection and load shedding",

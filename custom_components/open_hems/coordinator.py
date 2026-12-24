@@ -56,7 +56,7 @@ class OpenHemsCoordinator(
         self.load = LoadController(hass, entry)
         self.baseload = BaseLoad(self.load.supply.cfg)
         self.runtime_config = dict(self.load.supply.cfg)
-        dispatch = self.load.workspace.get("battery_cycle", {}).get("dispatch", {})
+        dispatch = self.load.workspace.get("battery_cycle", {})
         if dispatch.get("capacity_kwh"):
             self.runtime_config.setdefault("capacity_kwh", dispatch["capacity_kwh"])
         self.pv_method = "none"

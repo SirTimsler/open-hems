@@ -19,7 +19,7 @@ from .const import (
 )
 from .energy_costs import costs_grid_source
 from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX, WALLBOX_RULE_TARGET
-from .workspace import WORKSPACE, validate_battery_sources
+from .workspace import WORKSPACE, validate_battery_sources, validate_rule_sources
 
 FULL_BACKUP = 1
 PORTABLE_BACKUP = 2
@@ -269,6 +269,20 @@ def _omit_dependencies(configuration: dict) -> list[dict]:
     except vol.Invalid:
         cycle["enabled"] = False
         omit("battery_cycle")
+
+    for rule in list(workspace.get("battery_rules", ())):
+        if rule["action"] == "dispatch":
+            rule["loads"] = [ref for ref in rule["loads"] if ref["load"] in targets]
+            if not rule["loads"]:
+                workspace["battery_rules"].remove(rule)
+                omit("battery_rules", rule["name"])
+    try:
+        validate_rule_sources(workspace.get("battery_rules", ()), data)
+    except vol.Invalid:
+        # Losing a reserve or gate must not accidentally enable the other modes.
+        for rule in workspace["battery_rules"]:
+            rule["enabled"] = False
+        omit("battery_rules")
 
     costs = workspace.get("energy_costs", {})
     if (

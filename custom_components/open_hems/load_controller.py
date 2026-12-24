@@ -16,12 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
-from .battery_cycle import BatteryCycle
-from .battery_rules import (
-    battery_cycle_block,
-    has_battery_mode_rule,
-    plan_battery_rules,
-)
+from .battery_cycle import BatteryCycle, battery_outputs
 from .const import DOMAIN
 from .device_rules import DeviceRules, device_targets, plan_device_rules
 from .island import Supply
@@ -53,7 +48,6 @@ from .vse_tariffs import ZONE
 from .workspace import (
     WORKSPACE,
     Decision,
-    battery_cycle_priority,
     blocked_priority,
     blocking_permissions,
     decide,
@@ -643,9 +637,7 @@ class LoadController:
                         grid_block=grid_block,
                         reserved=device_targets(self.hass, self.battery_cycle.outputs),
                     )
-                await self.pv_dispatch.update(
-                    decision_time, device_block_priority, grid_block
-                )
+                await self.pv_dispatch.update(decision_time, grid_block)
 
             if self.hass.is_running:
                 self.notifications.rules(now)
@@ -678,14 +670,13 @@ class LoadController:
             self._device_grid_block(amps, self.phases, self.fuse),
         )
 
-    async def async_apply_battery_cycle_config(self, config: dict) -> bool:
+    async def async_apply_battery_rules(self, rules: list[dict]) -> bool:
         """Re-evaluate cycle settings without restarting the battery cycle."""
         async with self._lock:
             if self._closed or not self.hass.is_running:
                 return False
-            self.workspace["battery_cycle"] = config
+            self.workspace["battery_rules"] = rules
             if self.supply.paused:
-                self.battery_cycle.config = config
                 return True
             now = dt_util.utcnow()
             priority, grid_block = self._battery_and_rule_guards(now)
@@ -693,7 +684,7 @@ class LoadController:
                 now,
                 block_priority=priority,
                 grid_block=grid_block,
-                cycle_config=config,
+                reconfigured=True,
                 price=self.current_price,
                 window=self.current_window,
             )
@@ -851,87 +842,63 @@ class LoadController:
             )
         cycle = config.get("battery_cycle", {})
         grid_block = self._device_grid_block(amps, amps, grid["fuse_a"])
-        diagnostics = {}
-        battery_plan = list(
-            plan_battery_rules(
-                self.hass,
-                config,
-                now,
-                price=price,
-                window=window,
-                block_priority=block_priority,
-                grid_block=grid_block,
-                diagnostics=diagnostics,
-            )
+        inputs = core if core is not None else self._entry.data
+        battery = self.battery_cycle.evaluate(
+            config,
+            inputs,
+            now,
+            price=price,
+            window=window,
+            block_priority=block_priority,
+            grid_block=grid_block,
         )
-        if cycle.get("enabled"):
-            mode_rule = next(
-                (
-                    rule
-                    for rule, reason in battery_plan
-                    if rule["action"] == "mode" and reason is None
-                ),
-                None,
-            )
-            inputs = core if core is not None else self._entry.data
-            block = battery_cycle_block(cycle, block_priority, grid_block)
-            if self.supply.paused:
-                block = "island_paused"
-            target = (
-                mode_rule["target"]
-                if mode_rule
-                else self.battery_cycle.preview_mode(config, inputs, now)
-            )
-            plan.append(
-                {
-                    "name": "Batteriezyklus nach Ladezustand",
-                    "action": "blocked" if mode_rule or block else "battery_cycle",
-                    "reason": block
-                    or (
-                        "battery_rule_priority"
-                        if mode_rule
-                        else "battery_cycle_selected"
-                    ),
-                    "priority": battery_cycle_priority(cycle),
-                    "overridden_by": mode_rule["name"] if mode_rule else None,
-                }
-            )
-            if cycle.get("tariff_modes") and not block and not mode_rule:
-                plan[-1]["tariff_level"] = config["current_tariff_level"] or "unknown"
-                plan[-1]["battery_target"] = target
-            if cycle.get("dispatch"):
+        overridden = battery.overridden
+        profiles = {p["id"]: p for p in cycle.get("discharge_profiles", ())}
+        for rule in sorted(
+            config.get("battery_rules", ()), key=lambda r: -r["priority"]
+        ):
+            key = rule["id"]
+            action = rule["action"]
+            reason = battery.reasons[key] or battery.block
+            target = rule.get("target")
+            watts = rule.get("watts")
+            if action == "profile":
+                profile = profiles[target]
+                target, watts = profile["name"], profile["watts"]
+            if action in ("reserve", "charge_limit"):
+                target = f"{rule.get('upper_soc', rule.get('lower_soc')):g} %"
+            if action in ("charge_power", "discharge_power"):
+                target = f"{watts:g} W"
+                watts = None
+            item = {
+                "id": key,
+                "name": rule["name"],
+                "action": "blocked" if reason else f"battery_{action}",
+                "reason": reason or "device_rule_matches",
+                "priority": rule["priority"],
+                "battery_target": target,
+                "battery_watts": watts,
+                "effective_mode": battery.mode if not reason else None,
+                "tariff_level": battery.tariff,
+                "overridden_by": overridden.get(key),
+                "constrained_by": battery.constrained_by
+                if action == "mode" and not reason
+                else None,
+                "condition_issues": battery.issues.get(key, []),
+            }
+            if action == "dispatch" and not reason:
                 preview = self.pv_dispatch.plan(
                     config,
                     grid,
                     inputs,
                     now,
                     amps,
-                    block=block,
+                    block=None,
                     can_increase=can_increase,
-                    preview_mode=target,
-                    preview_override=mode_rule is not None,
+                    preview=battery,
                 )
-                plan[-1]["dispatch"] = preview.summary()
-        profiles = {
-            profile["id"]: profile for profile in cycle.get("discharge_profiles", ())
-        }
-        for rule, reason in battery_plan:
-            profile = (
-                profiles.get(rule["target"]) if rule["action"] == "profile" else None
-            )
-            plan.append(
-                {
-                    "name": rule["name"],
-                    "action": "blocked" if reason else f"battery_{rule['action']}",
-                    "reason": reason or "device_rule_matches",
-                    "priority": rule["priority"],
-                    "battery_target": rule["target"]
-                    if profile is None
-                    else profile["name"],
-                    "battery_watts": profile["watts"] if profile else None,
-                    "condition_issues": diagnostics.get(rule["id"], []),
-                }
-            )
+                item["dispatch"] = preview.summary()
+            plan.append(item)
         plan.extend(
             {
                 "name": rule["name"],
@@ -951,9 +918,7 @@ class LoadController:
                 grid_block=grid_block,
                 reserved=device_targets(
                     self.hass,
-                    (cycle["mode_entity"], cycle["grid_charge_switch"])
-                    if cycle.get("enabled") or has_battery_mode_rule(config)
-                    else (),
+                    battery_outputs(self.hass, config),
                 ),
             )
         )

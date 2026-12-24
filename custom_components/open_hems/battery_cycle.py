@@ -1,4 +1,4 @@
-"""Control PV charging and self-consumption using two SoC thresholds."""
+"""Combine independently selected battery functions before commanding Fronius."""
 
 from __future__ import annotations
 
@@ -15,13 +15,13 @@ from homeassistant.helpers import entity_registry
 from homeassistant.helpers.storage import Store
 
 from .battery_rules import (
-    battery_cycle_block,
-    has_battery_mode_rule,
+    BatteryPlan,
+    has_battery_control,
     plan_battery_rules,
 )
-from .const import CONF_BATTERY_SOC, DEFAULT_UPDATE_INTERVAL, DOMAIN
+from .const import DEFAULT_UPDATE_INTERVAL, DOMAIN
 from .energy import SustainedCondition
-from .readings import PERCENT, energy_readings, number, reading
+from .readings import energy_readings, number, reading
 
 if TYPE_CHECKING:
     from .load_controller import LoadController
@@ -31,7 +31,9 @@ _RETRY_INTERVAL = timedelta(seconds=30)
 _REQUIRED_MODES = {"charge_only", "hold"}
 
 
-def fronius_profile_entities(hass, selector) -> tuple[str | None, str | None]:
+def fronius_profile_entities(
+    hass, selector, direction: str = "discharge"
+) -> tuple[str | None, str | None]:
     """Find the watt limit and register feedback on the selected Fronius battery."""
     registry = entity_registry.async_get(hass)
     entry = registry.async_get(selector) if selector else None
@@ -44,12 +46,30 @@ def fronius_profile_entities(hass, selector) -> tuple[str | None, str | None]:
     prefix = entry.unique_id.removesuffix("_battery_mode")
     return (
         registry.async_get_entity_id(
-            "number", entry.platform, f"{prefix}_discharge_limit_watts"
+            "number", entry.platform, f"{prefix}_{direction}_limit_watts"
         ),
         registry.async_get_entity_id(
             "binary_sensor", entry.platform, f"{prefix}_battery_control_active"
         ),
     )
+
+
+def battery_outputs(hass: HomeAssistant, workspace: dict) -> tuple[str, ...]:
+    if not has_battery_control(workspace):
+        return ()
+    hardware = workspace["battery_cycle"]
+    mode = hardware.get("mode_entity")
+    targets = [mode, hardware.get("grid_charge_switch")]
+    active = {
+        rule["action"] for rule in workspace.get("battery_rules", ()) if rule["enabled"]
+    }
+    if active & {"charge_power", "discharge_power"}:
+        targets.extend(
+            fronius_profile_entities(hass, mode, d)[0] for d in ("charge", "discharge")
+        )
+    elif "profile" in active:
+        targets.append(fronius_profile_entities(hass, mode)[0])
+    return tuple(target for target in targets if target)
 
 
 def cycle_store(hass: HomeAssistant, entry_id: str) -> Store:
@@ -74,28 +94,16 @@ class CycleState:
     phase: str | None = None
     stable: SustainedCondition = field(default_factory=SustainedCondition)
 
-    def observe_soc(self, config: dict, soc: float | None) -> None:
-        if soc is not None:
-            if soc >= config["upper_soc"]:
-                self.phase = "discharge"
-            elif soc <= config["lower_soc"] or self.phase is None:
-                self.phase = "charge"
+    target_id: str | None = None
+    gate_id: str | None = None
 
-    def _target(self, config: dict, soc: float, level: str | None) -> str:
-        """Tariffs govern direction. The stored phase still governs PV priority."""
-        if not (modes := config.get("tariff_modes")):
-            if self.phase == "charge":
-                return "charge_only"
-            return config.get("after_upper_soc_mode", "discharge_only")
-        if level not in modes:
-            # With no reliable tariff, allow only PV charging common to both.
-            if all(value in ("automatic", "charge_only") for value in modes.values()):
-                return "charge_only"
-            return "hold"
-        mode = modes[level]
-        if soc <= config["lower_soc"]:
-            return "charge_only" if mode in ("automatic", "charge_only") else "hold"
-        return mode
+    def observe_soc(self, config: dict, soc: float | None) -> None:
+        if soc is None:
+            return
+        if soc >= config["upper_soc"]:
+            self.phase = "discharge"
+        elif soc <= config.get("lower_soc", config["upper_soc"]) or self.phase is None:
+            self.phase = "charge"
 
     def step(
         self,
@@ -107,14 +115,25 @@ class CycleState:
         surplus,
         blocked=None,
         keep_charging=False,
-        tariff_level: str | None = None,
+        direction: str | None = None,
+        needs_soc: bool = True,
     ):
-        self.observe_soc(config, soc)
-        if blocked or soc is None:
+        if direction is None:
+            self.observe_soc(config, soc)
+            direction = (
+                "charge_only"
+                if self.phase == "charge"
+                else config.get("after_upper_soc_mode", "discharge_only")
+            )
+        if blocked or (needs_soc and soc is None):
             self.stable.progress(False, now, 1, 1)
             return "hold", blocked or "battery_missing_measurement"
-        mode = self._target(config, soc, tariff_level)
-        if self.phase == "discharge" or mode in ("hold", "discharge_only"):
+        mode = direction
+        if "lower_soc" in config and soc is not None and soc <= config["lower_soc"]:
+            mode = "charge_only" if mode in ("automatic", "charge_only") else "hold"
+        if (
+            self.phase == "discharge" and config.get("charge_phase_only", True)
+        ) or mode in ("hold", "discharge_only"):
             self.stable.progress(False, now, 1, 1)
             return mode, (
                 "battery_discharging"
@@ -162,7 +181,8 @@ class BatteryCycle:
         self.controller = controller
         self.entry = entry
         self.config = controller.workspace.get("battery_cycle", {})
-        self.enabled = self.config.get("enabled", False)
+        self.plan = BatteryPlan()
+        self.confirmed_limits: dict[str, float] = {}
         self.mode = self.config.get("mode_entity")
         self.grid_charge = self.config.get("grid_charge_switch")
         self.state = CycleState()
@@ -182,38 +202,25 @@ class BatteryCycle:
 
     @property
     def active(self) -> bool:
-        return self.enabled or has_battery_mode_rule(self.controller.workspace)
+        return has_battery_control(self.controller.workspace)
 
     @property
     def tariff_level(self) -> str | None:
-        """Show a tariff only when the cycle itself controls the direction."""
-        if not self.enabled or self.mode_rule or not self.config.get("tariff_modes"):
-            return None
-        if self.controller.workspace.get("tariff_paused"):
-            return None
-        return self.controller.workspace.get("current_tariff_level") or "unknown"
+        return self.plan.tariff
 
     @property
     def outputs(self) -> tuple[str, ...]:
-        if not self.active:
-            return ()
-        limit, _ = (
-            fronius_profile_entities(self.controller.hass, self.mode)
-            if self.config.get("discharge_profiles")
-            else (None, None)
-        )
-        return tuple(
-            entity for entity in (self.mode, self.grid_charge, limit) if entity
-        )
+        return battery_outputs(self.controller.hass, self.controller.workspace)
 
     async def async_setup(self) -> None:
         if (
-            self.enabled
+            self.active
             and (stored := await self._store.async_load())
             and stored.get("entity") == self.mode
             and stored.get("phase") in {"charge", "discharge"}
         ):
             self.state.phase = stored["phase"]
+            self.state.target_id = stored.get("target_id")
 
     def update(
         self,
@@ -223,69 +230,48 @@ class BatteryCycle:
         grid_block: str | None,
         price: float | None = None,
         window: bool = False,
-        cycle_config: dict | None = None,
+        reconfigured: bool = False,
     ) -> None:
         if not self.active:
             return
         workspace = self.controller.workspace
-        plan = list(
-            plan_battery_rules(
-                self.controller.hass,
-                workspace,
-                now,
-                price=price,
-                window=window,
-                block_priority=block_priority,
-                grid_block=grid_block,
-            )
+        old_phase = self.state.phase, self.state.target_id
+        self.plan = plan = self.evaluate(
+            workspace,
+            self.entry.data,
+            now,
+            price=price,
+            window=window,
+            block_priority=block_priority,
+            grid_block=grid_block,
+            state=self.state,
+            reconfigured=reconfigured,
         )
-        selected = {rule["action"]: rule for rule, reason in plan if reason is None}
-        self.profile = self.profile_rule = self.confirmed_watts = None
-        previous_rule, self.mode_rule = self.mode_rule, None
-        old_phase = self.state.phase
-        if rule := selected.get("mode"):
-            if self.enabled:
-                if previous_rule is None or cycle_config is not None:
-                    self.state.stable = SustainedCondition()
-                if cycle_config is not None:
-                    self.config = cycle_config
-                self.surplus = None
-                self.state.observe_soc(self.config, self._soc(now))
-            self.mode_rule = rule["name"]
-            mode = rule["target"]
-            self.status = f"battery_mode_{mode}"
-        elif self.enabled:
-            mode = self._cycle_mode(now, block_priority, grid_block, cycle_config)
-        else:
-            reason = grid_block or next(
-                (
-                    reason
-                    for rule, reason in plan
-                    if rule["action"] == "mode" and reason == "input_permission"
-                ),
-                None,
-            )
-            mode = "hold" if reason else "automatic"
-            self.status = reason or "battery_mode_automatic"
-
-        if self.state.phase != old_phase:
+        self.surplus = plan.surplus
+        self.mode_rule = (
+            None if plan.block else plan.selected.get("mode", {}).get("name")
+        )
+        self.status = plan.status
+        if (self.state.phase, self.state.target_id) != old_phase:
             self._phase_changed = True
             self._store.async_delay_save(self._stored_state, 1)
-        if mode == "discharge_only" and (rule := selected.get("profile")):
-            self.profile = next(
-                profile
-                for profile in self.config["discharge_profiles"]
-                if profile["id"] == rule["target"]
-            )
+        self.profile = self.profile_rule = self.confirmed_watts = None
+        self.confirmed_limits = {}
+        if "discharge" in plan.power:
+            rule = plan.selected["discharge_power"]
             self.profile_rule = rule["name"]
-        self.requested_mode = mode
+            self.profile = next(
+                (
+                    p
+                    for p in self.config.get("discharge_profiles", ())
+                    if p["id"] == rule.get("target")
+                ),
+                rule,
+            )
+        self.requested_mode = plan.mode
         self.command_status = None
-        change = self._next_change(
-            mode,
-            now,
-            self.profile,
-            cycle_automatic=mode == "automatic" and self.enabled,
-        )
+        change = self._next_change(plan.mode, now, plan.power)
+        self.confirmed_watts = self.confirmed_limits.get("discharge")
         if self._task is not None and not self._task.done():
             self.command_status = "battery_applying"
             return
@@ -301,90 +287,121 @@ class BatteryCycle:
                 self.controller.hass, self._apply(change), "Open HEMS battery cycle"
             )
 
-    def preview_mode(self, workspace: dict, core: dict, now: datetime) -> str:
-        """Evaluate the draft without changing the live phase or stability timer."""
-        cycle = workspace["battery_cycle"]
-        state = (
-            deepcopy(self.state) if self.mode == cycle["mode_entity"] else CycleState()
-        )
-        if cycle != self.config:
-            state.stable = SustainedCondition()
-        mode, _, _ = self._evaluate(
-            state, cycle, core, now, workspace.get("current_tariff_level")
-        )
-        return mode
-
-    def _evaluate(
+    def evaluate(
         self,
-        state: CycleState,
-        config: dict,
+        workspace: dict,
         core: dict,
         now: datetime,
-        level: str | None,
         *,
-        blocked: str | None = None,
-        keep_charging: bool = False,
-    ) -> tuple[str, str, float | None]:
+        price: float | None,
+        window: bool,
+        block_priority: int,
+        grid_block: str | None,
+        state: CycleState | None = None,
+        reconfigured: bool = False,
+    ) -> BatteryPlan:
+        """Use a copy for previews so reading a draft cannot advance a timer."""
+        hardware = workspace.get("battery_cycle", {})
+        if state is None:
+            state = (
+                deepcopy(self.state)
+                if self.mode == hardware.get("mode_entity")
+                else CycleState()
+            )
+        result = plan_battery_rules(
+            self.controller.hass,
+            workspace,
+            now,
+            price=price,
+            window=window,
+            block_priority=block_priority,
+            grid_block=grid_block,
+        )
+        selected = result.selected
         pv, grid, battery, soc = energy_readings(
             self.controller.hass, core, now, _POWER_MAX_AGE
         )
-        surplus = None
-        if config.get("pv_release") != "none" and "min_surplus_w" in config:
-            surplus = pv_surplus(pv, grid, battery)
-        mode, status = state.step(
-            config,
-            now.timestamp(),
-            soc=soc,
-            pv=pv,
-            surplus=surplus,
-            tariff_level=level,
-            blocked=blocked,
-            keep_charging=keep_charging,
-        )
-        return mode, status, surplus
-
-    def _cycle_mode(self, now, block_priority, grid_block, cycle_config):
-        keep_charging = False
-        if cycle_config is not None:
-            last_sample = self.state.stable.last_sample
-            keep_charging = (
+        release = selected.get("release", {"pv_release": "none"})
+        target = selected.get("charge_limit", {})
+        reserve = selected.get("reserve", {})
+        config = {
+            **release,
+            **{
+                k: v
+                for k, v in (
+                    ("upper_soc", target.get("upper_soc")),
+                    ("lower_soc", reserve.get("lower_soc")),
+                )
+                if v is not None
+            },
+        }
+        if target and reserve and config["lower_soc"] >= config["upper_soc"]:
+            result.block = result.block or "battery_limits_conflict"
+        if target:
+            if state.target_id is not None and state.target_id != target["id"]:
+                state.phase = None
+            state.target_id = target["id"]
+            state.observe_soc(config, soc)
+            result.phase = state.phase
+        elif not result.block:
+            state.phase = state.target_id = None
+        if release.get("pv_release") == "thresholds" and "min_surplus_w" in release:
+            result.surplus = pv_surplus(pv, grid, battery)
+        last_sample = state.stable.last_sample
+        keep = (
+            reconfigured
+            and state.gate_id == release.get("id")
+            and (
                 self.status == "battery_charging"
                 and self.controller._state(self.mode) == "charge_only"
                 and last_sample is not None
                 and 0 <= now.timestamp() - last_sample <= DEFAULT_UPDATE_INTERVAL * 3
             )
-            self.config = cycle_config
-            self.state.stable = SustainedCondition()
-        blocked = (
-            "battery_grid_measurement_missing"
-            if grid_block == "missing_measurement"
-            else grid_block
         )
-        blocked = battery_cycle_block(self.config, block_priority, blocked)
-        mode, self.status, self.surplus = self._evaluate(
-            self.state,
-            self.config,
-            self.entry.data,
-            now,
-            self.controller.workspace.get("current_tariff_level"),
-            blocked=blocked,
-            keep_charging=keep_charging,
+        if reconfigured or state.gate_id != release.get("id"):
+            state.stable = SustainedCondition()
+        state.gate_id = release.get("id")
+        direction = result.direction(workspace, result.phase)
+        needs_soc = bool(
+            selected.keys()
+            & {"reserve", "charge_limit", "release", "pv_priority", "dispatch"}
         )
-        return mode
-
-    def _soc(self, now: datetime) -> float | None:
-        return number(
-            reading(self.controller.hass, self.entry.data.get(CONF_BATTERY_SOC), now),
-            PERCENT,
-            minimum=0,
-            maximum=100,
+        result.mode, result.status = state.step(
+            config,
+            now.timestamp(),
+            soc=soc,
+            needs_soc=needs_soc,
+            pv=pv,
+            surplus=result.surplus,
+            blocked=result.block,
+            keep_charging=keep,
+            direction=direction,
         )
+        if not result.block and needs_soc and soc is None:
+            result.block = "battery_missing_measurement"
+        result.at_reserve = bool(
+            reserve and soc is not None and soc <= reserve["lower_soc"]
+        )
+        if (
+            not result.block
+            and result.at_reserve
+            and direction in ("automatic", "discharge_only")
+        ):
+            result.constrained_by = reserve["name"]
+        elif not result.block and result.mode != direction:
+            result.constrained_by = release.get("name")
+        result.select_power(hardware)
+        return result
 
     def _stored_state(self) -> dict:
-        return {"entity": self.mode, "phase": self.state.phase}
+        return {
+            "entity": self.mode,
+            "phase": self.state.phase,
+            "target_id": self.state.target_id,
+        }
 
     def _next_change(
-        self, mode: str, now=None, profile=None, *, cycle_automatic=False
+        self, mode: str, now: datetime | None = None, power: dict | None = None
     ) -> tuple | None:
         hass = self.controller.hass
         selector = hass.states.get(self.mode)
@@ -403,7 +420,7 @@ class BatteryCycle:
                 else None
             )
 
-        if mode == "charge_only" or cycle_automatic:
+        if mode in ("charge_only", "automatic"):
             grid_charge = hass.states.get(self.grid_charge)
             if grid_charge is None or grid_charge.state not in {"off", "on"}:
                 self.status = "battery_grid_charge_unavailable"
@@ -415,59 +432,66 @@ class BatteryCycle:
                 if selector.state == "hold":
                     return self.grid_charge, "turn_off", None
                 mode = "hold"
-        if profile:
-            return self._profile_change(now, selector.state, profile["watts"])
+        if power and mode != "hold":
+            return self._power_change(now, selector.state, mode, power)
         if mode != selector.state:
             return self.mode, "select_option", mode
         return None
 
-    def _profile_change(self, now, mode, watts):
+    def _power_change(
+        self, now: datetime, current: str, mode: str, power: dict[str, float]
+    ) -> tuple | None:
+        """Build a non-forcing window, one confirmed ceiling per update.
+
+        Fronius preserves the opposite ceiling when setting a watt limit. Start
+        at Hold if either direction could otherwise exceed its new ceiling.
+        """
         hass = self.controller.hass
-        limit, feedback = fronius_profile_entities(hass, self.mode)
-        limit_state = reading(hass, limit, now, _POWER_MAX_AGE)
-        storage = reading(hass, feedback, now, _POWER_MAX_AGE)
-        hold = (self.mode, "select_option", "hold") if mode != "hold" else None
-        if (
-            limit_state is None
-            or limit_state.state == "unavailable"
-            or storage is None
-            or storage.state not in {"on", "off"}
-        ):
-            self.status = "battery_profile_unavailable"
-            return hold
-        maximum = limit_state.attributes.get("max")
-        if (
-            not isinstance(maximum, (int, float))
-            or not isfinite(maximum)
-            or watts > maximum
-        ):
-            self.status = "battery_profile_invalid"
-            return hold
-        registers = storage.attributes
-        charge_blocked = (
-            registers.get("storage_control_mode") == 3
-            and registers.get("charge_limit_percent") == 0
-        )
-        actual = number(limit_state, {"W": 1.0}, minimum=0)
-        step = limit_state.attributes.get("device_step")
-        if not isinstance(step, (int, float)) or not isfinite(step) or step <= 0:
-            self.status = "battery_profile_unavailable"
-            return hold
-        self.status = "battery_profile_pending"
-        if (
-            charge_blocked
-            and actual is not None
-            and limit_state.attributes.get("limit_active") is True
-        ):
-            if -1e-6 <= watts - actual <= step + 1e-6:
-                self.confirmed_watts = actual
-                self.status = "battery_profile_active"
-                return None
-            if actual <= watts:
-                return limit, "set_value", watts
-        if mode == "hold":
-            self.status = "battery_profile_unavailable"
-        return hold
+        hold = (self.mode, "select_option", "hold") if current != "hold" else None
+        self.status = "battery_profile_unavailable"
+        # A single ceiling in automatic mode still needs to allow the other
+        # direction after Hold. Set that ceiling to the rated maximum last.
+        limits = dict(power)
+        if mode == "automatic" and len(power) == 1:
+            limits["discharge" if "charge" in power else "charge"] = None
+        change = None
+        for direction, requested in limits.items():
+            entity, feedback = fronius_profile_entities(hass, self.mode, direction)
+            limit = reading(hass, entity, now, _POWER_MAX_AGE)
+            storage = reading(hass, feedback, now, _POWER_MAX_AGE)
+            if limit is None or storage is None or storage.state not in {"on", "off"}:
+                return hold
+            maximum, step = (limit.attributes.get(k) for k in ("max", "device_step"))
+            if not all(
+                isinstance(v, (float, int)) and isfinite(v) and v > 0
+                for v in (maximum, step)
+            ):
+                return hold
+            watts = requested if requested is not None else maximum
+            if not step <= watts <= maximum:
+                self.status = "battery_profile_invalid"
+                return hold
+            registers = storage.attributes
+            if storage.state != "on" or registers.get("storage_control_mode") != 3:
+                return hold
+            if mode != "automatic":
+                other = "charge" if direction == "discharge" else "discharge"
+                if registers.get(other + "_limit_percent") != 0:
+                    return hold
+            actual = number(limit, {"W": 1.0}, minimum=0)
+            if (
+                actual is None
+                or limit.attributes.get("limit_active") is not True
+                or actual > watts + 1e-6
+            ):
+                return hold
+            if actual > 0 and watts - actual < step + 1e-6:
+                if requested is not None:
+                    self.confirmed_limits[direction] = actual
+            else:
+                change = change or (entity, "set_value", watts)
+        self.status = "battery_profile_pending" if change else "battery_profile_active"
+        return change
 
     async def _apply(self, change: tuple) -> None:
         entity, service, option = change
@@ -489,6 +513,8 @@ class BatteryCycle:
         """Do not turn loss of the meter into a forced battery mode."""
         self.mode_rule = self.profile_rule = self.profile = None
         self.requested_mode = None
+        self.plan = BatteryPlan(block="island_paused")
+        self.confirmed_limits = {}
         self.confirmed_watts = self.surplus = self.command_status = None
         self._retry_at = self._previous = None
         self.state.stable = SustainedCondition()

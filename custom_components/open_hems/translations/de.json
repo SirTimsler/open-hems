@@ -31,7 +31,7 @@
     },
     "error": {
       "workspace": "Prüfe die Zuordnung der Netz- und Ersatzmessungen unter Open HEMS → Konfiguration.",
-      "battery_soc": "Der aktive Batteriezyklus braucht einen Ladezustand.",
+      "battery_soc": "Aktive Batterieregeln benötigen einen Sensor für den Ladezustand.",
       "battery_power": "Für die PV-Freigabe braucht die Batterie die PV-Leistung. Für die Überschussschwelle und die PV-Verteilung sind auch Netz- und Batterieleistung erforderlich.",
       "cost_grid": "Die aktive Kostenerfassung benötigt die Netzleistung.",
       "duplicate_pv_source": "Jede PV-Entität darf nur einmal gewählt werden.",
@@ -45,7 +45,7 @@
     "step": {
       "init": {
         "title": "Open HEMS konfigurieren",
-        "description": "Öffne [Open HEMS in der Seitenleiste](/open-hems) und wähle Konfiguration. Speichere Änderungen in jedem Reiter vor dem Wechsel. Unter Batterie richtest du die Fronius-Anbindung und die Laufzeitschätzung ein. Unter Regeln stellst du den Batteriezyklus ein und kannst die Grundlast als Bedingung verwenden. Ordne benötigte Eingangsfreigaben über dem Zyklus an. Hier kannst du die bisherigen Einstellungen bearbeiten.",
+        "description": "Öffne [Open HEMS in der Seitenleiste](/open-hems) und wähle Konfiguration. Speichere Änderungen in jedem Reiter vor dem Wechsel. Unter Batterie richtest du die Fronius-Anbindung und die Laufzeitschätzung ein. Unter Regeln kannst du Batteriefunktionen einzeln priorisieren und die Grundlast als Bedingung verwenden. Ordne benötigte Eingangsfreigaben über den betroffenen Regeln an. Hier kannst du die bisherigen Einstellungen bearbeiten.",
         "sections": {
           "grid_limits": {
             "name": "Hausanschluss und Lastabwurf",

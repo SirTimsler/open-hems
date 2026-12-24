@@ -156,9 +156,17 @@ const batteryModes = [["automatic", "Automatik"], ["hold", "Halten"], ["charge_o
 const batteryModesEn = [["automatic", "Automatic"], ["hold", "Hold"], ["charge_only", "Charge only"], ["discharge_only", "Discharge only"]];
 const batteryRulesUnavailable = "Der laufende Open-HEMS-Stand unterstützt Batterieregeln hier noch nicht. Aktualisiere Open HEMS und starte Home Assistant vollständig neu.";
 const days = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
-const ruleTypes = [
+const ruleTypes = german => [
   ["rules", "Last schalten"], ["device_rules", "Geräteablauf"],
-  ["battery_mode", "Batterie-Betriebsart"], ["battery_profile", "Batterie-Entladeprofil"],
+  ["battery_mode", german ? "Batterie-Betriebsart" : "Battery mode"],
+  ["battery_charge_limit", german ? "Batterie-Ladegrenze" : "Battery charge target"],
+  ["battery_reserve", german ? "Batterie-Entladegrenze" : "Battery discharge floor"],
+  ["battery_release", german ? "PV-Ladefreigabe" : "Solar charging permission"],
+  ["battery_charge_power", german ? "Batterie-Ladeleistung" : "Battery charge power"],
+  ["battery_discharge_power", german ? "Batterie-Entladeleistung" : "Battery discharge power"],
+  ["battery_profile", german ? "Batterie-Entladeprofil" : "Battery discharge profile"],
+  ["battery_pv_priority", german ? "PV-Ladepriorität" : "Solar charging priority"],
+  ["battery_dispatch", german ? "PV-Überschussverteilung" : "Solar surplus allocation"],
   ["permissions", "Eingangsfreigabe"], ["fronius", "Fronius-Ladevorlage"],
 ];
 const conditionLogic = [
@@ -204,8 +212,14 @@ const controlReasons = {
   imbalance_or_voltage: "Schieflastgrenze oder Spannungsmessung prüfen", phase_confirmation: "Zuordnung der Aussenleiter bestätigen",
 };
 const controlReasonsEn = {
-  battery_cycle_selected: "Battery cycle controls the operating mode",
-  battery_rule_priority: "A higher-priority rule controls the battery mode",
+  battery_profile_idle: "Only applies in Discharge only",
+  battery_missing_measurement: "Battery reading missing or stale",
+  battery_grid_measurement_missing: "A phase reading is missing or stale",
+  rule_inputs_invalid: "Condition unavailable", device_rule_matches: "Conditions met",
+  device_rule_disabled: "Rule disabled", device_rule_no_match: "Conditions not met",
+  device_rule_priority: "A higher rule takes precedence", battery_rule_outside_time: "Outside time range",
+  battery_limits_conflict: "The discharge floor must be below the charge target",
+  battery_cycle_priority: "Battery rules reserve this output",
   island_paused: "Control paused until grid operation is confirmed",
   measurement_skew: "Grid and charging current readings are more than 5 seconds apart.",
   minimum_on: "Minimum run time", minimum_off: "Minimum off time", missing_request: "No load request",
@@ -223,9 +237,11 @@ const reasonLabels = {
   service_overload: "Hauptsicherung überschritten", missing_measurement: "Strommessung fehlt oder ist veraltet",
   device_rule_disabled: "Regel deaktiviert", device_rule_no_match: "Bedingungen nicht erfüllt",
   device_rule_priority: "Eine andere Regel hat Vorrang", device_rule_matches: "Bedingungen erfüllt",
-  battery_cycle_priority: "Die PV-Batteriesteuerung hat Vorrang",
-  battery_cycle_selected: "Der Batteriezyklus steuert die Betriebsart",
-  battery_rule_priority: "Eine höhere Batterieregel steuert die Betriebsart",
+  battery_cycle_priority: "Batterieregeln belegen diesen Ausgang",
+  battery_profile_idle: "Wirkt nur bei «Nur Entladen»",
+  battery_missing_measurement: "Batteriemesswert fehlt oder ist veraltet",
+  battery_grid_measurement_missing: "Phasenstrom fehlt oder ist veraltet",
+  battery_limits_conflict: "Die Entladegrenze muss unter der Ladegrenze liegen",
   battery_rule_outside_time: "Ausserhalb des eingestellten Zeitfensters",
   rule_inputs_invalid: "Bedingung konnte nicht ausgewertet werden",
   rule_input_stale: "Letzte Meldung ist älter als das erlaubte Meldealter",
@@ -258,7 +274,7 @@ function finiteNumber(value) {
 
 function priorityAfterMove(rows, to) {
   const priorities = rows.map(row => row.priority);
-  const highest = row => rulePriorityLimit + (row.bucket === "battery_cycle" ? 1 : 0);
+  const highest = row => rulePriorityLimit + (row.bucket === "battery_rules" ? 1 : 0);
   // A migrated cycle can sit between two adjacent whole-number priorities.
   // All other rows must still have integer priorities after a move.
   const ceiling = Math.min(highest(rows[to]), Math.ceil(priorities[to - 1] ?? Infinity) - 1);
@@ -383,6 +399,7 @@ const style = `
   .rule-item details { margin: 0; border: 1px solid var(--hems-line); border-radius: var(--ha-border-radius-md, 8px); }
   .rule-item summary { padding: 9px 100px 9px 52px; min-height: 30px; line-height: 1.35; overflow-wrap: anywhere; }
   .rule-item summary small { display: block; margin-inline-start: 1em; }
+  .rule-item .battery-decision { font-weight: 400; }
   .rule-body { padding: 0 12px 12px; }
   .rule-grip, .rule-arrows { position: absolute; inset-block-start: 7px; }
   .rule-grip { inset-inline-start: 7px; cursor: grab; touch-action: none; }
@@ -508,7 +525,6 @@ export class OpenHemsSettings extends HTMLElement {
     for (const key of ["groups", "points", "loads", "rules", "device_rules", "permissions", "weekly"]) work[key] ||= [];
     if (this.config.formulas_supported) work.formulas ||= [];
     work.battery_cycle ||= {};
-    if (!imported) this.savedBatteryCycleEnabled = work.battery_cycle.enabled === true;
     work.battery_rules ||= [];
     work.forecasts ||= [];
     const data = this.config.data;
@@ -1113,7 +1129,7 @@ export class OpenHemsSettings extends HTMLElement {
     for (const [title, status, tab] of [
       ["Zuleitung", phases.map(p => this.config.options.grid_limits[p]).filter(Boolean).length + " Strommesspunkte", "grid"],
       ["Lasten", this.work.loads.length + " konfiguriert", "loads"],
-      ["Regeln", ([...this.work.rules, ...this.work.device_rules, ...this.work.battery_rules].filter(row => row.enabled).length + Number(Boolean(this.work.battery_cycle.enabled))) + " aktiv", "rules"],
+      ["Regeln", ([...this.work.rules, ...this.work.device_rules, ...this.work.battery_rules].filter(row => row.enabled).length) + " aktiv", "rules"],
       ["Stromtarife", this.work.tariff_mode === "vse" ? "JSON / VSE-Standard" : this.work.tariff_mode === "weekly" ? "Wochentarif" : this.config.options.tariff.price_url || this.config.options.tariff.price_source ? "Preisquelle zugeordnet" : "Keine Preisquelle", "tariffs"],
     ]) {
       const card = el("div", null, "card");
@@ -1362,26 +1378,30 @@ export class OpenHemsSettings extends HTMLElement {
   }
 
   rules() {
-    if (this.config.battery_rule_priorities_supported !== true) {
+    if (this.config.independent_battery_rules !== true) {
       return [el("p", "Für den neuen Regeleditor muss die aktuelle Open-HEMS-Version laufen. Starte Home Assistant nach der Aktualisierung vollständig neu.")];
     }
     const result = el("div");
     result.append(el("p", this.rulePreviewText.checking));
-    this.rulePreview = {result, conditions: [], revision: 0, output: null};
+    this.rulePreview = {result, conditions: [], battery: new Map(), revision: 0, output: null};
     const rows = this.ruleRows();
     const list = el("div");
     list.append(...rows.map((row, index) => this.ruleCard(rows, row, index, list)));
     const choice = {kind: "rules"};
     return [
       el("p", (this.hass.language || "de").startsWith("de")
-        ? "Verschiebe Regeln am Griff oder mit den Pfeilen. Die oberste passende Regel hat Vorrang."
-        : "Drag rules by their handles or use the arrows. The first matching rule takes precedence."),
-      ...(this.work.battery_cycle.enabled && this.work.permissions.length
-        ? [el("p", this.batteryPermissionHint)] : []),
+        ? "Verschiebe Regeln am Griff oder mit den Pfeilen. Pro Funktion gilt die oberste passende Regel. Die Entladegrenze gilt auch bei Automatik."
+        : "Drag rules by their handles or use the arrows. The first matching rule for each function wins. Automatic mode still respects the discharge floor."),
       list,
       this.box("Regel hinzufügen",
-        this.field("Aktion der neuen Regel", choice, "kind", ruleTypes, {changeDraft: false}),
-        this.button("Regel hinzufügen", () => this.addRule(choice.kind))),
+        this.field("Aktion der neuen Regel", choice, "kind", ruleTypes(this.german), {changeDraft: false}),
+        this.button("Regel hinzufügen", () => this.addRule(choice.kind)),
+        this.button(this.german ? "HT- und NT-Regeln anlegen" : "Add peak and off-peak rules", () => {
+          for (const [level, name, target] of [
+            ["high", this.german ? "Hochtarif" : "Peak", "automatic"],
+            ["low", this.german ? "Niedertarif" : "Off-peak", "charge_only"],
+          ]) this.addRule("battery_mode", {name, target, conditions: [{source:"tariff_level", op:"eq", value:level}]});
+        })),
       this.box("Regelvorschau", el("p", this.rulePreviewText.help), result),
     ];
   }
@@ -1440,6 +1460,17 @@ export class OpenHemsSettings extends HTMLElement {
       const output = JSON.stringify([preview.rows, preview.error]);
       if (output !== view.output) {
         view.output = output;
+        for (const node of view.battery.values()) node.textContent = "";
+        for (const row of preview.rows || []) {
+          const node = view.battery.get(row.id);
+          if (!node || row.reason === "device_rule_disabled") continue;
+          const t = (de, en) => this.german ? de : en;
+          const reasons = this.german ? reasonLabels : {...reasonLabels, ...controlReasonsEn};
+          node.textContent = row.overridden_by ? t("Übersteuert durch ", "Overridden by ") + row.overridden_by
+            : row.constrained_by ? t("Begrenzt durch ", "Limited by ") + row.constrained_by
+            : row.action === "blocked" ? reasons[row.reason] || t("Wartet", "Waiting")
+            : t("Ausgewählt", "Selected");
+        }
         const issue = preview.error && this.profileError(preview);
         const rows = preview.error ? [el("p", issue?.message || preview.error, "error")] : this.rulePreviewRows(preview.rows);
         if (issue) rows.push(this.profileLink(issue));
@@ -1449,6 +1480,7 @@ export class OpenHemsSettings extends HTMLElement {
       if (!current()) return;
       setConditions([]);
       view.output = null;
+      for (const node of view.battery.values()) node.textContent = "";
       view.result.replaceChildren(el("p", this.rulePreviewText.unavailable, "error"));
     } finally {
       this.rulePreviewBusy = false;
@@ -1460,7 +1492,8 @@ export class OpenHemsSettings extends HTMLElement {
     if (!rows.length) return [el("p", "Noch keine Regel eingerichtet.")];
     const german = (this.hass?.language || "de").startsWith("de");
     const reasons = german ? reasonLabels : {...reasonLabels, ...controlReasonsEn};
-    const states = {on: german ? "Ein" : "On", off: german ? "Aus" : "Off", sequence: "Ablauf starten", blocked: german ? "Wartet" : "Waiting", battery_cycle: german ? "Automatischer Wechsel der Betriebsart" : "Automatic mode selection", battery_mode: german ? "Betriebsart" : "Operating mode", battery_profile: "Bei «Nur Entladen» wirksam"};
+    const states = {on: german ? "Ein" : "On", off: german ? "Aus" : "Off", sequence: "Ablauf starten",
+      blocked: german ? "Wartet" : "Waiting", ...Object.fromEntries(ruleTypes(german))};
     const tariffs = german ? {high:"Hochtarif", low:"Niedertarif", unknown:"Tarifstufe unbekannt"}
       : {high:"Peak tariff", low:"Off-peak tariff", unknown:"Tariff level unknown"};
     return [...rows].sort((a, b) => b.priority - a.priority).map(row => {
@@ -1469,7 +1502,12 @@ export class OpenHemsSettings extends HTMLElement {
       if (row.dispatch) preview.append(el("p", pvSummary(row.dispatch, this.hass.language, reasons)));
       const targets = Object.entries(row.targets || {});
       if (targets.length) preview.append(el("small", targets.map(([phase, amps]) => phase.toUpperCase() + " " + amps + " A").join(" · ")));
-      if (row.overridden_by) preview.append(el("small", row.overridden_by));
+      if (row.overridden_by) preview.append(el("small", (german ? "Übersteuert durch " : "Overridden by ") + row.overridden_by));
+      if (row.constrained_by) preview.append(el("small", (german ? "Begrenzt durch " : "Limited by ") + row.constrained_by));
+      if (row.effective_mode) {
+        const mode = (german ? batteryModes : batteryModesEn).find(([value]) => value === row.effective_mode)?.[1];
+        preview.append(el("small", (german ? "Wirksame Betriebsart · " : "Effective mode · ") + mode));
+      }
       if (row.condition_issues?.length) {
         const issues = el("ul");
         issues.append(...row.condition_issues.map(issue => {
@@ -1498,15 +1536,10 @@ export class OpenHemsSettings extends HTMLElement {
       priority: rule.priority ?? (bucket === "permissions" ? rulePriorityLimit : 0),
       tie: bucket === "permissions" ? 3 : bucket === "rules" && rule.action === "off" ? 1 : 0,
     })));
-    const cycle = this.work.battery_cycle;
-    rows.push({
-      bucket: "battery_cycle", rule: cycle, key: "battery-cycle",
-      priority: cycle.rule_priority ?? rulePriorityLimit + 1, tie: 2,
-    });
     return rows.sort((a, b) => b.priority - a.priority || b.tie - a.tie);
   }
 
-  addRule(kind) {
+  addRule(kind, values = {}) {
     const base = {name: "", enabled: false, priority: 0, conditions: []};
     const bucket = kind.startsWith("battery_") ? "battery_rules" : kind === "fronius" ? "device_rules" : kind;
     const defaults = {
@@ -1514,6 +1547,13 @@ export class OpenHemsSettings extends HTMLElement {
       device_rules: {...base, start: [{service: "set_value"}], stop: []},
       battery_mode: {...base, action: "mode"},
       battery_profile: {...base, action: "profile"},
+      battery_reserve: {...base, action: "reserve", lower_soc: 35},
+      battery_charge_limit: {...base, action: "charge_limit", upper_soc: 80, after_upper_soc_mode: "unchanged"},
+      battery_release: {...base, action: "release", pv_release: "thresholds"},
+      battery_charge_power: {...base, action: "charge_power"},
+      battery_discharge_power: {...base, action: "discharge_power"},
+      battery_pv_priority: {...base, action: "pv_priority", strategy: "fast", deadline: "16:00"},
+      battery_dispatch: {...base, action: "dispatch", loads: []},
       permissions: {name: "", enabled: false, priority: rulePriorityLimit, state: "on"},
       fronius: {
         ...base, name: "Fronius im günstigen Tariffenster laden",
@@ -1522,18 +1562,15 @@ export class OpenHemsSettings extends HTMLElement {
         stop: [{service: "select_option", value: "automatic"}],
       },
     };
-    this.add(this.work[bucket], defaults[kind], id => this.openRules.add(bucket + ":" + id));
+    this.add(this.work[bucket], {...defaults[kind], ...values}, id => this.openRules.add(bucket + ":" + id));
   }
 
   ruleCard(rows, row, index, list) {
     const {bucket, rule, key} = row;
     const card = el("article", null, "rule-item");
     const kind = bucket === "battery_rules" ? "battery_" + rule.action : bucket;
-    const automatic = bucket === "battery_cycle";
-    const name = automatic ? (this.german ? "Batteriezyklus nach Ladezustand" : "Battery cycle by state of charge") : rule.name || "Neue Regel";
-    const type = automatic
-      ? (this.german ? "Ladegrenzen, PV und Tarife" : "Charge limits, PV and tariffs")
-      : ruleTypes.find(([value]) => value === kind)[1];
+    const name = rule.name || (this.german ? "Neue Regel" : "New rule");
+    const type = ruleTypes(this.german).find(([value]) => value === kind)[1];
     const title = el("span", name);
     const subtitle = el("small", type + (rule.enabled ? "" : this.german ? " · Deaktiviert" : " · Disabled"));
     const details = el("details");
@@ -1541,17 +1578,26 @@ export class OpenHemsSettings extends HTMLElement {
     details.dataset.ruleKey = key;
     details.open = this.openRules.has(key);
     summary.append(title, subtitle);
+    if (bucket === "battery_rules") {
+      const status = el("small", null, "battery-decision");
+      summary.append(status);
+      this.rulePreview.battery.set(rule.id, status);
+    }
     const body = el("div", null, "rule-body");
     const build = () => {
       if (!details.open || body.childNodes.length) return;
-      if (automatic) {
-        body.append(...this.batteryRule(rule));
-        return;
-      }
       body.append(this.fields(
         this.field("Regelname", rule, "name", "text", {after: value => { title.textContent = value || "Neue Regel"; }}),
         this.field("Regel aktiv", rule, "enabled", "checkbox", {after: enabled => { subtitle.textContent = type + (enabled ? "" : " · Deaktiviert"); }}),
-      ), ...this.ruleEditor(row), this.removeButton(this.work[bucket], rule, "Regel entfernen"));
+      ), ...this.ruleEditor(row));
+      if (bucket === "battery_rules") body.append(this.button(this.german ? "Regel duplizieren" : "Duplicate rule", () => {
+        const copy = structuredClone(rule);
+        delete copy.id;
+        copy.name = ((copy.name || name).slice(0, 90) + (this.german ? " (Kopie)" : " (copy)")).trim();
+        copy.enabled = false;
+        this.add(this.work[bucket], copy, id => this.openRules.add(bucket + ":" + id));
+      }));
+      body.append(this.removeButton(this.work[bucket], rule, "Regel entfernen"));
     };
     details.append(summary, body);
     build();
@@ -1591,7 +1637,7 @@ export class OpenHemsSettings extends HTMLElement {
     if (!priorities) return;
     for (const [index, row] of reordered.entries()) {
       if (row.priority === priorities[index]) continue;
-      row.rule[row.bucket === "battery_cycle" ? "rule_priority" : "priority"] = priorities[index];
+      row.rule.priority = priorities[index];
     }
     this.changed();
     this.render();
@@ -1692,12 +1738,9 @@ export class OpenHemsSettings extends HTMLElement {
         this.sequence(rule.start, "Beim Start"), this.sequence(rule.stop, "Beim Ende (optional)"),
       ];
     }
-    const profiles = (this.work.battery_cycle.discharge_profiles || []).map(profile => [profile.id, `${profile.name} · ${profile.watts} W`]);
-    return [this.fields(
-      this.field("Aktion", rule, "action", [["mode", "Betriebsart"], ["profile", "Entladeprofil"]], {render: true, after: () => { delete rule.target; }}),
-      this.field(rule.action === "mode" ? "Betriebsart" : "Entladeprofil", rule, "target", [["", "Auswählen"], ...(rule.action === "mode" ? batteryModes : profiles)]),
-      this.field("Von (optional)", rule, "start_time", "time"),
-      this.field("Bis (optional)", rule, "end_time", "time"),
+    return [...this.batteryRule(rule), this.fields(
+      this.field(this.german ? "Von (optional)" : "From (optional)", rule, "start_time", "time"),
+      this.field(this.german ? "Bis (optional)" : "Until (optional)", rule, "end_time", "time"),
     ), conditions];
   }
 
@@ -1957,104 +2000,59 @@ export class OpenHemsSettings extends HTMLElement {
     }));
   }
 
-  batteryTariffs(cycle) {
-    const german = (this.hass.language || "de").startsWith("de");
-    const t = (de, en) => german ? de : en;
-    const modes = cycle.tariff_modes;
-    const fields = [this.field(t("Tarifabhängige Batteriesteuerung", "Tariff-based battery control"),
-      {enabled: !!modes}, "enabled", "checkbox", {render: true, after: enabled => {
-        if (enabled) cycle.tariff_modes = {high: "automatic", low: "charge_only"};
-        else delete cycle.tariff_modes;
-      }})];
-    if (modes) {
-      const choices = german ? batteryModes : batteryModesEn;
-      fields.push(this.fields(
-        this.field(t("Hochtarif (HT)", "Peak tariff"), modes, "high", choices),
-        this.field(t("Niedertarif (NT)", "Off-peak tariff"), modes, "low", choices),
-      ), el("p", t(
-        "«Automatik» erlaubt PV-Laden und Entladen bis zur unteren SOC-Grenze. «Nur Laden» sperrt die Entladung. Die Netzladung bleibt aus.",
-        "Automatic allows PV charging and discharge down to the lower SOC limit. Charge only blocks discharge. Grid charging stays off.")),
-      el("small", t(
-        "Bei unbekannter Tarifstufe bleibt die Entladung gesperrt. Ausnahmen wie eine Prognoseregel mit Automatik platzierst du über diesem Zyklus.",
-        "An unknown tariff level blocks discharge. Place exceptions such as a forecast rule with Automatic above this cycle.")));
-      if (!["weekly", "vse"].includes(this.work.tariff_mode)) fields.push(el("p", t(
-        "Wähle unter Stromtarife einen VSE- oder Wochentarif mit zwei Preisstufen.",
-        "Select a VSE or weekly tariff with two price levels under Electricity tariffs."), "error"));
-    }
-    return this.box(t("Kostenoptimierung", "Cost optimization"), ...fields);
-  }
-
-  afterUpperSocMode(cycle) {
-    if (cycle.after_upper_soc_mode) return cycle.after_upper_soc_mode;
-    if (this.savedBatteryCycleEnabled) return "discharge_only";
-    const modes = this.hass?.states?.[cycle.mode_entity]?.attributes?.options;
-    return Array.isArray(modes) && modes.length && !modes.includes("automatic") ? "discharge_only" : "automatic";
-  }
-
-  get batteryPermissionHint() {
-    return (this.hass.language || "de").startsWith("de")
-      ? "Unter «Regeln» gelten für den Batteriezyklus alle Eingangsfreigaben, die über ihm stehen. Fehlt eine davon, pausieren auch die Betriebsartregeln und die PV-Verteilung."
-      : "Only input permissions above the battery cycle in Rules apply to it. A missing permission also pauses mode overrides and PV allocation.";
-  }
-
-  batteryRule(cycle) {
+  batteryRule(rule) {
     const t = (de, en) => this.german ? de : en;
-    const fields = [this.field(t("PV-Batteriesteuerung aktiv", "Enable PV battery control"),
-      cycle, "enabled", "checkbox", {render: true})];
-    if (!cycle.mode_entity || !cycle.grid_charge_switch) {
-      fields.push(el("p", t("Ordne zuerst unter Batterie die Fronius-Betriebsart und die Netzladefreigabe zu.",
-        "Assign the Fronius mode and grid charging switch in Battery first.")),
-        this.button(t("Batterie einrichten", "Set up battery"), () => this.openSection("battery")));
+    const modes = this.german ? batteryModes : batteryModesEn;
+    const field = (label, key, type, options) => this.field(label, rule, key, type, options);
+    const hint = (de, en) => el("p", t(de, en));
+    const unchanged = ["unchanged", t("Betriebsartregeln folgen", "Follow mode rules")];
+    const profiles = (this.work.battery_cycle.discharge_profiles || []).map(profile => [profile.id, profile.name + " · " + profile.watts + " W"]);
+    const choose = ["", t("Auswählen", "Select")];
+    switch (rule.action) {
+      case "mode":
+        return [field(t("Betriebsart", "Mode"), "target", [choose, ...modes]),
+          hint("Automatik erlaubt PV-Laden und Entladen. Nur Laden sperrt die Entladung. Die Netzladung bleibt aus.",
+            "Automatic allows solar charging and discharging. Charge only blocks discharge. Grid charging stays off.")];
+      case "profile":
+        return [field(t("Entladeprofil", "Discharge profile"), "target", [choose, ...profiles]),
+          hint("Wirkt bei «Nur Entladen». Profil und Entladeleistung teilen sich die Priorität.",
+            "Applies in Discharge only. Profiles and discharge power compete for the same limit.")];
+      case "reserve":
+        return [field(t("Untere SOC-Grenze (%)", "Lower SOC limit (%)"), "lower_soc", "number", {min:0, max:100}),
+          hint("An und unter dieser Grenze bleibt die Entladung gesperrt. Die PV-Ladung bleibt möglich.",
+            "At or below this level discharge is blocked. Solar charging is still possible.")];
+      case "charge_limit":
+        return [this.fields(
+          field(t("Laden bis (%)", "Charge to (%)"), "upper_soc", "number", {min:0, max:100}),
+          field(t("Bis zur Ladegrenze", "Before the target"), "before_upper_soc_mode", [unchanged, modes[2]], {default:"unchanged"}),
+          field(t("Betriebsart nach der Ladegrenze", "Mode after the target"), "after_upper_soc_mode", [unchanged, ...modes], {default:"unchanged"}),
+        ), hint("Das Ziel gilt auch für die PV-Ladepriorität. Bei aktiver Entladegrenze startet die nächste Ladephase dort. Automatik kann über das Ziel hinaus laden.",
+          "Solar charging priority uses this target. A discharge floor starts the next charge phase. Automatic may charge beyond the target.")];
+      case "charge_power":
+      case "discharge_power":
+        return [field(rule.action === "charge_power" ? t("Maximale Ladeleistung (W)", "Maximum charge power (W)") :
+          t("Maximale Entladeleistung (W)", "Maximum discharge power (W)"), "watts", "number", {min:1,max:1000000}),
+          hint("Begrenzt die Leistung in der erlaubten Richtung. Fehlt die Fronius-Rückmeldung, fordert Open HEMS Halten an.",
+            "Caps power in the permitted direction. Missing Fronius feedback requests Hold.")];
+      case "release":
+        return [field(t("PV-Freigabe", "Solar permission"), "pv_release", [
+          ["thresholds", t("Nach PV-Schwellen", "Solar thresholds")],
+          ["none", t("Ohne zusätzliche Freigabe", "No additional condition")],
+        ], {default:"thresholds",render:true}), ...(rule.pv_release === "none" ? [] : [
+          this.fields(
+            field(t("Mindest-PV-Überschuss (W)", "Minimum solar surplus (W)"), "min_surplus_w", "number", {min:1}),
+            field(t("Mindest-PV-Leistung (W)", "Minimum solar power (W)"), "min_pv_w", "number", {min:1}),
+            field(t("Schwellen verknüpfen", "Combine thresholds"), "combination", [
+              ["all", t("Beide (UND)", "Both (AND)")], ["any", t("Mindestens eine (ODER)", "At least one (OR)")],
+            ], {default:"all"}),
+            field(t("PV-Freigabe stabil für (s)", "Condition sustained for (s)"), "stability_seconds", "number", {default:30,min:0,max:3600})),
+          field(t("Nur während der Ladephase prüfen", "Only check during the charging phase"), "charge_phase_only", "checkbox"),
+          hint("Gib mindestens eine Schwelle ein. Für den Überschuss braucht es auch Netz- und Batterieleistung.",
+            "Enter at least one threshold. Surplus also requires grid and battery power readings."),
+        ])];
+      default:
+        return [pvRule(this, rule)];
     }
-    if (!this.config.data.battery_soc_entity) {
-      fields.push(el("p", t("Für den Zyklus fehlt der Ladezustand unter Messungen.",
-        "Select a state of charge sensor in Measurements.")),
-        this.button(t("Messungen öffnen", "Open measurements"), () => this.openSection("measurements")));
-    }
-    const limits = this.box(t("Ladezustand", "State of charge"), this.fields(
-      this.field(t("Laden bis (%)", "Charge to (%)"), cycle, "upper_soc", "number", {default: 80, min: 0, max: 100}),
-      this.field(cycle.tariff_modes ? t("Untere SOC-Grenze (%)", "Lower SOC limit (%)") : t("Neuer Ladezyklus bei (%)", "Restart charging at (%)"),
-        cycle, "lower_soc", "number", {default: 35, min: 0, max: 100}),
-    ));
-    if (!cycle.tariff_modes && this.config.battery_after_upper_soc_supported) {
-      const mode = this.afterUpperSocMode(cycle);
-      const hints = {
-        automatic: t("Ab der Ladegrenze entscheidet Fronius über Laden und Entladen. Die Batterie kann mit PV weiterladen.",
-          "At the upper threshold Fronius controls charging and discharging. Solar charging may continue."),
-        hold: t("Die Batterie hält, bis der Ladezustand die untere Grenze erreicht.",
-          "The battery holds until the lower threshold is reached."),
-        charge_only: t("Die Batterie darf über die obere Grenze hinaus laden. Die Entladung bleibt gesperrt.",
-          "Charging may continue beyond the upper threshold. Discharge stays blocked."),
-        discharge_only: t("Die Batterie darf bis zur unteren Grenze entladen und wechselt dann zurück zur Ladephase.",
-          "Discharge is allowed down to the lower threshold, where charging resumes."),
-      };
-      limits.append(this.field(t("Betriebsart nach der Ladegrenze", "Mode after reaching the charge limit"),
-        cycle, "after_upper_soc_mode", this.german ? batteryModes : batteryModesEn, {default: mode, render: true}), el("p", hints[mode]));
-    }
-    fields.push(limits);
-    if (this.config.battery_tariff_modes_supported) fields.push(this.batteryTariffs(cycle));
-    const pv = this.box(t("PV-Freigabe", "Solar charging conditions"),
-      this.field(t("Zusätzliche PV-Freigabe", "Additional solar condition"), cycle, "pv_release", [
-        ["thresholds", t("Nach PV-Schwellen", "Use solar thresholds")],
-        ["none", t("Ohne zusätzliche Freigabe", "No additional condition")],
-      ], {default: "thresholds", render: true}));
-    if (cycle.pv_release !== "none") {
-      pv.append(this.fields(
-        this.field(t("Mindest-PV-Überschuss (W)", "Minimum solar surplus (W)"), cycle, "min_surplus_w", "number", {min: 1}),
-        this.field(t("Mindest-PV-Leistung (W)", "Minimum solar power (W)"), cycle, "min_pv_w", "number", {min: 1}),
-        this.field(t("Schwellen verknüpfen", "Combine thresholds"), cycle, "combination", [
-          ["all", t("Beide (UND)", "Both (AND)")], ["any", t("Mindestens eine (ODER)", "At least one (OR)")],
-        ], {default: "all"}),
-        this.field(t("PV-Freigabe stabil für (s)", "Condition sustained for (s)"), cycle, "stability_seconds", "number", {default: 30, min: 0, max: 3600}),
-      ), el("p", t("Gib mindestens eine Startschwelle ein. Der Überschuss benötigt zusätzlich zur PV-Leistung die Netz- und Batterieleistung.",
-        "Enter at least one start threshold. Surplus requires solar, grid and battery power readings.")));
-    } else {
-      pv.append(el("p", t("Der Wechselrichter lädt, sobald PV-Energie verfügbar ist.",
-        "The inverter charges as soon as solar energy is available.")));
-    }
-    fields.push(pv);
-    if (this.config.pv_dispatch_supported) fields.push(pvRule(this, cycle));
-    return fields;
   }
 
   batteryCycle() {
@@ -2068,18 +2066,19 @@ export class OpenHemsSettings extends HTMLElement {
         ),
         el("p", t("Open HEMS schaltet «Netzladen erlauben» aus und wartet vor der Ladefreigabe auf die Bestätigung von Fronius.",
           "Open HEMS switches off grid charging and waits for Fronius to confirm before allowing the battery to charge.")),
-        el("p", t("Aktivierung, Ladegrenzen, Betriebsart, PV-Freigabe und Tarife findest du unter Regeln im Batteriezyklus.",
-          "Set up activation, charge limits, mode, solar conditions and tariffs in the battery cycle under Rules.")),
-        this.button(t("Zum Batteriezyklus", "Open battery cycle"), async () => {
+        this.button(t("Zu den Batterieregeln", "Go to battery rules"), async () => {
           if (!await this.openSection("rules")) return;
-          const card = this.content.querySelector('[data-rule-key="battery-cycle"]');
-          if (card) {
-            card.open = true;
-            card.querySelector("summary").focus();
-            card.scrollIntoView({block: "start"});
-          }
+          const node = this.content.querySelector('[data-rule-key^="battery_rules:"] summary') ||
+            this.content.querySelector('[aria-label="Aktion der neuen Regel"]');
+          node?.focus();
         }),
       ),
+      this.box(t("Batteriedaten für die PV-Planung", "Battery ratings for solar planning"),
+        this.fields(
+          this.field(t("Nutzbare Batteriekapazität (kWh)", "Usable capacity (kWh)"), cycle, "capacity_kwh", "number", {min:0.1,max:10000}),
+          this.field(t("Maximale Ladeleistung laut Datenblatt (W)", "Rated charge power (W)"), cycle, "charge_w", "number", {min:1,max:1000000})),
+        el("p", t("Für die optimierte PV-Ladepriorität. Eine Leistungsbegrenzung richtest du unter Regeln ein.",
+          "Used for optimized solar priority. Configure actual power limits under Rules."))),
       autonomySettings(this),
       this.config.battery_rules_supported === true ? this.box(this.german ? "Entladeprofile" : "Discharge profiles",
         el("p", this.german
