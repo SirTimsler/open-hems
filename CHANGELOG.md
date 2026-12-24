@@ -2,6 +2,8 @@
 
 ## Noch nicht veröffentlicht
 
+- Unter **Wirkungsgrad** können Formeln Entitäten über eine feste Dauer, eine SOC-Differenz oder zwischen festen SOC-Grenzen messen. Die Vorlage **Batteriezyklus** vergleicht Lade- und Entladeenergie über dieselbe einstellbare SOC-Differenz unterhalb des erreichten Höchststands. Bestehende Live-Formeln bleiben erhalten.
+
 - Unter **PV-Prognosen** kannst du Anlagen von Swiss Solar Forecast direkt auswählen. Open HEMS übernimmt die Anlagensumme und die Stundenwerte für heute und morgen. Bei aktiviertem Diagnosesensor **Prognoselauf** prüft Open HEMS auch das Alter des Wettermodells.
 
 - Beim direkten Start der Companion App mit Open HEMS übernimmt die Systemübersicht die Verbindung auch dann, wenn Home Assistant sie schon während des Ladens übergibt. Der Wechsel über die Seitenleiste entfällt.

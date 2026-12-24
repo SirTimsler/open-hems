@@ -20,7 +20,7 @@ Für die Entitätsauswahl suche nach dem Anzeigenamen oder der Entitäts-ID. Die
 | **Lasten** | Schaltbare Lasten und [PV-Verbraucher mit oder ohne Kontakt](#pv-überschuss-mit-ziel-soc-verteilen) anlegen. Leistungsstufen, Stromgrenzen und Mindestzeiten festlegen. |
 | **Messungen** | Sensoren für Energie, Leistung und weitere Messgrössen zuordnen, benennen und gruppieren. |
 | **PV-Prognosen** | Swiss Solar Forecast, Forecast.Solar oder einzelne Prognosesensoren zuordnen und kombinieren. |
-| **Wirkungsgrad** | Freie Formeln mit Live-Werten, Rechenzeichen und Klammern erstellen. |
+| **Wirkungsgrad** | Mit Live-Werten rechnen oder über eine feste Dauer, eine SOC-Differenz oder einen festen SOC-Bereich messen. |
 | **Batterie** | Fronius-Entitäten zuordnen, Entladeprofile anlegen und die Laufzeitschätzung konfigurieren. |
 | **Eingänge** | Binäre Eingänge und Freigaben zuordnen, benennen und gruppieren. |
 | **Ausgänge** | Schalter und Sollwerte benennen und gruppieren. |
@@ -264,6 +264,6 @@ Die Messpunkte und Ausgänge des bestehenden Wallbox-Reglers stehen unter **Last
 
 Ein Wochentarif kann beispielsweise montags von 00:00 bis 06:00, 06:00 bis 21:00 und 21:00 bis 24:00 unterschiedliche Preise haben. Die Intervalle eines Tages dürfen sich nicht überschneiden. Preisregeln werten das aktuelle Intervall aus. Für die Planung des günstigsten zusammenhängenden Fensters braucht der betreffende Tag eine vollständige Abdeckung. Bei einer API zeigt **API prüfen** die Zahl der eingelesenen Intervalle und den Preis für den aktuellen Zeitpunkt. Das JSON-Format beschreibt die [Lastmanagement-Anleitung](LASTMANAGEMENT.md#preisquelle-anbinden).
 
-Unter **Wirkungsgrad** kannst du frei zusammengesetzte Formeln speichern. Die Bausteine lassen sich per Ziehen oder mit den Pfeilen verschieben. Du siehst die aktuellen Messwerte und das Ergebnis im Editor. Die [Anleitung für freie Formeln](WIRKUNGSGRAD.md) erklärt Einheiten, Rechenbeispiele und die Migration ab 0.12.0.
+Unter **Wirkungsgrad** kannst du frei zusammengesetzte Formeln speichern. Die Bausteine lassen sich per Ziehen oder mit den Pfeilen verschieben. Wähle für eine Messung die Dauer, die SOC-Differenz oder die festen SOC-Grenzen und pro Entität die Auswertung. Die Vorlage **Batteriezyklus** verwendet standardmässig 10 Prozentpunkte unterhalb des erreichten Höchststands. Im Editor siehst du den Status und das letzte Ergebnis. Die [Anleitung für freie Formeln](WIRKUNGSGRAD.md) erklärt Einheiten, Rechenbeispiele und die Migration ab 0.12.0.
 
 Bestehende Einträge und Optionen aus 0.5.1 werden übernommen. Die Zusammenstellung der Gerätegruppen, neue Regeln und asymmetrische Lastregler richtest du bei Bedarf ein.

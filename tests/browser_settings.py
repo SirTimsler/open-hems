@@ -3,7 +3,7 @@
 import json
 import os
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from inspect import isawaitable, unwrap
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -107,6 +107,130 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             yield page, button, calls
             self.assertFalse(errors)
             await browser.close()
+
+    async def test_formula_windows_cycle_duration_and_live_on_mobile_and_desktop(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        self.hass.states.async_set("sensor.soc", 40, {"unit_of_measurement": "%"})
+        self.hass.states.async_set(
+            "sensor.test_battery", 1, {"unit_of_measurement": "kW"}
+        )
+        self.hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "battery_soc_entity": "sensor.soc"}
+        )
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        async with self.panel() as (page, button, calls):
+
+            async def open_editor(width):
+                await page.set_viewport_size({"width": width, "height": 820})
+                await page.reload()
+                await button("Konfiguration").click()
+                await button("Wirkungsgrad").click()
+
+            label = page.get_by_label
+            mode = label("Messart", exact=True)
+            difference = label("SOC-Differenz (Prozentpunkte)", exact=True)
+            methods = label("Auswertung", exact=True)
+            save = button("«Wirkungsgrad» speichern")
+            status = page.locator(".formula-status")
+            await open_editor(360)
+            await button("Batteriezyklus hinzufügen").click()
+            await expect(mode).to_have_value("soc_delta")
+            await expect(label("SOC-Entität")).to_have_value("sensor.soc")
+            await expect(methods.first).to_have_value("negative")
+            await expect(methods.last).to_have_value("positive")
+            await expect(page.locator(".formula-expression")).to_have_text(
+                "Entladeenergie ÷ Ladeenergie × 100"
+            )
+            await expect(label("Vollständiger Zyklus")).to_have_count(0)
+            await expect(label("Start-SOC (%)")).to_have_count(0)
+            await expect(difference).to_have_value("10")
+            await expect(page.locator(".formula-value")).to_have_text("—")
+            await difference.fill("0")
+            await save.click()
+            await expect(page.locator(".footer")).to_contain_text("Formel 1")
+            await difference.fill("12.5")
+            await save.click()
+            await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            await expect(status).to_contain_text("Wartet auf Ladung")
+            coordinator = self.hass.data["open_hems"][entry.entry_id]
+            measurement = next(iter(coordinator.measurements.windows.values()))
+            started = datetime.fromtimestamp(measurement.previous.time, UTC)
+            for elapsed, soc, power in ((5, 73, -0.9), (10, 40, 0)):
+                self.hass.states.async_set(
+                    "sensor.soc", soc, {"unit_of_measurement": "%"}
+                )
+                self.hass.states.async_set(
+                    "sensor.test_battery", power, {"unit_of_measurement": "kW"}
+                )
+                with patch(
+                    "homeassistant.util.dt.utcnow",
+                    return_value=started + timedelta(seconds=elapsed),
+                ):
+                    await coordinator.async_refresh()
+            await page.locator("open-hems-overview").evaluate(
+                "panel => panel.refresh()"
+            )
+            await expect(status).to_contain_text("Letzte Messung")
+            await expect(status).to_contain_text("60.5 % → 73 % → 60.5 %")
+            await expect(page.locator(".formula-value")).to_have_text("90.00 %")
+            self.assertTrue(
+                any(call.get("formula_entry") == entry.entry_id for call in calls)
+            )
+            for width in (360, 1280):
+                await open_editor(width)
+                await expect(mode).to_have_value("soc_delta")
+                await expect(difference).to_have_value("12.5")
+                await expect(page.locator(".formula-value")).to_have_text("90.00 %")
+                self.assertTrue(
+                    await page.locator(".formula-grid").evaluate(
+                        "e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().right <= innerWidth"
+                    )
+                )
+            await mode.select_option("soc")
+            await expect(label("Start-SOC (%)")).to_have_value("40")
+            await label("Vollständiger Zyklus").check()
+            await label("Ziel-SOC (%)").fill("40")
+            await save.click()
+            await expect(page.locator(".footer")).to_contain_text("Formel 1")
+            await label("Ziel-SOC (%)").fill("80")
+            await save.click()
+            await expect(status).to_contain_text("Wartet auf Start")
+            await open_editor(360)
+            await expect(mode).to_have_value("soc")
+            await expect(label("Vollständiger Zyklus")).to_be_checked()
+            await mode.select_option("duration")
+            await label("Dauer (Minuten)").fill("30")
+            await expect(label("SOC-Entität")).to_have_count(0)
+            await expect(page.locator(".formula-value")).to_have_text("—")
+            await save.click()
+            await expect(status).to_contain_text("Misst seit")
+            await open_editor(360)
+            await expect(label("Dauer (Minuten)")).to_have_value("30")
+            await mode.select_option("live")
+            await expect(methods).to_have_count(0)
+            await save.click()
+            await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            saved = entry.options["workspace"]["formulas"][0]
+            self.assertNotIn("window", saved)
+            self.assertFalse(any("measurement" in t for t in saved["tokens"]))
+            await button("Formel entfernen").click()
+            await button("Formel hinzufügen").click()
+            await mode.select_option("duration")
+            await button("+ Entität").click()
+            await page.locator("open-hems-overview").evaluate("""panel => {
+                const hass = panel._hass;
+                panel.hass = {...hass, states:{"sensor.heat":{state:"15",attributes:{unit_of_measurement:"Wh"}}}};
+            }""")
+            await label("Entität", exact=True).fill("sensor.heat")
+            await page.keyboard.press("Enter")
+            await expect(methods).to_have_value("counter")
+            await methods.select_option("delta")
+            await save.click()
+            await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            await open_editor(1280)
+            await expect(methods).to_have_value("delta")
+            await expect(status).to_contain_text("sensor.heat")
 
     async def test_swiss_forecast_choice_save_and_reload(self):
         self.set_measurements()

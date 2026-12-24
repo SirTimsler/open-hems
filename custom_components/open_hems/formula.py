@@ -40,6 +40,7 @@ def compile_formula(tokens: list[dict]) -> tuple:
     """Parse an ordered list of blocks into postfix instructions."""
     instructions = []
     index = 0
+    measured = 0
 
     def operator():
         if index < len(tokens) and tokens[index]["kind"] == "operator":
@@ -47,7 +48,7 @@ def compile_formula(tokens: list[dict]) -> tuple:
         return None
 
     def factor():
-        nonlocal index
+        nonlocal index, measured
         op = operator()
         if op in ("+", "-"):
             index += 1
@@ -63,6 +64,11 @@ def compile_formula(tokens: list[dict]) -> tuple:
         elif index < len(tokens) and op is None:
             token = tokens[index]
             index += 1
+            if "measurement" in token:
+                # The same entity can appear with different methods in one formula.
+                instructions.append(("measurement", measured))
+                measured += 1
+                return
             kind = token["kind"]
             instructions.append(
                 (
@@ -96,7 +102,11 @@ def compile_formula(tokens: list[dict]) -> tuple:
 
 
 def evaluate_formula(
-    instructions: tuple, states, *, reports: list[datetime] | None = None
+    instructions: tuple,
+    states,
+    *,
+    reports: list[datetime] | None = None,
+    measurements: list[float] | None = None,
 ) -> float:
     """Evaluate a compiled formula from raw entity states with no side effects."""
     values = []
@@ -109,6 +119,10 @@ def evaluate_formula(
             if reports is not None and kind == "entity":
                 reports.append(state.last_reported)
             values.append(value)
+        elif kind == "measurement":
+            if measurements is None:
+                raise FormulaError("formula_missing_value")
+            values.append(measurements[operand])
         elif kind == "number":
             values.append(operand)
         elif kind == "negate":

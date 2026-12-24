@@ -97,6 +97,9 @@
     }
   },
   "exceptions": {
+    "formula_window": {
+      "message": "Wirkungsgrad → Formel {formula} · Wähle mindestens eine Entität und pro Entität eine Auswertung. Gib eine Dauer von 1 bis 525600 Minuten an. Für SOC-Messungen brauchst du einen SOC-Sensor und eine Differenz von 0,1 bis 100 Prozentpunkten oder zwei verschiedene Grenzen von 0 bis 100 %."
+    },
     "discharge_profile_name": {
       "message": "Batterie → Entladeprofil {profile} · Gib einen Profilnamen mit 1 bis 100 Zeichen ein."
     },

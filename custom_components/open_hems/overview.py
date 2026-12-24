@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import voluptuous as vol
 from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant, callback
@@ -40,7 +41,7 @@ from .readings import (
 from .readings import (
     fresh as reading_is_fresh,
 )
-from .settings import async_register_settings
+from .settings import async_register_settings, formula_readouts
 from .solar_forecast import FORECAST_PROVIDERS
 from .tariff_source import TARIFF_SOURCE_AGE
 from .vse_tariffs import ZONE
@@ -70,6 +71,7 @@ async def async_setup_overview(hass: HomeAssistant) -> None:
                 "island.js",
                 "savings.js",
                 "settings.js",
+                "formula-windows.js",
                 "pv-dispatch.js",
                 "entity-search.js",
                 "vse-view.js",
@@ -87,7 +89,7 @@ async def async_show_overview(hass: HomeAssistant, version: str) -> None:
         hass,
         frontend_url_path=_PANEL_PATH,
         webcomponent_name="open-hems-overview",
-        module_url=f"{_MODULE_PATH}?v={version}-battery-rules1",
+        module_url=f"{_MODULE_PATH}?v={version}-formula-windows2",
         sidebar_title="Open HEMS",
         sidebar_icon="mdi:home-lightning-bolt-outline",
         require_admin=True,
@@ -250,7 +252,7 @@ def _active_rules(load: LoadController, now: datetime) -> list[dict]:
 
 
 def overview_snapshot(
-    coordinator: OpenHemsCoordinator, now: datetime
+    coordinator: OpenHemsCoordinator, now: datetime, *, with_readouts: bool = False
 ) -> dict[str, Any]:
     """Report mapped inputs, latest requests and independently reported states."""
     load = coordinator.load
@@ -802,6 +804,7 @@ def overview_snapshot(
         phase_currents, phase_reserves, reserve_percent = {}, {}, None
     return {
         "entry": coordinator.entry.entry_id,
+        **({"formula_readouts": formula_readouts(coordinator)} if with_readouts else {}),
         "supply": {
             "mode": supply.state,
             "active": supply.active,
@@ -905,7 +908,9 @@ def overview_snapshot(
     }
 
 
-@websocket_api.websocket_command({"type": "open_hems/overview"})
+@websocket_api.websocket_command(
+    {"type": "open_hems/overview", vol.Optional("formula_entry"): str}
+)
 @websocket_api.require_admin
 @callback
 def websocket_overview(
@@ -917,7 +922,11 @@ def websocket_overview(
     connection.send_result(
         msg["id"],
         [
-            overview_snapshot(coordinator, now)
+            overview_snapshot(
+                coordinator,
+                now,
+                with_readouts=msg.get("formula_entry") == coordinator.entry.entry_id,
+            )
             for coordinator in hass.data.get(DOMAIN, {}).values()
         ],
     )

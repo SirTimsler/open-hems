@@ -97,6 +97,9 @@
     }
   },
   "exceptions": {
+    "formula_window": {
+      "message": "Efficiency → Formula {formula} · Choose at least one entity and a method for each input. Enter a duration of 1 to 525600 minutes. SOC measurements require a SOC sensor and a difference of 0.1 to 100 percentage points or two distinct limits from 0 to 100%."
+    },
     "discharge_profile_name": {
       "message": "Battery → Discharge profile {profile} · Enter a profile name with 1 to 100 characters."
     },

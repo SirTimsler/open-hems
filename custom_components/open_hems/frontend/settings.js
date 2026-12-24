@@ -9,6 +9,10 @@ const pickerUrl = new URL("entity-search.js", moduleUrl);
 pickerUrl.search = moduleUrl.search;
 const {entityField, loadEntityPicker} = await import(pickerUrl.href);
 
+const formulaUrl = new URL("formula-windows.js", moduleUrl);
+formulaUrl.search = moduleUrl.search;
+const {batteryFormula, defaultMethod, measuredName, measurementResult, methodOptions, windowFields} = await import(formulaUrl.href);
+
 const vseViewUrl = new URL("vse-view.js", moduleUrl);
 vseViewUrl.search = moduleUrl.search;
 const {displayVseStatus} = await import(vseViewUrl.href);
@@ -21,6 +25,7 @@ const vseComponents = {
 };
 
 const formulaSigns = {"+":"+", "-":"−", "*":"×", "/":"÷", "(":"(", ")":")"};
+const formatMeasuredNumber = new Intl.NumberFormat("de-CH", {maximumSignificantDigits:6});
 const formatFormulaNumber = new Intl.NumberFormat("de-CH", {maximumSignificantDigits:12});
 
 function formulaTokenName(token, hass) {
@@ -418,6 +423,8 @@ const style = `
   .formula-block label > span { font-size: 0.8em; }
   .formula-row-actions { grid-column: 4; display: flex; gap: 2px; }
   .formula-reference { grid-column: 2 / -1; overflow-wrap: anywhere; }
+  .formula-help, .formula-status { display: block; white-space: pre-line; margin: 6px 0 10px; line-height: 1.5; }
+  .formula-status:empty { display: none; }
   .formula-reading:empty { display: none; }
   .formula-row-actions button { padding: 3px 6px; min-width: 29px; }
   .formula-reading { text-align: end; overflow-wrap: anywhere; max-width: 10ch; }
@@ -644,6 +651,11 @@ export class OpenHemsSettings extends HTMLElement {
   }
 
   showSaveError(error) {
+    if (error.translation_key === "formula_window") {
+      const translated = this.hass.localize?.("component.open_hems.exceptions.formula_window.message", error.translation_placeholders);
+      this.setMessage(translated || (this.german ? error.message : "Check duration, SOC difference, SOC limits and formula inputs."), true);
+      return;
+    }
     const issue = this.profileError(error);
     if (issue && this.focusProfile(issue)) return;
     this.setMessage(issue?.message || error.message || "Speichern fehlgeschlagen.", true);
@@ -1243,7 +1255,7 @@ export class OpenHemsSettings extends HTMLElement {
       ...Object.values(this.work.voltage), this.work.frequency, tariff.price_source,
       ...phases.map(phase => wallbox["ev_" + phase]),
       ...this.work.loads.flatMap(load => [load.power, ...load.phases.map(row => row.current)]),
-      ...(this.work.formulas || []).flatMap(formula => formula.tokens.map(token => token.entity)),
+      ...(this.work.formulas || []).flatMap(formula => [formula.window?.battery_soc_entity, ...formula.tokens.map(token => token.entity)]),
       ...Object.values(options.inverter || {}), ...Object.values(options.battery || {}), ...Object.values(options.heating || {}),
       ...[...this.work.rules, ...this.work.device_rules, ...this.work.battery_rules].flatMap(rule => rule.conditions.map(condition => condition.entity)),
     ].filter(value => typeof value === "string" && value.startsWith("sensor.")))];
@@ -2103,20 +2115,35 @@ export class OpenHemsSettings extends HTMLElement {
     if (this.config.formulas_supported !== true) {
       return [el("p", "Der laufende Open-HEMS-Stand unterstützt freie Formeln noch nicht. Starte Home Assistant nach dem Update neu.")];
     }
-    return [
-      ...this.work.formulas.map(formula => this.formulaEditor(formula)),
-      this.button("Formel hinzufügen", () => this.add(this.work.formulas, {name:"Neue Formel", tokens:[]})),
-    ];
+    const buttons = el("div", null, "actions");
+    buttons.append(this.button(this.german ? "Formel hinzufügen" : "Add formula", () =>
+      this.add(this.work.formulas, {name:this.german ? "Neue Formel" : "New formula", tokens:[]})));
+    if (this.config.formula_readouts && this.config.data.battery_power_entity) {
+      const preset = this.button(this.german ? "Batteriezyklus hinzufügen" : "Add battery cycle", () =>
+        this.add(this.work.formulas, batteryFormula(this.config.data, this.german)));
+      buttons.append(preset);
+    }
+    return [...this.work.formulas.map(formula => this.formulaEditor(formula)), buttons];
+  }
+
+  updateMeasurementReadouts(readouts) {
+    if (JSON.stringify(this.config.formula_readouts) === JSON.stringify(readouts)) return;
+    this.config.formula_readouts = readouts;
+    this.savedConfig.formula_readouts = readouts;
+    for (const refresh of this.formulaReadouts) refresh();
   }
 
   formulaEditor(formula) {
+    const t = (de, en) => this.german ? de : en;
+    const methods = methodOptions(this.german);
+    const status = el("small", null, "formula-status");
     const list = el("ol", null, "formula-blocks");
     const expression = el("div", null, "formula-expression");
     const numbers = el("small", null, "formula-numbers");
     const value = el("output", null, "formula-value");
     value.setAttribute("aria-live", "polite");
     const readings = new Map();
-    const update = () => this.updateFormula({formula, expression, numbers, value, readings});
+    const update = () => this.updateFormula({formula, expression, numbers, value, readings, status});
     this.formulaReadouts.push(update);
     const move = (from, to, direction) => {
       if (from === to || to < 0 || to >= formula.tokens.length) return;
@@ -2135,18 +2162,23 @@ export class OpenHemsSettings extends HTMLElement {
       const label = formulaTokenName(token, this.hass);
       const grip = this.button("⠿", () => {});
       grip.className = "rule-grip";
-      grip.setAttribute("aria-label", label + " ziehen");
+      grip.setAttribute("aria-label", label + t(" ziehen", " · Drag"));
       grip.disabled = formula.tokens.length < 2;
       grip.addEventListener("pointerdown", event => this.startListDrag(event, list, index, grip, target => move(index, target)));
       const content = token.kind === "entity"
-        ? this.field("Entität", token, "entity", "entity", {domains:[], after:update})
+        ? this.field(t("Entität", "Entity"), token, "entity", "entity", {domains:[], after:entity => {
+          if (formula.window && entity && !token.measurement) {
+            token.measurement = defaultMethod(this.hass, entity);
+            this.render();
+          } else update();
+        }})
         : token.kind === "number"
-          ? this.field("Zahl", token, "value", "number", {after:update})
+          ? this.field(t("Zahl", "Number"), token, "value", "number", {after:update})
           : el("strong", formulaSigns[token.value]);
       const reading = el("small", null, "formula-reading");
       if (token.kind === "entity") readings.set(token, reading);
       const actions = el("div", null, "formula-row-actions");
-      for (const [dir, icon, title] of [[-1,"↑","Nach oben"],[1,"↓","Nach unten"]]) {
+      for (const [dir, icon, title] of [[-1,"↑",t("Nach oben", "Move up")],[1,"↓",t("Nach unten", "Move down")]]) {
         const button = this.button(icon, () => move(index, index + dir, dir));
         button.title = title;
         button.setAttribute("aria-label", title + " · " + label);
@@ -2155,11 +2187,15 @@ export class OpenHemsSettings extends HTMLElement {
         actions.append(button);
       }
       const remove = this.removeButton(formula.tokens, token, "×");
-      remove.setAttribute("aria-label", label + " entfernen");
+      remove.setAttribute("aria-label", label + t(" entfernen", " · Remove"));
       actions.append(remove);
       row.append(grip, content, reading, actions);
-      if (token.kind === "entity") {
-        const german = (this.hass?.language || "de").startsWith("de");
+      if (token.kind === "entity" && formula.window) {
+        const method = this.field(t("Auswertung", "Method"), token, "measurement", methods, {after:update});
+        method.classList.add("formula-reference");
+        row.append(method);
+      } else if (token.kind === "entity") {
+        const german = this.german;
         const reference = this.field(german ? "Historischer Startwert oder Konstante" : "Historical baseline or constant", token, "reference", "checkbox");
         reference.classList.add("formula-reference");
         reference.title = german ? "Regeln prüfen das Meldealter nur für Live-Werte. Ein Zahlenwert bleibt erforderlich." : "Rules check freshness only for live inputs. A numeric value is still required.";
@@ -2179,15 +2215,16 @@ export class OpenHemsSettings extends HTMLElement {
       return button;
     };
     const tools = el("div", null, "actions");
-    tools.append(add("+ Entität", {kind:"entity"}), add("+ Zahl", {kind:"number", value:1}),
+    tools.append(add(t("+ Entität", "+ Entity"), {kind:"entity"}), add(t("+ Zahl", "+ Number"), {kind:"number", value:1}),
       ...Object.entries(formulaSigns).map(([operator, sign]) => add(sign, {kind:"operator", value:operator})));
     const result = el("div", null, "formula-result");
-    result.append(el("strong", "Live-Ergebnis"), value, numbers,
-      this.field("Ergebniseinheit", formula, "unit", "text", {after:update}));
+    const heading = formula.window ? t("Letztes Ergebnis", "Last result") : t("Live-Ergebnis", "Live result");
+    result.append(el("strong", heading), value, numbers, status,
+      this.field(t("Ergebniseinheit", "Result unit"), formula, "unit", "text", {after:update}));
     const precision = this.config.formula_decimals;
     if (precision) {
       const choices = Array.from({length: precision.maximum + 1}, (_, places) => [places, String(places)]);
-      result.append(this.field("Nachkommastellen", formula, "decimals", choices,
+      result.append(this.field(t("Nachkommastellen", "Decimal places"), formula, "decimals", choices,
         {numeric:true, default:precision.default, after:update}));
     }
     const editor = el("div", null, "formula-grid");
@@ -2196,24 +2233,35 @@ export class OpenHemsSettings extends HTMLElement {
     blocks.append(expression, list, tools);
     editor.append(blocks, result);
     update();
-    return this.box(formula.name || "Neue Formel", this.fields(
-      this.field("Name der Formel", formula, "name"), this.field("Gruppe", formula, "group", this.optionsForGroups()),
-    ), editor, this.removeButton(this.work.formulas, formula, "Formel entfernen"));
+    const {fields, hints} = windowFields(this, formula, update);
+    return this.box(formula.name || t("Neue Formel", "New formula"), this.fields(
+      this.field(t("Name der Formel", "Formula name"), formula, "name"),
+      this.field(t("Gruppe", "Group"), formula, "group", this.optionsForGroups()),
+      ...fields,
+    ), ...hints, editor,
+      this.removeButton(this.work.formulas, formula, t("Formel entfernen", "Remove formula")));
   }
 
-  updateFormula({formula, expression, numbers, value, readings}) {
+  updateFormula({formula, expression, numbers, value, readings, status}) {
+    const measurement = formula.window ? measurementResult(this, formula, status) : null;
+    let index = 0;
     const resolved = formula.tokens.map(token => {
       if (token.kind === "operator") return formulaSigns[token.value];
       if (token.kind === "number") return finiteNumber(token.value) === null ? "—" : formatFormulaNumber.format(token.value);
       const state = this.hass?.states?.[token.entity];
-      const number = finiteNumber(state?.state);
+      const number = finiteNumber(measurement ? measurement.last?.values[index] : state?.state);
       const reading = readings.get(token);
-      const unit = state?.attributes?.unit_of_measurement;
-      const text = number === null ? (token.entity ? "Wert fehlt" : "Entität auswählen") : [formatFormulaNumber.format(number), unit].filter(Boolean).join(" ");
+      const unit = measurement ? measurement.last?.units[index++] : state?.attributes?.unit_of_measurement;
+      const missing = measurement ? "—" : (this.german ? "Wert fehlt" : "Missing value");
+      const display = number === null ? null : (measurement ? formatMeasuredNumber : formatFormulaNumber).format(number);
+      const text = display === null ? (token.entity ? missing : "") : [display, unit].filter(Boolean).join(" ");
       if (reading && reading.textContent !== text) reading.textContent = text;
-      return number === null ? "—" : formatFormulaNumber.format(number);
+      return display ?? "—";
     });
-    const formulaText = formula.tokens.map(token => formulaTokenName(token, this.hass)).join(" ");
+    const formulaText = formula.tokens.map(token => {
+      const name = formulaTokenName(token, this.hass);
+      return token.measurement ? measuredName(this, token, name) : name;
+    }).join(" ");
     if (expression.textContent !== formulaText) expression.textContent = formulaText;
     const resolvedText = resolved.join(" ");
     if (numbers.textContent !== resolvedText) numbers.textContent = resolvedText;
@@ -2224,7 +2272,9 @@ export class OpenHemsSettings extends HTMLElement {
       const formatter = places == null ? formatFormulaNumber : new Intl.NumberFormat(this.hass?.language || "de-CH", {
         minimumFractionDigits: places, maximumFractionDigits: places,
       });
-      resultText = [formatter.format(this.evaluateFormula(formula.tokens)), formula.unit].filter(Boolean).join(" ");
+      if (measurement?.error) throw Error(measurement.error);
+      const result = measurement ? measurement.value : this.evaluateFormula(formula.tokens);
+      resultText = result == null ? "—" : [formatter.format(result), formula.unit].filter(Boolean).join(" ");
       value.classList.remove("error");
     } catch (error) {
       resultText = error.message;
