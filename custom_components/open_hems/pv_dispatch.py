@@ -14,9 +14,10 @@ from homeassistant.util import dt as dt_util
 
 from .autonomy import solar_intervals
 from .battery_rules import BatteryPlan
-from .const import CONF_BATTERY_POWER, CONF_GRID_POWER
+from .const import CONF_BATTERY_POWER, CONF_GRID_POWER, MAX_FORECAST_AGE
 from .load_management import DEFAULT_FUSE, DEFAULT_RESERVE
 from .managed_loads import SAMPLE_SKEW
+from .morning_reserve import peak_start
 from .outputs import dispatch_loads
 from .pv_planning import Allocation, ChargePlan, allocate, charge_plan
 from .readings import POWER_TO_WATTS, energy_readings, number, pv_sources, reading
@@ -101,14 +102,48 @@ class PVDispatch:
         self.stopped: dict[str, datetime] = {}
         self.status: dict | None = None
         self.forecast: dict = {}
+        self.forecast_at: datetime | None = None
         self.hourly: dict[datetime, float] = {}
         self.updated: datetime | None = None
         self.base: float | None = None
+        self.base_updated: datetime | None = None
         self.last_watts = 0.0
         self.early = False
         self.no_draw_since: datetime | None = None
         self.retry_after: dict[str, datetime] = {}
         self.pending_off: set[str] = set()
+
+    def morning_values(
+        self, now: datetime, workspace: dict
+    ) -> dict[str, dict[str, float]]:
+        """Expose date-aligned conditions for opted-in rules, never modify a sensor."""
+        result = {}
+        for start in {
+            r["morning_start"]
+            for r in workspace.get("battery_rules", ())
+            if "morning_start" in r
+        }:
+            day = peak_start(now, start).date()
+            values: dict[str, float] = {}
+            if self.updated and timedelta() <= now - self.updated <= MAX_FORECAST_AGE:
+                powers = [
+                    w
+                    for ts, w in self.hourly.items()
+                    if dt_util.as_local(ts).date() == day
+                ]
+                if powers:
+                    values["morning_peak_kw"] = max(powers) / 1000
+            if (
+                self.forecast_at
+                and timedelta() <= now - self.forecast_at <= MAX_FORECAST_AGE
+            ):
+                offset = (day - dt_util.as_local(self.forecast_at).date()).days
+                if offset in (0, 1):
+                    energy = self.forecast.get(("today", "tomorrow")[offset])
+                    if energy is not None:
+                        values["morning_kwh"] = energy
+            result[start] = values
+        return result
 
     def safe_command(self, entity: str, service: str, value: float | None) -> bool:
         return any(

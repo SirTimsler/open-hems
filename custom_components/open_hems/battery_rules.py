@@ -8,6 +8,7 @@ from datetime import datetime
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
+from .morning_reserve import MorningReserve
 from .workspace import evaluate_conditions
 
 
@@ -41,6 +42,8 @@ class BatteryPlan:
     status: str = "battery_mode_hold"
     phase: str | None = None
     at_reserve: bool = False
+    morning: MorningReserve | None = None
+    night_guard: bool = False
     constrained_by: str | None = None
     surplus: float | None = None
     power: dict[str, float] = field(default_factory=dict)
@@ -98,7 +101,9 @@ class BatteryPlan:
                     if all(m in ("automatic", "charge_only") for m in modes)
                     else "hold"
                 )
-        return "automatic"
+        # The implicit automatic mode must not drain a protected battery
+        # between the end of the night permission and the start of peak hours.
+        return "charge_only" if self.night_guard else "automatic"
 
     def select_power(self, hardware: dict) -> None:
         """Profiles apply only in discharge-only mode. Direct caps also apply in Auto."""
@@ -184,6 +189,8 @@ def plan_battery_rules(
         in_time = start is None or (
             start <= time < end if start < end else time >= start or time < end
         )
+        if rule["enabled"] and "morning_start" in rule:
+            result.night_guard |= time >= start or time < rule["morning_start"]
         issues = []
         reason = None
         if not rule["enabled"]:

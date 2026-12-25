@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from asyncio import Lock, gather, timeout
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from math import floor, isfinite
 from time import monotonic
@@ -886,6 +886,12 @@ class LoadController:
                 else None,
                 "condition_issues": battery.issues.get(key, []),
             }
+            if (
+                action == "mode"
+                and battery.morning
+                and battery.selected.get("mode") is rule
+            ):
+                item["morning"] = asdict(battery.morning)
             if action == "dispatch" and not reason:
                 preview = self.pv_dispatch.plan(
                     config,

@@ -31,6 +31,7 @@
     },
     "error": {
       "workspace": "Prüfe die Zuordnung der Netz- und Ersatzmessungen unter Open HEMS → Konfiguration.",
+      "morning_reserve": "Ordne für die Morgenreserve die PV-, Netz- und Batterieleistung sowie den Ladezustand zu.",
       "battery_soc": "Aktive Batterieregeln benötigen einen Sensor für den Ladezustand.",
       "battery_power": "Für die PV-Freigabe braucht die Batterie die PV-Leistung. Für die Überschussschwelle und die PV-Verteilung sind auch Netz- und Batterieleistung erforderlich.",
       "cost_grid": "Die aktive Kostenerfassung benötigt die Netzleistung.",
@@ -97,6 +98,10 @@
     }
   },
   "exceptions": {
+      "morning_source": {"message": "Die PV-Prognose für den Zieltag setzt eine aktive Morgenreserve voraus."},
+    "morning_reserve": {"message": "Morgenreserve · Ordne unter Messungen die PV-, Netz- und Batterieleistung sowie den Ladezustand zu."},
+    "morning_period": {"message": "Morgenreserve · Wähle Automatik oder Nur Entladen und ein Zeitfenster über Mitternacht, das spätestens zu Beginn des Hochtarifs endet."},
+    "morning_capacity": {"message": "Morgenreserve · Trage unter Batterie die nutzbare Kapazität in kWh ein."},
     "formula_window": {
       "message": "Wirkungsgrad → Formel {formula} · Wähle mindestens eine Entität und pro Entität eine Auswertung. Gib eine Dauer von 1 bis 525600 Minuten an. Für SOC-Messungen brauchst du einen SOC-Sensor und eine Differenz von 0,1 bis 100 Prozentpunkten oder zwei verschiedene Grenzen von 0 bis 100 %."
     },

@@ -170,6 +170,8 @@ Unter **Open HEMS → Konfiguration → Wirkungsgrad** kannst du mit Live-Werten
 
 Unter **Batterie** konfigurierst du die Fronius-Entitäten, Entladeprofile und die Daten zur Restlaufzeit. Unter **Regeln** ordnest du Betriebsart, Lade- und Entladegrenzen, Watt-Limits, PV-Ladefreigabe, PV-Ladepriorität und Überschussverteilung einzeln an. Pro Funktion gilt die oberste passende Regel. Für HT und NT kannst du zwei getrennte Betriebsartregeln anlegen. Als Ladebedingung kann ein minimaler PV-Überschuss, eine minimale PV-Erzeugung oder beides vorgegeben werden. Open HEMS steuert den Fronius-Batteriemodus und die Netzladefreigabe über Home-Assistant-Entitäten. Die Übersicht zeigt die aktuelle Betriebsphase und den Grund für die jeweilige Entscheidung. Siehe [Anleitung zur Batteriesteuerung](docs/KONFIGURATION.md#batterie-mit-pv-laden-und-für-den-hausverbrauch-entladen).
 
+Mit der optionalen [Morgenreserve für den Hochtarif](docs/KONFIGURATION.md#morgenreserve-für-den-hochtarif) darf eine Nachtregel nur die Energie oberhalb der normalen Entladegrenze und des berechneten Morgenbedarfs freigeben. Die Regel reserviert die volle Grundlast bis zur ersten ausreichenden PV-Stunde.
+
 ## Lastmanagement und Stromtarife
 
 Wähle **JSON / VSE-Standard**, um veröffentlichte Schweizer Stromtarifprodukte zu importieren. Die Oberfläche zeigt aktuelle und bevorstehende Preise, Tarifbestandteile und ein 72-Stunden-Diagramm. Die [Anleitung zu Schweizer Stromtarifen](docs/STROMTARIFE.md) beschreibt das Beispiel der Technischen Betriebe Wil (TBW), die Einrichtung über HACS, die Preisvalidierung und das Rückfallverhalten bei fehlenden Tarifdaten.

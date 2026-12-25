@@ -155,6 +155,115 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                         )
                     )
 
+    async def test_morning_reserve_save_and_reload(self):
+        from homeassistant.helpers import entity_registry
+        from homeassistant.util import dt as dt_util
+
+        from tests.test_morning_reserve import at, local, night_rules
+        from tests.test_solar_forecast import curve
+
+        entry = await self.add_open_hems()
+        provider = await add_provider(self.hass)
+        draft = _snapshot(entry)
+        draft["data"]["battery_soc_entity"] = "sensor.soc"
+        workspace = draft["options"]["workspace"] = night_rules()
+        workspace["forecasts"] = [
+            {"id": "solar", "name": "Dach", "entry": provider.entry_id}
+        ]
+        rule = workspace["battery_rules"][0]
+        for key in ("morning_start", "start_time", "end_time"):
+            del rule[key]
+        rule.update(name="Schöne Zukunft", conditions=[])
+        core, options = _validated(entry, draft, [], self.hass)
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        now = at(27, 22)
+        publish = self.hass.states.async_set
+        for name, value in (
+            ("test_grid", -500),
+            ("test_pv", 0),
+            ("test_battery", 0),
+            ("soc", 100),
+        ):
+            publish(
+                f"sensor.{name}",
+                value,
+                {"unit_of_measurement": "%" if name == "soc" else "W"},
+                timestamp=now.timestamp(),
+            )
+        for key, hours in (
+            ("energy_today", []),
+            (
+                "energy_tomorrow",
+                [
+                    curve(at(28, 10), 490),
+                    curve(at(28, 11), 500),
+                    curve(at(28, 12), 6100),
+                ],
+            ),
+        ):
+            sensor = entity_registry.async_get(self.hass).async_get_or_create(
+                "sensor",
+                provider.domain,
+                f"{provider.entry_id}_{key}",
+                config_entry=provider,
+            )
+            publish(
+                sensor.entity_id,
+                8,
+                {"unit_of_measurement": "kWh", "forecast": hours},
+                timestamp=now.timestamp(),
+            )
+        with (
+            patch.object(dt_util, "as_local", side_effect=local),
+            patch.object(dt_util, "utcnow", return_value=now),
+        ):
+            self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+            async with self.panel() as (page, button, _):
+
+                async def open_rule():
+                    await button("Konfiguration").click()
+                    await button("Regeln").click()
+                    await page.get_by_text("Schöne Zukunft", exact=True).first.click()
+
+                await open_rule()
+                option = page.get_by_label("Morgenreserve für den Hochtarif")
+                label = page.get_by_label
+                await expect(option).not_to_be_checked()
+                await option.check()
+                await expect(label("Nachtfreigabe von")).to_have_value("21:00")
+                await expect(label("Nachtfreigabe bis")).to_have_value("06:00")
+                await expect(label("Beginn des Hochtarifs")).to_have_value("07:00")
+                await button("Bedingung hinzufügen").click()
+                await label("Quelle", exact=True).select_option("morning_peak_kw")
+                await label("Vergleich", exact=True).select_option("gt")
+                await label("Vergleichswert").fill("6")
+                await expect(page.locator(".rule-condition-status")).to_have_text(
+                    "Erfüllt"
+                )
+                summary = page.locator(".morning-summary")
+                await expect(summary).to_contain_text("Morgenreserve 2 kWh")
+                await expect(summary).to_contain_text("Nachtgrenze 40 %")
+                await expect(summary).to_contain_text("Für die Nacht frei 6 kWh")
+                await button("«Regeln» speichern").click()
+                await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+                await page.set_viewport_size({"width": 1280, "height": 800})
+                await page.reload()
+                await open_rule()
+                await expect(option).to_be_checked()
+                await expect(label("Quelle", exact=True)).to_have_value(
+                    "morning_peak_kw"
+                )
+                await expect(summary).to_contain_text("500 W 07:00–11:00")
+                await label("Beginn des Hochtarifs").fill("07:30")
+                await expect(summary).to_contain_text("Morgenreserve 1.75 kWh")
+                await label("Quelle", exact=True).select_option("morning_kwh")
+                await label("Vergleich", exact=True).select_option("gt")
+                await label("Vergleichswert").fill("6")
+                await expect(summary).to_contain_text("Für die Nacht frei 6.25 kWh")
+                await expect(page.locator(".rule-condition-status")).to_have_text(
+                    "Erfüllt"
+                )
+
     async def test_formula_windows_cycle_duration_and_live_on_mobile_and_desktop(self):
         self.set_measurements()
         entry = await self.add_open_hems()

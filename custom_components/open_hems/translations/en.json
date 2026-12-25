@@ -31,6 +31,7 @@
     },
     "error": {
       "workspace": "Check grid and backup measurements in Open HEMS → Configuration.",
+      "morning_reserve": "Assign solar, grid and battery power and state of charge for the morning reserve.",
       "battery_soc": "Active battery rules require a state of charge sensor.",
       "battery_power": "Solar control requires PV power. Both the surplus threshold and PV load allocation also require grid and battery power.",
       "cost_grid": "Active energy cost tracking requires grid power.",
@@ -97,6 +98,10 @@
     }
   },
   "exceptions": {
+      "morning_source": {"message": "Forecast conditions for the target day require the morning reserve option."},
+    "morning_reserve": {"message": "Morning reserve · Assign solar, grid and battery power and state of charge under Measurements."},
+    "morning_period": {"message": "Morning reserve · Choose Automatic or Discharge only and an overnight window ending no later than the start of peak hours."},
+    "morning_capacity": {"message": "Morning reserve · Enter the usable capacity in kWh under Battery."},
     "formula_window": {
       "message": "Efficiency → Formula {formula} · Choose at least one entity and a method for each input. Enter a duration of 1 to 525600 minutes. SOC measurements require a SOC sensor and a difference of 0.1 to 100 percentage points or two distinct limits from 0 to 100%."
     },

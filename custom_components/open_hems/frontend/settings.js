@@ -1,7 +1,7 @@
 const moduleUrl = new URL(import.meta.url);
 const pvUrl = new URL("pv-dispatch.js", moduleUrl);
 pvUrl.search = moduleUrl.search;
-const {pvButton, pvLoadCard, pvRule, pvSummary} = await import(pvUrl.href);
+const {pvButton, pvLoadCard, pvRule, pvSummary, morningSummary} = await import(pvUrl.href);
 const islandUrl = new URL("island.js",moduleUrl);
 islandUrl.search=moduleUrl.search;
 const {autonomySettings,islandSettings,notificationSettings}=await import(islandUrl.href);
@@ -219,6 +219,7 @@ const controlReasons = {
 const controlReasonsEn = {
   battery_profile_idle: "Only applies in Discharge only",
   battery_missing_measurement: "Battery reading missing or stale",
+  morning_no_forecast: "Target day forecast unavailable",
   battery_grid_measurement_missing: "A phase reading is missing or stale",
   rule_inputs_invalid: "Condition unavailable", device_rule_matches: "Conditions met",
   device_rule_disabled: "Rule disabled", device_rule_no_match: "Conditions not met",
@@ -245,6 +246,7 @@ const reasonLabels = {
   battery_cycle_priority: "Batterieregeln belegen diesen Ausgang",
   battery_profile_idle: "Wirkt nur bei «Nur Entladen»",
   battery_missing_measurement: "Batteriemesswert fehlt oder ist veraltet",
+  morning_no_forecast: "Aktuelle PV-Prognose für den Zieltag fehlt",
   battery_grid_measurement_missing: "Phasenstrom fehlt oder ist veraltet",
   battery_limits_conflict: "Die Entladegrenze muss unter der Ladegrenze liegen",
   battery_rule_outside_time: "Ausserhalb des eingestellten Zeitfensters",
@@ -651,6 +653,10 @@ export class OpenHemsSettings extends HTMLElement {
   }
 
   showSaveError(error) {
+    if (error.translation_key?.startsWith("morning_")) {
+      this.setMessage(this.hass.localize?.("component.open_hems.exceptions." + error.translation_key + ".message") || error.message, true);
+      return;
+    }
     if (error.translation_key === "formula_window") {
       const translated = this.hass.localize?.("component.open_hems.exceptions.formula_window.message", error.translation_placeholders);
       this.setMessage(translated || (this.german ? error.message : "Check duration, SOC difference, SOC limits and formula inputs."), true);
@@ -1482,9 +1488,12 @@ export class OpenHemsSettings extends HTMLElement {
             : row.constrained_by ? t("Begrenzt durch ", "Limited by ") + row.constrained_by
             : row.action === "blocked" ? reasons[row.reason] || t("Wartet", "Waiting")
             : t("Ausgewählt", "Selected");
+          if (row.morning) node.textContent = morningSummary(row.morning, this.german, true);
         }
         const issue = preview.error && this.profileError(preview);
-        const rows = preview.error ? [el("p", issue?.message || preview.error, "error")] : this.rulePreviewRows(preview.rows);
+        const message = preview.translation_key?.startsWith("morning_")
+          ? this.hass.localize?.("component.open_hems.exceptions." + preview.translation_key + ".message") : "";
+        const rows = preview.error ? [el("p", message || issue?.message || preview.error, "error")] : this.rulePreviewRows(preview.rows);
         if (issue) rows.push(this.profileLink(issue));
         view.result.replaceChildren(...rows);
       }
@@ -1511,6 +1520,7 @@ export class OpenHemsSettings extends HTMLElement {
     return [...rows].sort((a, b) => b.priority - a.priority).map(row => {
       const preview = el("div");
       preview.append(el("p", row.name + " · " + (states[row.action] || row.action) + " · " + (reasons[row.reason] || row.reason)));
+      if (row.morning) preview.append(el("p", morningSummary(row.morning, german), "morning-summary"));
       if (row.dispatch) preview.append(el("p", pvSummary(row.dispatch, this.hass.language, reasons)));
       const targets = Object.entries(row.targets || {});
       if (targets.length) preview.append(el("small", targets.map(([phase, amps]) => phase.toUpperCase() + " " + amps + " A").join(" · ")));
@@ -1524,7 +1534,7 @@ export class OpenHemsSettings extends HTMLElement {
         const issues = el("ul");
         issues.append(...row.condition_issues.map(issue => {
           const entity = this.hass?.states?.[issue.entity]?.attributes?.friendly_name || issue.entity;
-          return el("li", [entity, reasonLabels[issue.reason]].filter(Boolean).join(" · "));
+          return el("li", [entity, reasons[issue.reason]].filter(Boolean).join(" · "));
         }));
         preview.append(issues);
       }
@@ -1750,13 +1760,14 @@ export class OpenHemsSettings extends HTMLElement {
         this.sequence(rule.start, "Beim Start"), this.sequence(rule.stop, "Beim Ende (optional)"),
       ];
     }
+    const night = rule.morning_start !== undefined;
     return [...this.batteryRule(rule), this.fields(
-      this.field(this.german ? "Von (optional)" : "From (optional)", rule, "start_time", "time"),
-      this.field(this.german ? "Bis (optional)" : "Until (optional)", rule, "end_time", "time"),
+      this.field(night ? (this.german ? "Nachtfreigabe von" : "Night discharge from") : (this.german ? "Von (optional)" : "From (optional)"), rule, "start_time", "time", {required:night}),
+      this.field(night ? (this.german ? "Nachtfreigabe bis" : "Night discharge until") : (this.german ? "Bis (optional)" : "Until (optional)"), rule, "end_time", "time", {required:night}),
     ), conditions];
   }
 
-  conditionsEditor(owner, group = false) {
+  conditionsEditor(owner, group = false, rule = owner) {
     const append = condition => {
       owner.conditions.push(condition);
       this.changed();
@@ -1778,13 +1789,13 @@ export class OpenHemsSettings extends HTMLElement {
       ...(owner.conditions.length ? [this.field("Logik", owner, "logic", conditionLogic, {default: "all"})]
         : [el("small", "Ohne Bedingung gilt die Regel jederzeit.")]),
       ...owner.conditions.map(condition => condition.source === "group"
-        ? this.conditionsEditor(condition, owner.conditions)
-        : this.conditionEditor(owner.conditions, condition, !group || owner.conditions.length > 1)),
+        ? this.conditionsEditor(condition, owner.conditions, rule)
+        : this.conditionEditor(owner.conditions, condition, !group || owner.conditions.length > 1, rule)),
       actions);
-    return group ? this.markRuleCondition(box, () => owner) : box;
+    return group ? this.markRuleCondition(box, () => ({...owner, morning_start:rule.morning_start})) : box;
   }
 
-  conditionEditor(list, condition, removable) {
+  conditionEditor(list, condition, removable, rule) {
     const source = condition.source;
     // These shortcuts select ordinary HA sensors from the active installation.
     // Keep existing conditions and portable backups in the same entity format.
@@ -1793,6 +1804,12 @@ export class OpenHemsSettings extends HTMLElement {
       ? {base_load: "Grundlast", runtime_base: "Restlaufzeit bei Grundlast", runtime_now: "Restlaufzeit bei aktueller Last"}
       : {base_load: "Baseload", runtime_base: "Runtime at baseload", runtime_now: "Runtime at current load"};
     const shortcuts = Object.keys(estimates).map(key => [key, names[key]]);
+    if (rule.morning_start !== undefined || ["morning_kwh", "morning_peak_kw"].includes(source)) {
+      shortcuts.push(
+        ["morning_kwh", this.german ? "PV-Ertrag am Zieltag (kWh)" : "Target day solar energy (kWh)"],
+        ["morning_peak_kw", this.german ? "PV-Spitzenleistung am Zieltag (kW)" : "Target day peak solar power (kW)"],
+      );
+    }
     const selected = source === "entity" && !condition.attribute
       ? Object.keys(estimates).find(key => estimates[key] === condition.entity) : null;
     const choices = [...conditionSources.slice(0, 2), ...shortcuts, ...conditionSources.slice(2)];
@@ -1823,6 +1840,7 @@ export class OpenHemsSettings extends HTMLElement {
         window: [["on", "Aktiv"], ["off", "Inaktiv"]],
         tariff_level: [["high", "Hochtarif"], ["low", "Niedertarif"]],
         price: "number", calculation: "number", time: "time",
+        morning_kwh: "number", morning_peak_kw: "number",
       };
       fields.push(this.fields(
         this.field("Vergleich", condition, "op", ["window", "tariff_level","supply"].includes(source) ? comparisons.slice(0, 2) : comparisons),
@@ -1831,7 +1849,7 @@ export class OpenHemsSettings extends HTMLElement {
     }
     return this.markRuleCondition(
       this.box("Bedingung", ...fields, ...(removable ? [this.removeButton(list, condition, "Bedingung entfernen")] : [])),
-      () => condition,
+      () => ({...condition, morning_start:rule.morning_start}),
     );
   }
 
@@ -2012,6 +2030,32 @@ export class OpenHemsSettings extends HTMLElement {
     }));
   }
 
+  morningSettings(rule) {
+    if (!["automatic", "discharge_only"].includes(rule.target)) return [];
+    const t = (de, en) => this.german ? de : en;
+    const option = {enabled: rule.morning_start !== undefined};
+    const fields = [this.field(t("Morgenreserve für den Hochtarif", "Morning reserve for peak hours"),
+      option, "enabled", "checkbox", {render: true, after: checked => {
+        if (!checked) {
+          delete rule.morning_start;
+          return;
+        }
+        const window = rule.conditions.find(c => c.source === "time_range" && c.value > c.end_time);
+        rule.start_time ||= window?.value || "21:00";
+        rule.end_time ||= window?.end_time || "06:00";
+        rule.morning_start = "07:00";
+      }})];
+    if (option.enabled) {
+      fields.push(this.field(t("Beginn des Hochtarifs", "Start of peak hours"), rule, "morning_start", "time",
+        {required:true, keepEmpty:true}),
+        el("small", t("Für eine Prognosebedingung über Mitternacht wähle unter Quelle den PV-Ertrag (kWh) oder die PV-Spitzenleistung (kW) am Zieltag. Vor Mitternacht gilt morgen, danach heute.",
+          "For an overnight forecast condition, select target day solar energy (kWh) or peak power (kW). This uses tomorrow before midnight and today afterwards.")),
+        el("small", t("Zur aktiven Entladegrenze kommt die volle Grundlast ab dieser Uhrzeit hinzu, bis die erste PV-Prognosestunde den Bedarf deckt. Frühere PV-Erträge bleiben als Puffer. Ohne aktive Entladegrenze, aktuelle Grundlast oder ausreichende Stundenprognose bleibt die Entladung gesperrt.",
+          "The full baseload from this time to the first sufficient solar forecast hour is added to the active discharge floor. Earlier solar production provides a buffer. Discharge is blocked without an active floor, fresh baseload or sufficient hourly forecast.")));
+    }
+    return fields;
+  }
+
   batteryRule(rule) {
     const t = (de, en) => this.german ? de : en;
     const modes = this.german ? batteryModes : batteryModesEn;
@@ -2022,9 +2066,14 @@ export class OpenHemsSettings extends HTMLElement {
     const choose = ["", t("Auswählen", "Select")];
     switch (rule.action) {
       case "mode":
-        return [field(t("Betriebsart", "Mode"), "target", [choose, ...modes]),
+        return [field(t("Betriebsart", "Mode"), "target", [choose, ...modes], {
+          render: true, after: value => {
+            if (!["automatic", "discharge_only"].includes(value)) delete rule.morning_start;
+          },
+        }),
           hint("Automatik erlaubt PV-Laden und Entladen. Nur Laden sperrt die Entladung. Die Netzladung bleibt aus.",
-            "Automatic allows solar charging and discharging. Charge only blocks discharge. Grid charging stays off.")];
+            "Automatic allows solar charging and discharging. Charge only blocks discharge. Grid charging stays off."),
+          ...this.morningSettings(rule)];
       case "profile":
         return [field(t("Entladeprofil", "Discharge profile"), "target", [choose, ...profiles]),
           hint("Wirkt bei «Nur Entladen». Profil und Entladeleistung teilen sich die Priorität.",
@@ -2089,8 +2138,8 @@ export class OpenHemsSettings extends HTMLElement {
         this.fields(
           this.field(t("Nutzbare Batteriekapazität (kWh)", "Usable capacity (kWh)"), cycle, "capacity_kwh", "number", {min:0.1,max:10000}),
           this.field(t("Maximale Ladeleistung laut Datenblatt (W)", "Rated charge power (W)"), cycle, "charge_w", "number", {min:1,max:1000000})),
-        el("p", t("Für die optimierte PV-Ladepriorität. Eine Leistungsbegrenzung richtest du unter Regeln ein.",
-          "Used for optimized solar priority. Configure actual power limits under Rules."))),
+        el("p", t("Die Kapazität gilt für Morgenreserve und PV-Ladepriorität. Eine Leistungsbegrenzung richtest du unter Regeln ein.",
+          "Capacity is used for morning reserve and solar priority. Configure actual power limits under Rules."))),
       autonomySettings(this),
       this.config.battery_rules_supported === true ? this.box(this.german ? "Entladeprofile" : "Discharge profiles",
         el("p", this.german
