@@ -21,6 +21,7 @@ from custom_components.open_hems.settings import (
     websocket_preview,
     websocket_save,
     websocket_savings,
+    websocket_vse_status,
 )
 from tests.test_open_hems import HomeAssistantTestCase
 from tests.test_solar_forecast import add_provider
@@ -43,6 +44,7 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                 "open_hems/settings": websocket_get,
                 "open_hems/settings/import": websocket_import,
                 "open_hems/settings/save": websocket_save,
+                "open_hems/settings/vse_status": websocket_vse_status,
                 "open_hems/settings/preview": websocket_preview,
             }[message["type"]]
             connection = MagicMock()
@@ -107,6 +109,160 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             yield page, button, calls
             self.assertFalse(errors)
             await browser.close()
+
+    async def test_tariff_period_across_the_weekend(self):
+        from tests.test_vse_tariffs import Catalog, at, selection, tbw_document
+
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        catalog = Catalog(tbw_document())
+        self.hass.config_entries.async_update_entry(
+            entry,
+            options={"workspace": {"tariff_mode": "vse", "vse": selection(catalog)}},
+        )
+        with (
+            patch(
+                "custom_components.open_hems.vse_source.async_catalog",
+                return_value=catalog,
+            ),
+            patch(
+                "custom_components.open_hems.vse_source.dt_util.utcnow",
+                return_value=at("2026-12-25T22:35"),
+            ),
+        ):
+            self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+            await self.hass.data["open_hems"][entry.entry_id].load.vse.async_refresh(
+                force=True
+            )
+            async with self.panel() as (page, button, _):
+                await button("Konfiguration").click()
+                await button("Stromtarife").click()
+                for width in (360, 1280):
+                    await page.set_viewport_size({"width": width, "height": 820})
+                    cards = page.locator(".vse-card")
+                    await expect(cards.nth(0)).to_contain_text("28.12.26")
+                    await expect(cards.nth(1)).to_contain_text("Hochtarif")
+                    await expect(cards.nth(1)).to_contain_text("+14.04")
+                    await expect(cards.nth(3)).to_contain_text("Bereits aktiv")
+                    await expect(cards.nth(3)).to_contain_text("56 h 25 min")
+                    await expect(page.locator(".vse-line")).to_have_count(3)
+                    await expect(page.locator(".vse-prices")).to_contain_text(
+                        "72 Stunden"
+                    )
+                    self.assertTrue(
+                        await cards.evaluate_all(
+                            "nodes => nodes.every(n => n.scrollWidth <= n.clientWidth + 1)"
+                        )
+                    )
+
+    async def test_morning_reserve_save_and_reload(self):
+        from homeassistant.helpers import entity_registry
+        from homeassistant.util import dt as dt_util
+
+        from tests.test_morning_reserve import at, local, night_rules
+        from tests.test_solar_forecast import curve
+
+        entry = await self.add_open_hems()
+        provider = await add_provider(self.hass)
+        draft = _snapshot(entry)
+        draft["data"]["battery_soc_entity"] = "sensor.soc"
+        workspace = draft["options"]["workspace"] = night_rules()
+        workspace["forecasts"] = [
+            {"id": "solar", "name": "Dach", "entry": provider.entry_id}
+        ]
+        rule = workspace["battery_rules"][0]
+        for key in ("morning_start", "start_time", "end_time"):
+            del rule[key]
+        rule.update(name="Schöne Zukunft", conditions=[])
+        core, options = _validated(entry, draft, [], self.hass)
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        now = at(27, 22)
+        publish = self.hass.states.async_set
+        for name, value in (
+            ("test_grid", -500),
+            ("test_pv", 0),
+            ("test_battery", 0),
+            ("soc", 100),
+        ):
+            publish(
+                f"sensor.{name}",
+                value,
+                {"unit_of_measurement": "%" if name == "soc" else "W"},
+                timestamp=now.timestamp(),
+            )
+        for key, hours in (
+            ("energy_today", []),
+            (
+                "energy_tomorrow",
+                [
+                    curve(at(28, 10), 490),
+                    curve(at(28, 11), 500),
+                    curve(at(28, 12), 6100),
+                ],
+            ),
+        ):
+            sensor = entity_registry.async_get(self.hass).async_get_or_create(
+                "sensor",
+                provider.domain,
+                f"{provider.entry_id}_{key}",
+                config_entry=provider,
+            )
+            publish(
+                sensor.entity_id,
+                8,
+                {"unit_of_measurement": "kWh", "forecast": hours},
+                timestamp=now.timestamp(),
+            )
+        with (
+            patch.object(dt_util, "as_local", side_effect=local),
+            patch.object(dt_util, "utcnow", return_value=now),
+        ):
+            self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+            async with self.panel() as (page, button, _):
+
+                async def open_rule():
+                    await button("Konfiguration").click()
+                    await button("Regeln").click()
+                    await page.get_by_text("Schöne Zukunft", exact=True).first.click()
+
+                await open_rule()
+                option = page.get_by_label("Morgenreserve für den Hochtarif")
+                label = page.get_by_label
+                await expect(option).not_to_be_checked()
+                await option.check()
+                await expect(label("Nachtfreigabe von")).to_have_value("21:00")
+                await expect(label("Nachtfreigabe bis")).to_have_value("06:00")
+                await expect(label("Beginn des Hochtarifs")).to_have_value("07:00")
+                await button("Bedingung hinzufügen").click()
+                await label("Quelle", exact=True).select_option("morning_peak_kw")
+                await label("Vergleich", exact=True).select_option("gt")
+                await label("Vergleichswert").fill("6")
+                await expect(page.locator(".rule-condition-status")).to_have_text(
+                    "Erfüllt"
+                )
+                summary = page.locator(".morning-summary")
+                await expect(summary).to_contain_text("Morgenreserve 2 kWh")
+                await expect(summary).to_contain_text("Nachtgrenze 40 %")
+                await expect(summary).to_contain_text("Für die Nacht frei 6 kWh")
+                await button("«Regeln» speichern").click()
+                await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+                await page.set_viewport_size({"width": 1280, "height": 800})
+                await page.reload()
+                await open_rule()
+                await expect(option).to_be_checked()
+                await expect(label("Quelle", exact=True)).to_have_value(
+                    "morning_peak_kw"
+                )
+                await expect(summary).to_contain_text("500 W 07:00–11:00")
+                await label("Beginn des Hochtarifs").fill("07:30")
+                await expect(summary).to_contain_text("Morgenreserve 1.75 kWh")
+                await label("Quelle", exact=True).select_option("morning_kwh")
+                await label("Vergleich", exact=True).select_option("gt")
+                await label("Vergleichswert").fill("6")
+                await expect(summary).to_contain_text("Für die Nacht frei 6.25 kWh")
+                await expect(page.locator(".rule-condition-status")).to_have_text(
+                    "Erfüllt"
+                )
 
     async def test_formula_windows_cycle_duration_and_live_on_mobile_and_desktop(self):
         self.set_measurements()

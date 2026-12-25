@@ -37,6 +37,7 @@ from .load_management import (
     WALLBOX_RULE_TARGET,
     PriceSlot,
 )
+from .morning_reserve import MORNING_SOURCES
 from .readings import (
     BINARY_DOMAINS,
     POWER_TO_WATTS,
@@ -200,6 +201,7 @@ _CONDITION = vol.Schema(
             (
                 "entity",
                 "calculation",
+                *MORNING_SOURCES,
                 "supply",
                 "price",
                 "window",
@@ -291,7 +293,10 @@ _DISPATCH = vol.Schema(
 )
 _POWER_W = bounded(1, 1000000)
 _BATTERY_ACTIONS = {
-    "mode": {vol.Required("target"): vol.In(BATTERY_MODES)},
+    "mode": {
+        vol.Required("target"): vol.In(BATTERY_MODES),
+        vol.Optional("morning_start"): str,
+    },
     "profile": {vol.Required("target"): _ID},
     "reserve": {vol.Required("lower_soc"): bounded(0, 100)},
     "charge_limit": {
@@ -813,12 +818,23 @@ def split_battery_rules(workspace: dict) -> dict:
 def validate_rule_sources(rules: list, core: dict) -> None:
     """Validate all potentially active alternatives, not just today's winners."""
     for rule in rules:
-        if not rule["enabled"] or rule["action"] in (
-            "mode",
-            "profile",
-            "charge_power",
-            "discharge_power",
+        if not rule["enabled"]:
+            continue
+        if "morning_start" in rule and not all(
+            core.get(key)
+            for key in (
+                CONF_PV_POWER,
+                CONF_GRID_POWER,
+                CONF_BATTERY_POWER,
+                CONF_BATTERY_SOC,
+            )
         ):
+            raise vol.Invalid(
+                f"{rule['name']} · Für die Morgenreserve PV-, Netz- und "
+                "Batterieleistung sowie den Ladezustand zuordnen.",
+                error_type="morning_reserve",
+            )
+        if rule["action"] in ("mode", "profile", "charge_power", "discharge_power"):
             continue
         validate_battery_sources(
             {
@@ -1152,13 +1168,39 @@ def validate_workspace(
             raise vol.Invalid(
                 f"{rule['name']}: Zwei unterschiedliche Uhrzeiten im Format HH:MM angeben"
             )
+        if "morning_start" in rule:
+            morning = rule["morning_start"]
+            if (
+                rule["target"] not in ("automatic", "discharge_only")
+                or not _valid_time(morning)
+                or not start
+                or not end
+                or not end <= morning < start
+            ):
+                raise vol.Invalid(
+                    f"{rule['name']} · Morgenreserve nur bei Automatik oder Nur Entladen. "
+                    "Nachtfenster über Mitternacht angeben. Der Hochtarif muss "
+                    "frühestens am Ende der Nachtfreigabe beginnen.",
+                    error_type="morning_period",
+                )
+            if rule["enabled"] and not (
+                cycle.get("capacity_kwh") or island.get("capacity_kwh")
+            ):
+                raise vol.Invalid(
+                    f"{rule['name']} · Für die Morgenreserve unter Batterie "
+                    "die nutzbare Kapazität in kWh eintragen.",
+                    error_type="morning_capacity",
+                )
     for rule in (*config["rules"], *config["device_rules"], *battery_rules):
         for condition in rule["conditions"]:
-            if condition["source"] == "group":
-                for member in condition["conditions"]:
-                    _validate_condition(rule["name"], member)
-            else:
-                _validate_condition(rule["name"], condition)
+            for member in condition.get("conditions", [condition]):
+                if member["source"] in MORNING_SOURCES and "morning_start" not in rule:
+                    raise vol.Invalid(
+                        f"{rule['name']} · Die PV-Prognose für den Zieltag setzt "
+                        "eine aktive Morgenreserve voraus.",
+                        error_type="morning_source",
+                    )
+                _validate_condition(rule["name"], member)
     forecasts = set()
     for source in config["forecasts"]:
         sensors = [source[key] for key in FORECAST_METRICS if key in source]
@@ -1298,7 +1340,7 @@ def _validate_condition(name: str, condition: dict) -> None:
         target not in ("high", "low") or condition["op"] not in ("eq", "ne")
     ):
         raise vol.Invalid(f"{name}: Hoch- oder Niedertarif auswählen")
-    numeric = source in ("price", "calculation") or (
+    numeric = source in ("price", "calculation", *MORNING_SOURCES) or (
         source == "entity" and condition["op"] not in ("eq", "ne")
     )
     if numeric and _finite(target) is None:
@@ -1494,6 +1536,7 @@ def evaluate_conditions(
             issues,
             tariff_level,
             config.get("supply"),
+            config.get("morning_values", {}).get(rule.get("morning_start")),
         )
         for row in rule["conditions"]
     ]
@@ -1523,6 +1566,10 @@ def evaluate_draft_condition(
                 hass, rule, now, config.get("input_polarities", {})
             )
             return state == rule["state"] if state in ("on", "off") else None
+        draft = dict(draft)
+        start = draft.pop("morning_start", None)
+        if start is not None and (not isinstance(start, str) or not _valid_time(start)):
+            return None
         condition = vol.Any(_CONDITION_GROUP, _CONDITION)(draft)
         for row in condition.get("conditions", [condition]):
             if isinstance(row["value"], str) and not row["value"].strip():
@@ -1531,7 +1578,13 @@ def evaluate_draft_condition(
     except vol.Invalid:
         return None
     return evaluate_conditions(
-        hass, config, {"conditions": [condition]}, now, local, price, window
+        hass,
+        config,
+        {"conditions": [condition], "morning_start": start},
+        now,
+        local,
+        price,
+        window,
     )
 
 
@@ -1650,6 +1703,7 @@ def _matches(
     issues: list | None,
     tariff_level: str | None,
     supply: str | None = None,
+    morning: dict[str, float] | None = None,
 ) -> bool | None:
     source = row["source"]
     if source == "group":
@@ -1667,6 +1721,7 @@ def _matches(
                     issues,
                     tariff_level,
                     supply,
+                    morning,
                 )
                 for member in row["conditions"]
             ],
@@ -1693,6 +1748,11 @@ def _matches(
             value = "true" if value else "false"
     elif source == "calculation":
         value = _calculate_condition(hass, row, now, issues)
+    elif source in MORNING_SOURCES:
+        value = (morning or {}).get(source)
+        if value is None:
+            _condition_issue(issues, "morning_no_forecast")
+            return None
     elif source == "price":
         value = price
     elif source == "tariff_level":
@@ -1707,7 +1767,7 @@ def _matches(
             _condition_issue(issues, "rule_price_unavailable")
             return None
         value = "on" if window else "off"
-    if source in ("price", "calculation") or (
+    if source in ("price", "calculation", *MORNING_SOURCES) or (
         source == "entity"
         and (row["op"] not in ("eq", "ne") or not isinstance(target, str))
     ):

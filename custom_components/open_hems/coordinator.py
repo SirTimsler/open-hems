@@ -151,9 +151,9 @@ class OpenHemsCoordinator(
         forecast = self.forecast.update(now, self.entry)
         dispatch = self.load.pv_dispatch
         dispatch.forecast = forecast
+        dispatch.forecast_at = now
         dispatch.hourly = self.forecast.hourly
         dispatch.updated = self.forecast.hourly_updated_at
-        dispatch.base = self.baseload.value
         load_data = await self.load.async_update(now)
         now = dt_util.utcnow()
         supply = self.load.supply
@@ -229,6 +229,8 @@ class OpenHemsCoordinator(
         # sample as a fresh rule input when the power balance is unavailable.
         if measured_house is None or measured_house < 0:
             base = None
+        dispatch.base = base
+        dispatch.base_updated = now if base is not None else None
         runtime = runtime_now = None
         self.pv_method = "none"
         if (

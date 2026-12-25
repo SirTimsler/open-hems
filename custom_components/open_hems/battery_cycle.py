@@ -21,6 +21,7 @@ from .battery_rules import (
 )
 from .const import DEFAULT_UPDATE_INTERVAL, DOMAIN
 from .energy import SustainedCondition
+from .morning_reserve import morning_reserve
 from .readings import energy_readings, number, reading
 
 if TYPE_CHECKING:
@@ -308,6 +309,13 @@ class BatteryCycle:
                 if self.mode == hardware.get("mode_entity")
                 else CycleState()
             )
+        if any("morning_start" in rule for rule in workspace.get("battery_rules", ())):
+            workspace = {
+                **workspace,
+                "morning_values": self.controller.pv_dispatch.morning_values(
+                    now, workspace
+                ),
+            }
         result = plan_battery_rules(
             self.controller.hass,
             workspace,
@@ -362,8 +370,39 @@ class BatteryCycle:
             state.stable = SustainedCondition()
         state.gate_id = release.get("id")
         direction = result.direction(workspace, result.phase)
+        mode = selected.get("mode", {})
+        if not result.block and "morning_start" in mode:
+            # This is a temporary discharge constraint. Do not feed it back
+            # into charge-cycle hysteresis or change the configured SOC target.
+            dispatch = self.controller.pv_dispatch
+            # The coordinator refreshes the baseload filter after control. Reject
+            # a newly invalid house balance even if the previous sample is fresh.
+            valid_balance = (
+                pv is not None
+                and grid is not None
+                and battery is not None
+                and pv + battery + grid >= 0
+            )
+            morning = result.morning = morning_reserve(
+                now,
+                mode["morning_start"],
+                base_w=dispatch.base if valid_balance else None,
+                base_updated=dispatch.base_updated,
+                hourly=dispatch.hourly,
+                updated=dispatch.updated,
+                capacity_kwh=hardware.get("capacity_kwh")
+                or workspace.get("island", {}).get("capacity_kwh"),
+                minimum_soc=reserve.get("lower_soc"),
+                soc=soc,
+            )
+            if morning.limit_soc is not None:
+                config["lower_soc"] = morning.limit_soc
+            else:
+                # Missing planning data may inhibit discharge, never request it.
+                direction = "charge_only" if direction == "automatic" else "hold"
         needs_soc = bool(
-            selected.keys()
+            result.morning
+            or selected.keys()
             & {"reserve", "charge_limit", "release", "pv_priority", "dispatch"}
         )
         result.mode, result.status = state.step(
@@ -388,6 +427,8 @@ class BatteryCycle:
             and direction in ("automatic", "discharge_only")
         ):
             result.constrained_by = reserve["name"]
+        elif not result.block and result.morning and result.morning.stop:
+            result.status = result.morning.reason or "morning_reserved"
         elif not result.block and result.mode != direction:
             result.constrained_by = release.get("name")
         result.select_power(hardware)

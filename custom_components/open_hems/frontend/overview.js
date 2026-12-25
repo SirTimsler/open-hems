@@ -144,6 +144,12 @@ const de = {
   battery_tariff_unknown: "Tarifstufe unbekannt",
   battery_reserve_active: "Entladung gesperrt",
   battery_reserve_ready: "Reserve eingehalten",
+  morning_reserved: "Morgenreserve erreicht",
+  morning_no_base: "Grundlast fehlt oder ist veraltet",
+  morning_no_floor: "Keine aktive Entladegrenze",
+  morning_no_capacity: "Batteriekapazität fehlt",
+  morning_no_forecast: "PV-Stundenprognose fehlt oder ist veraltet",
+  morning_no_coverage: "PV deckt die Grundlast voraussichtlich nicht",
   battery_priority_ready: "Batterie hat Vorrang",
   battery_priority_done: "Ziel erreicht",
   battery_gate_ready: "PV-Ladung freigegeben",
@@ -344,6 +350,12 @@ const en = {
   battery_tariff_unknown: "Tariff level unknown",
   battery_reserve_active: "Discharge blocked",
   battery_reserve_ready: "Above reserve",
+  morning_reserved: "Morning reserve reached",
+  morning_no_base: "Baseload missing or stale",
+  morning_no_floor: "No active discharge floor",
+  morning_no_capacity: "Battery capacity missing",
+  morning_no_forecast: "Hourly solar forecast missing or stale",
+  morning_no_coverage: "Solar generation unlikely to cover baseload",
   battery_priority_ready: "Battery takes priority",
   battery_priority_done: "Target reached",
   battery_gate_ready: "Solar charging allowed",
@@ -401,6 +413,7 @@ const errors = new Set([
   "update_failed", "phase_overload", "no_current_price", "api_cached", "api_failed",
   "island_measurement", "measurement_skew", "incomplete_tariff_day", "missing_measurement", "unavailable_output", "imbalance_or_voltage", "phase_confirmation", "service_overload",
   "battery_missing_measurement", "battery_controls_unavailable", "battery_unconfirmed",
+  "morning_no_base", "morning_no_forecast", "morning_no_floor", "morning_no_capacity",
   "battery_grid_measurement_missing", "battery_grid_charge_unavailable",
   "battery_profile_invalid", "battery_profile_unavailable", "battery_limits_conflict", "rule_inputs_invalid",
   "formula_missing_value", "formula_division_by_zero", "formula_invalid_result",
@@ -418,7 +431,7 @@ function frontendAsset(path) {
   return asset.href;
 }
 
-const [{supplyCard, runtimeCard}, {savingsDialog, savingsPeriod}, {pvSummary}] = await Promise.all([
+const [{supplyCard, runtimeCard}, {savingsDialog, savingsPeriod}, {pvSummary, morningSummary}] = await Promise.all([
   import(frontendAsset("island.js")),
   import(frontendAsset("savings.js")),
   import(frontendAsset("pv-dispatch.js")),
@@ -1104,6 +1117,7 @@ class OpenHemsOverview extends HTMLElement {
       const status = element("div");
       heading.append(element("strong", rule.name || t.battery_auto_cycle));
       heading.append(element("small", [t[`rule_kind_${rule.kind}`], t[`battery_tariff_${rule.tariff_level}`], rule.target].filter(Boolean).join(" · ")));
+      if (rule.morning) heading.append(element("small", morningSummary(rule.morning, t === de)));
       if (t[rule.status]) status.append(element("span", t[rule.status], errors.has(rule.status) ? "warning" : "quiet"));
       if (rule.reason && t[rule.reason]) {
         status.append(element("small", t[rule.reason], errors.has(rule.reason) ? "warning" : "quiet"));

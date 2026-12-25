@@ -188,3 +188,30 @@ export function pvSummary(row, language, fallback = {}) {
   }
   return parts.join(" · ");
 }
+
+// Use the local timestamps from Home Assistant even if the phone is abroad.
+export function morningSummary(row, german, short = false) {
+  const t = (de, en) => german ? de : en;
+  const caption = t("Morgenreserve", "Morning reserve");
+  const blocked = t("Entladung gesperrt", "Discharge blocked");
+  if (row.reason) {
+    const cause = {
+      morning_no_floor: t("Keine aktive Entladegrenze", "No active discharge floor"),
+      morning_no_base: t("Aktuelle Grundlast fehlt", "Current baseload unavailable"),
+      morning_no_capacity: t("Batteriekapazität fehlt", "Battery capacity missing"),
+      morning_no_forecast: t("Aktuelle PV-Stundenprognose fehlt", "Hourly solar forecast unavailable"),
+      morning_no_coverage: t("PV deckt die Grundlast voraussichtlich nicht", "No hour covers baseload"),
+      battery_missing_measurement: t("Ladezustand fehlt", "Missing state of charge"),
+    }[row.reason];
+    return [caption, cause, blocked].filter(Boolean).join(" · ");
+  }
+  const fmt = new Intl.NumberFormat(german ? "de-CH" : "en-GB", {maximumFractionDigits:2});
+  const amount = value => fmt.format(value) + " kWh";
+  const remaining = row.available_kwh > 0
+    ? (t("Für die Nacht frei ", "Available tonight ") + amount(row.available_kwh)) : blocked;
+  const limit = t("Nachtgrenze ", "Night floor ") + fmt.format(row.limit_soc) + " %";
+  if (short) return [limit, remaining].join(" · ");
+  const interval = row.start.slice(11, 16) + "–" + row.coverage.slice(11, 16);
+  return [caption + " " + amount(row.energy_kwh), fmt.format(row.base_w) + " W " + interval,
+    t("Mindest-SOC ", "Minimum SOC ") + fmt.format(row.minimum_soc) + " %", limit, remaining].join(" · ");
+}

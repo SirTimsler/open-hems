@@ -22,7 +22,7 @@ from homeassistant.util import dt as dt_util
 from .const import DOMAIN
 from .load_management import PriceSlot, price_slots
 from .tariff_source import async_fetch_document
-from .vse_tariffs import DAY, ZONE, Book, Catalog, TariffError, day_start
+from .vse_tariffs import DAY, ZONE, Book, Catalog, RatedSlot, TariffError, day_start
 
 _FAILURES = (ClientError, TimeoutError, ValueError, RecursionError, UnicodeError)
 _DYNAMIC_INTERVAL = timedelta(minutes=15)
@@ -265,6 +265,17 @@ SELECT DISTINCT ?url WHERE {{
     return None
 
 
+def _chart_slots(
+    slots: tuple[RatedSlot, ...], start: datetime, end: datetime
+) -> list[PriceSlot]:
+    result: list[PriceSlot] = []
+    for slot in _clip(slots, start, end):
+        if result and result[-1].end == slot.start and result[-1].price == slot.price:
+            slot = PriceSlot(result.pop().start, slot.end, slot.price)
+        result.append(slot)
+    return result
+
+
 def _status_window(slots, now, end):
     cursor = now
     low = high = None
@@ -278,9 +289,7 @@ def _status_window(slots, now, end):
         cursor = stop
         if low is None or slot.price < low:
             low = slot.price
-            cheapest = (start, stop)
-        elif slot.price == low and cheapest and cheapest[1] == start:
-            cheapest = (cheapest[0], stop)
+            cheapest = slot
         high = slot.price if high is None else max(high, slot.price)
     return low, high, cheapest, not gap and cursor >= end
 
@@ -719,7 +728,7 @@ class VseSource:
         )
 
     def status(self, now):
-        horizon = now + 2 * DAY
+        horizon = now + 3 * DAY
         slots = self._display_slots(now, horizon)
         current = next((slot for slot in slots if slot.start <= now < slot.end), None)
         revision = self.latest
@@ -731,6 +740,13 @@ class VseSource:
         elif slots:
             change, following = slots[0].start, slots[0].price
         low, high, cheapest, covered = _status_window(slots, now, now + DAY)
+        # The 24-hour window selects a price, not the end of the period.
+        cheapest_period = []
+        if cheapest:
+            cheapest_period = [
+                revision.book.period_start(cheapest).isoformat(),
+                revision.book.next_change(cheapest)[0].isoformat(),
+            ]
         local = now.astimezone(ZONE)
         span = revision.book.coverage(local.date()) if revision else None
         state = (
@@ -759,12 +775,15 @@ class VseSource:
             "until": span[1].isoformat() if span else None,
             "price": current.price if current else None,
             "tariff_level": revision.book.tariff_level(now, current.price)
-            if current else None,
+            if current
+            else None,
             "fallback": self.fallback(),
             "partial": bool(current and not complete),
             "labels": current.labels if current else (),
-            "current_from": current.start.isoformat() if current else None,
-            "current_until": current.end.isoformat() if current else None,
+            "current_from": revision.book.period_start(current).isoformat()
+            if current
+            else None,
+            "current_until": change.isoformat() if current else None,
             "parts": [part.json() for part in current.parts] if current else [],
             "fixed": revision.book.separate_charges(now) if revision else [],
             "feed_price": self.feed_price(now),
@@ -773,7 +792,10 @@ class VseSource:
             "covered": covered,
             "next": change.isoformat() if change else None,
             "next_price": following,
-            "cheapest": [stamp.isoformat() for stamp in cheapest] if cheapest else [],
+            "next_level": revision.book.tariff_level(change, following)
+            if following is not None
+            else None,
+            "cheapest": cheapest_period,
             "start": now.isoformat(),
-            "slots": _slot_data(_clip(slots, now, horizon)),
+            "slots": _slot_data(_chart_slots(slots, now, horizon)),
         }

@@ -535,6 +535,7 @@ class Book:
         self._cached_day = lru_cache(maxsize=12)(self._day)
         self._rate_levels = lru_cache(maxsize=12)(self._scheduled_rates)
         self.next_change = lru_cache(maxsize=12)(self._next_change)
+        self.period_start = lru_cache(maxsize=12)(self._period_start)
 
     def active(self, day):
         return tuple(
@@ -690,47 +691,51 @@ class Book:
             day += DAY
         return tuple(result)
 
-    def _next_change(self, current):
-        """Find the next change even when a flat schedule extends beyond 48 h."""
-        cursor = current.end
-        local_day = current.start.astimezone(ZONE).date()
-        span = self.coverage(local_day)
-        if span is None:
-            return cursor, None
-        # Any change in a repeating weekday profile appears within seven days
-        # of today, a month boundary, or a dated tariff change.
-        boundaries = {local_day}
-        until = span[1] + DAY
-        for group in self.by_type.values():
-            boundaries.update(
-                tariff.start for tariff in group if local_day < tariff.start <= span[1]
-            )
-        starts = boundaries.copy()
-        for boundary in boundaries:
-            month = boundary.replace(day=1)
-            for _ in range(12):
-                month = (month.replace(day=28) + 4 * DAY).replace(day=1)
-                if month >= until:
-                    break
-                starts.add(month)
-        checked = local_day
-        for day in sorted(starts):
-            first = max(day, checked)
-            last = min(day + 8 * DAY, until)
-            if first >= last:
-                continue
-            for slot in self.slots(day_start(first), day_start(last)):
-                if slot.end <= cursor:
+    def _period_start(self, current: RatedSlot) -> datetime:
+        return self._period_edge(current, forward=False)[0]
+
+    def _next_change(self, current: RatedSlot) -> tuple[datetime, float | None]:
+        return self._period_edge(current, forward=True)
+
+    def _period_edge(
+        self, current: RatedSlot, *, forward: bool
+    ) -> tuple[datetime, float | None]:
+        """Follow adjacent identical components, stopping at gaps in either direction."""
+        cursor = current.end if forward else current.start
+        while True:
+            probe = cursor if forward else cursor - timedelta(microseconds=1)
+            day = probe.astimezone(ZONE).date()
+            slots = self._cached_day(day)
+            for slot in slots if forward else reversed(slots):
+                if (forward and slot.end <= cursor) or (
+                    not forward and slot.start >= cursor
+                ):
                     continue
-                if slot.start > cursor and first == local_day:
+                if (slot.start if forward else slot.end) != cursor:
                     return cursor, None
                 if slot.price != current.price or slot.parts != current.parts:
-                    return slot.start, slot.price
-                cursor = slot.end
-            if cursor < day_start(last):
+                    return cursor, slot.price
+                cursor = slot.end if forward else slot.start
+            if cursor != day_start(day + DAY if forward else day) or not slots:
                 return cursor, None
-            checked = last
-        return day_start(until), None
+
+            # Skip long flat schedules without iterating years of calendar days.
+            # Dynamic series must always be checked for missing readings.
+            tariffs = self.active(day)
+            if any(row.dynamic for row in tariffs):
+                continue
+            series = [part for row in tariffs for part in row.energy]
+            if all(
+                len({band.rate for bands in part.calendar.values() for band in bands})
+                == 1
+                for part in series
+            ):
+                boundary = (
+                    min(row.end for row in tariffs) + DAY
+                    if forward
+                    else max(row.start for row in tariffs)
+                )
+                cursor = day_start(boundary)
 
     def separate_charges(self, now):
         local = now.astimezone(ZONE)

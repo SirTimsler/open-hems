@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -89,7 +90,7 @@ async def async_show_overview(hass: HomeAssistant, version: str) -> None:
         hass,
         frontend_url_path=_PANEL_PATH,
         webcomponent_name="open-hems-overview",
-        module_url=f"{_MODULE_PATH}?v={version}-formula-windows2",
+        module_url=f"{_MODULE_PATH}?v={version}-morning-reserve1",
         sidebar_title="Open HEMS",
         sidebar_icon="mdi:home-lightning-bolt-outline",
         require_admin=True,
@@ -234,6 +235,9 @@ def _active_rules(load: LoadController, now: datetime) -> list[dict]:
                     "name": rule["name"],
                     "target": target,
                     "tariff_level": cycle.tariff_level if action == "mode" else None,
+                    "morning": asdict(plan.morning)
+                    if action == "mode" and plan.morning
+                    else None,
                     "status": status,
                     "command_status": cycle.command_status,
                 }

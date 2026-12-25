@@ -486,6 +486,16 @@ _CONFIG_MESSAGE = {
 def _validation_error(exc: Exception) -> tuple[str, dict[str, Any]]:
     """Describe an invalid profile using its visible position in the editor."""
     if isinstance(exc, vol.Invalid):
+        if getattr(exc, "error_type", None) in (
+            "morning_reserve",
+            "morning_period",
+            "morning_capacity",
+            "morning_source",
+        ):
+            return str(exc), {
+                "translation_domain": DOMAIN,
+                "translation_key": exc.error_type,
+            }
         match exc.path:
             case ["formulas", int(index), "window", *_]:
                 return (
@@ -809,6 +819,9 @@ def websocket_preview(
     local = dt_util.as_local(now)
     if error is None:
         config = with_input_polarities(options[WORKSPACE])
+        config["morning_values"] = coordinator.load.pv_dispatch.morning_values(
+            now, config
+        )
         price, window, config["current_tariff_level"] = coordinator.load.preview_tariff(
             config, options[TARIFF], now, local
         )
