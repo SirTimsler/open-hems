@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from itertools import pairwise
@@ -77,6 +78,25 @@ def two_rate_level(price: float | None, rates: set[float]) -> str | None:
     """Classify a price within a schedule with two distinct published rates."""
     if len(rates) == 2 and price in rates:
         return "high" if price == max(rates) else "low"
+    return None
+
+
+def next_peak_start(
+    now: datetime,
+    slots: Iterable[PriceSlot],
+    classify: Callable[[datetime, float], str | None],
+) -> datetime | None:
+    """Follow an uninterrupted off-peak period, even across new seasonal rates."""
+    cursor = now
+    for slot in slots:
+        if slot.end <= cursor:
+            continue
+        if slot.start > cursor:
+            return None
+        level = classify(cursor, slot.price)
+        if level != "low":
+            return cursor if level == "high" and cursor > now else None
+        cursor = slot.end
     return None
 
 

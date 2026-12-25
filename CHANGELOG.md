@@ -2,6 +2,8 @@
 
 ## Noch nicht veröffentlicht
 
+- Bei **Batterieregeln** kannst du das Zeitfenster mit Uhrzeiten oder über die Tarifwechsel **NT → HT** und **HT → NT** festlegen. Die Morgenreserve kann dem nächsten HT-Beginn im Tarifplan folgen. Das **ⓘ** neben der Option erklärt Mindest-SOC, Prognose und Berechnung. Bestehende Uhrzeitregeln bleiben erhalten.
+
 - **Stromtarife** fasst zusammenhängende Tarifperioden über Mitternacht hinweg zusammen. Die günstigste Periode zeigt ihre verbleibende Dauer. Das Diagramm umfasst 72 Stunden, der nächste Wechsel zeigt Tarifstufe und Preisänderung.
 
 - Unter **Regeln → Batterie-Betriebsart** kannst du eine Morgenreserve aktivieren. Die Nachtregel reserviert die volle Grundlast vom eingestellten HT-Beginn bis zur ersten ausreichenden PV-Stunde. Frühere PV-Erträge bleiben als Puffer. Zwei neue Prognosebedingungen für kW und kWh behalten über Mitternacht denselben Zieltag bei.

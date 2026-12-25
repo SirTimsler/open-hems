@@ -309,13 +309,7 @@ class BatteryCycle:
                 if self.mode == hardware.get("mode_entity")
                 else CycleState()
             )
-        if any("morning_start" in rule for rule in workspace.get("battery_rules", ())):
-            workspace = {
-                **workspace,
-                "morning_values": self.controller.pv_dispatch.morning_values(
-                    now, workspace
-                ),
-            }
+        workspace = self.controller.morning_context(workspace, now)
         result = plan_battery_rules(
             self.controller.hass,
             workspace,
@@ -385,7 +379,9 @@ class BatteryCycle:
             )
             morning = result.morning = morning_reserve(
                 now,
-                mode["morning_start"],
+                result.tariff_peak
+                if mode["morning_start"] == "tariff"
+                else mode["morning_start"],
                 base_w=dispatch.base if valid_balance else None,
                 base_updated=dispatch.base_updated,
                 hourly=dispatch.hourly,

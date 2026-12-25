@@ -210,14 +210,25 @@ Erstelle eine **Batterie-Betriebsart** mit **Automatik** und verknüpfe Niederta
 
 ### Morgenreserve für den Hochtarif
 
-Eine Nachtregel wie «Schöne Zukunft» kann die Energie für die Grundlast am nächsten Morgen zurückhalten. Trage unter **Batterie** die nutzbare Kapazität ein. Für die Berechnung braucht Open HEMS die PV-, Netz- und Batterieleistung, den Ladezustand, eine aktive **Batterie-Entladegrenze** und eine Stundenprognose unter **PV-Prognosen**.
+Eine Nachtregel wie «Schöne Zukunft» kann die Energie für die Grundlast zum nächsten Hochtarif zurückhalten. Über das **ⓘ** neben der Morgenreserve öffnest du die Erklärung, auch wenn die Option ausgeschaltet ist.
+
+Den Mindest-SOC übernimmt Open HEMS aus der obersten aktuell passenden Regel **Batterie-Entladegrenze**. Der im Wechselrichter eingestellte Mindest-SOC wird nicht ausgelesen. Trage unter **Batterie** die nutzbare Kapazität ein. Zusätzlich braucht Open HEMS die PV-, Netz- und Batterieleistung, den Ladezustand und eine Stundenprognose unter **PV-Prognosen**.
 
 1. Öffne die Regel unter **Regeln → Batterie-Betriebsart**. Wähle **Automatik** oder **Nur Entladen** und aktiviere **Morgenreserve für den Hochtarif**.
-2. Stelle die Nachtfreigabe z. B. auf **21:00 bis 06:00** und den Beginn des Hochtarifs auf **07:00**. Das sind lokale Uhrzeiten. Verknüpfe die Bedingungen mit **UND** und ergänze **Niedertarif**, wenn die Freigabe nur im NT gelten soll.
-3. Wähle für eine Bedingung wie «mehr als 6 kW» die Quelle **PV-Spitzenleistung am Zieltag (kW)**. Sie verwendet die höchste prognostizierte Stundenmittelleistung. Für eine Grenze beim gesamten Tagesertrag gibt es **PV-Ertrag am Zieltag (kWh)**. Beide Quellen beziehen sich abends auf morgen und nach Mitternacht auf heute. Ersetze dafür eine bisherige feste «morgen»-Entität in der Regel. Bestehende Bedingungen werden beim Update beibehalten.
-4. Ordne die Ausnahme über der NT-Regel **Nur Laden** ein. Prüfe die Vorschau und speichere. Ab 06:00 endet die Ausnahme. Die NT-Regel schützt die Reserve bis zum Hochtarif, in dem z. B. **Automatik** die Batterie wieder bis zur normalen Entladegrenze nutzen kann. Eine andere vorrangige Betriebsart bleibt massgebend.
+2. Wähle unter **Zeitfenster** entweder **Feste Uhrzeiten** oder **Tarifwechsel · NT → HT**. Die beiden Varianten sind unten beschrieben.
+3. Wähle für eine Bedingung wie «mehr als 6 kW» die Quelle **PV-Spitzenleistung am Zieltag (kW)**. Sie verwendet die höchste prognostizierte Stundenmittelleistung. Für eine Grenze beim gesamten Tagesertrag gibt es **PV-Ertrag am Zieltag (kWh)**. Der Zieltag ist der Tag, an dem der HT beginnt. Er bleibt über Mitternacht gleich. Ersetze dafür eine bisherige feste «morgen»-Entität in der Regel. Bestehende Bedingungen werden beim Update beibehalten.
+4. Ordne die Ausnahme über der NT-Regel **Nur Laden** ein. Prüfe die Vorschau und speichere. Sobald die Ausnahme endet, gilt wieder die nächste passende Betriebsart. Im HT kann z. B. **Automatik** die Batterie bis zur normalen Entladegrenze nutzen.
 
-Open HEMS sucht ab dem eingestellten HT-Beginn die erste Stunde, in der die prognostizierte PV-Leistung die berechnete Grundlast deckt. Bis dahin reserviert es den gesamten Grundbedarf. Was die PV vorher produziert, bleibt als zusätzlicher Puffer unberücksichtigt.
+| Zeitfenster | Beginn und Ende der Freigabe | Beginn der Morgenreserve |
+| --- | --- | --- |
+| Feste Uhrzeiten | Zum Beispiel 21:00 bis 06:00 Uhr | Separat einstellbar, z. B. 07:00 Uhr. Die NT-Regel kann die Stunde davor überbrücken. |
+| Tarifwechsel · NT → HT | Ab Beginn des NT bis zum ersten anschliessenden HT | Der tatsächliche HT-Beginn aus dem Tarifplan. Die Uhrzeitfelder entfallen. |
+
+Bei **Tarifwechsel** brauchst du einen [VSE- oder Wochentarif mit eindeutigen Preisstufen](STROMTARIFE.md#hoch--und-niedertarif-als-regel-verwenden). Eine weitere NT-Bedingung ist überflüssig. Bestehende Bedingungen bleiben wirksam. Prüfe insbesondere separat erfasste Zeitbedingungen. Unterbrechungen im Tarifplan oder eine unbekannte Tarifstufe verhindern die Freigabe durch die Regel.
+
+Bei Wil.Strom Basis kann der NT von Freitag 21:00 Uhr bis Montag 07:00 Uhr dauern. Die Vorschau zeigt während des NT den nächsten HT-Beginn mit Datum. Liegt erst eine Prognose für Samstag oder Sonntag vor, wartet die Regel auf die Stundenprognose für Montag. Sie prüft die Freigabe erneut, sobald die Daten vorliegen.
+
+Open HEMS sucht ab dem HT-Beginn die erste Stunde, in der die prognostizierte PV-Leistung die berechnete Grundlast deckt. Bis dahin reserviert es den gesamten Grundbedarf. Was die PV vorher produziert, bleibt als zusätzlicher Puffer unberücksichtigt.
 
 | Beispiel bei 10 kWh nutzbarer Kapazität und vollem Akku | Ergebnis |
 | --- | --- |

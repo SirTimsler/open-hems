@@ -204,6 +204,7 @@ class Notifications:
         cfg = control.workspace
         if not self.cfg.get("rules"):
             return
+        cfg = control.morning_context(cfg, now)
         local = dt_util.as_local(now)
         rules = {
             f"{kind}:{r['id']}": r

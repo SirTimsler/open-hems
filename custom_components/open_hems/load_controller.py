@@ -33,6 +33,7 @@ from .load_management import (
     WALLBOX,
     WALLBOX_RULE_TARGET,
     PriceSlot,
+    next_peak_start,
     tariff_plan,
     two_rate_level,
     wallbox_budget,
@@ -717,6 +718,51 @@ class LoadController:
             return two_rate_level(price, {row["price"] for row in config["weekly"]})
         return None
 
+    def _next_peak(self, config: dict, now: datetime) -> datetime | None:
+        """Find the next actual HT boundary using the same source as this rule."""
+        if config.get("tariff_paused") or config.get("current_tariff_level") != "low":
+            return None
+        if config.get("tariff_mode") == "vse":
+            if not self.vse or self.vse.config != config.get("vse"):
+                return None
+            revision = self.vse.latest
+            if not revision or not revision.book.complete:
+                return None
+            book = revision.book
+            return next_peak_start(
+                now, book.slots(now, now + timedelta(days=8)), book.tariff_level
+            )
+        if config.get("tariff_mode") == "weekly":
+            local = dt_util.as_local(now)
+            rates = {row["price"] for row in config["weekly"]}
+            slots = (
+                slot
+                for offset in range(8)
+                for slot in weekly_slots(
+                    config["weekly"],
+                    local.date() + timedelta(days=offset),
+                    local.tzinfo,
+                )
+            )
+            return next_peak_start(
+                now, slots, lambda _, price: two_rate_level(price, rates)
+            )
+        return None
+
+    def morning_context(self, config: dict, now: datetime) -> dict:
+        """Keep the date used by PV conditions and the reserve in sync."""
+        starts = {
+            rule["morning_start"]
+            for rule in config.get("battery_rules", ())
+            if "morning_start" in rule
+        }
+        if not starts:
+            return config
+        peak = self._next_peak(config, now) if "tariff" in starts else None
+        result = {**config, "tariff_peak": dt_util.as_local(peak) if peak else None}
+        result["morning_values"] = self.pv_dispatch.morning_values(now, result)
+        return result
+
     def preview_tariff(
         self, config: dict, tariff: dict, now: datetime, local: datetime
     ) -> tuple[float | None, bool | None, str | None]:
@@ -886,6 +932,8 @@ class LoadController:
                 else None,
                 "condition_issues": battery.issues.get(key, []),
             }
+            if rule.get("morning_start") == "tariff" and battery.tariff_peak:
+                item["tariff_peak"] = battery.tariff_peak.isoformat()
             if (
                 action == "mode"
                 and battery.morning

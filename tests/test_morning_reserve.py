@@ -11,6 +11,7 @@ import voluptuous as vol
 from homeassistant.util import dt as dt_util
 
 from custom_components.open_hems.const import DOMAIN
+from custom_components.open_hems.load_management import next_peak_start
 from custom_components.open_hems.morning_reserve import morning_reserve
 from custom_components.open_hems.overview import overview_snapshot
 from custom_components.open_hems.settings import _snapshot, _validated
@@ -20,6 +21,7 @@ from custom_components.open_hems.workspace import (
 )
 from tests.test_battery_rules import HARDWARE, MODES, rule, tariff
 from tests.test_open_hems import HomeAssistantTestCase
+from tests.test_vse_tariffs import Book, Catalog, selection, tbw_document
 
 ZONE = ZoneInfo("Europe/Zurich")
 HOUR = timedelta(hours=1)
@@ -50,6 +52,11 @@ def night_rules() -> dict:
 
 def local(value: datetime) -> datetime:
     return value.astimezone(ZONE)
+
+
+def automatic_window(rule: dict) -> None:
+    del rule["start_time"], rule["end_time"]
+    rule.update(tariff_window="low", morning_start="tariff")
 
 
 class MorningReserveTest(TestCase):
@@ -151,6 +158,50 @@ class MorningReserveTest(TestCase):
             "morning_start", validate_workspace(draft, {})["battery_rules"][0]
         )
 
+    def test_exclusive_windows(self):
+        config = night_rules()
+        automatic_window(config["battery_rules"][0])
+        saved = validate_workspace(config, {})
+        self.assertEqual(validate_workspace(saved, {}), saved)
+        for change in (
+            {"start_time": "21:00", "end_time": "06:00"},
+            {"start_time": "21:00"},
+            {"morning_start": "07:00"},
+            {"tariff_window": "high"},
+            {"tariff_window": "invalid"},
+            {"target": "charge_only"},
+        ):
+            draft = deepcopy(config)
+            draft["battery_rules"][0].update(change)
+            with self.subTest(change=change), self.assertRaises(vol.Invalid):
+                validate_workspace(draft, {})
+        del config["battery_rules"][0]["tariff_window"]
+        with self.assertRaises(vol.Invalid):
+            validate_workspace(config, {})
+
+    def test_vse_uses_tariff_level_across_seasons_and_clock_changes(self):
+        catalog = Catalog(tbw_document())
+        config = selection(catalog)
+        book = Book(catalog.selected(config), config)
+        for evening, morning in (
+            ("2026-03-31", "2026-04-01"),
+            ("2026-03-27", "2026-03-30"),
+            ("2026-10-23", "2026-10-26"),
+            ("2026-12-31", "2027-01-01"),
+        ):
+            now = (
+                datetime.fromisoformat(evening + "T22:00")
+                .replace(tzinfo=ZONE)
+                .astimezone(UTC)
+            )
+            peak = next_peak_start(
+                now, book.slots(now, now + 96 * HOUR), book.tariff_level
+            )
+            with self.subTest(evening=evening):
+                self.assertEqual(
+                    local(peak).strftime("%Y-%m-%dT%H:%M"), morning + "T07:00"
+                )
+
 
 class NightControllerTest(HomeAssistantTestCase):
     async def asyncSetUp(self):
@@ -242,6 +293,94 @@ class NightControllerTest(HomeAssistantTestCase):
         self.assertIsNone(morning.morning)
         self.readings(at(28, 7, 1), 20)
         self.assertEqual(self.plan(at(28, 7, 1)).mode, "charge_only")
+
+    async def test_tariff_window_vse_targets_monday_only_and_hands_off_to_peak(self):
+        entry = self.load._entry
+        draft = _snapshot(entry)
+        config = draft["options"]["workspace"]
+        catalog = Catalog(tbw_document())
+        config.update(tariff_mode="vse", vse=selection(catalog))
+        automatic_window(config["battery_rules"][0])
+        config["battery_rules"].extend(
+            [
+                rule("NT", "mode", 6, target="charge_only", tariff_window="low"),
+                rule("HT", "mode", 6, target="automatic", tariff_window="high"),
+            ]
+        )
+        core, options = _validated(entry, draft, [], self.hass)
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        with (
+            patch(
+                "custom_components.open_hems.vse_source.async_catalog",
+                return_value=catalog,
+            ),
+            patch.object(dt_util, "utcnow", return_value=at(25, 20, 59)) as clock,
+        ):
+            self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+            self.load = self.hass.data[DOMAIN][entry.entry_id].load
+            self.cycle = self.load.battery_cycle
+            await self.load.vse.async_refresh(force=True)
+            for now, winner, mode in (
+                (at(25, 20, 59), "HT", "automatic"),
+                (at(25, 21), "NT", "charge_only"),
+                (at(26, 10), "NT", "charge_only"),
+                (at(27, 22), "night", "automatic"),
+                (at(28, 0), "night", "automatic"),
+                (at(28, 6, 59), "night", "charge_only"),
+                (at(28, 7), "HT", "automatic"),
+            ):
+                with self.subTest(now=now):
+                    clock.return_value = now
+                    await self.load.async_update(now)
+                    self.readings(now, 40 if now >= at(28, 6, 59) else 100)
+                    if now < at(27, 0):
+                        # A sunny Saturday or Sunday cannot stand in for Monday.
+                        self.load.pv_dispatch.forecast = {"today": 15, "tomorrow": 20}
+                        self.load.pv_dispatch.hourly = {now + 10 * HOUR: 8000}
+                    result = self.plan(now)
+                    self.assertEqual(result.selected["mode"]["id"], winner)
+                    self.assertEqual(result.mode, mode)
+                    preview = self.load.preview(
+                        entry.options["workspace"], entry.options, now
+                    )
+                    row = next(r for r in preview if r["id"] == winner)
+                    self.assertEqual(row["effective_mode"], mode)
+                    if at(25, 21) <= now < at(28, 7):
+                        self.assertEqual(result.tariff_peak, at(28, 7))
+                    if winner == "night":
+                        self.assertEqual(result.morning.energy_kwh, 2)
+                        self.assertEqual(
+                            row["tariff_peak"], local(at(28, 7)).isoformat()
+                        )
+                    else:
+                        self.assertIsNone(result.morning)
+
+    async def test_weekly_tariff_gaps_unknown_levels_and_changed_boundaries(self):
+        automatic_window(self.night)
+        now = at(27, 22)
+        self.readings(now)
+        config = self.load.workspace
+        rows = [
+            {"day": 6, "start": "21:30", "end": "24:00", "price": 0.22},
+            {"day": 0, "start": "00:00", "end": "07:30", "price": 0.22},
+            {"day": 0, "start": "07:30", "end": "21:30", "price": 0.35},
+        ]
+        config.update(weekly=rows, tariff_mode="weekly", current_tariff_level="low")
+        self.assertEqual(self.plan(now).morning.energy_kwh, 1.75)
+        rows[1]["end"] = rows[2]["start"] = "08:30"
+        self.assertEqual(self.plan(now).morning.energy_kwh, 1.25)
+        rows[1]["start"] = "00:01"
+        self.night["conditions"] = []
+        invalid = self.plan(now)
+        self.assertEqual(invalid.mode, "charge_only")
+        self.assertEqual(invalid.issues["night"], [{"reason": "morning_no_peak"}])
+        rows[1]["start"] = "00:00"
+        config["current_tariff_level"] = None
+        self.assertEqual(self.plan(now).mode, "charge_only")
+        config.update(tariff_paused=True, current_tariff_level="low")
+        self.assertEqual(self.plan(now).mode, "charge_only")
+        config.update(tariff_paused=False, current_tariff_level="high")
+        self.assertNotIn("mode", self.plan(now).selected)
 
     async def test_night_exception_with_explicit_low_and_high_tariff_rules(self):
         self.night["conditions"].append(tariff("low"))

@@ -167,6 +167,12 @@ class SettingsBrowserTest(HomeAssistantTestCase):
         draft = _snapshot(entry)
         draft["data"]["battery_soc_entity"] = "sensor.soc"
         workspace = draft["options"]["workspace"] = night_rules()
+        workspace["tariff_mode"] = "weekly"
+        workspace["weekly"] = [
+            {"day": 6, "start": "20:00", "end": "24:00", "price": 0.2},
+            {"day": 0, "start": "00:00", "end": "08:00", "price": 0.2},
+            {"day": 0, "start": "08:00", "end": "20:00", "price": 0.4},
+        ]
         workspace["forecasts"] = [
             {"id": "solar", "name": "Dach", "entry": provider.entry_id}
         ]
@@ -226,10 +232,34 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                     await page.get_by_text("Schöne Zukunft", exact=True).first.click()
 
                 await open_rule()
-                option = page.get_by_label("Morgenreserve für den Hochtarif")
+                title = "Morgenreserve für den Hochtarif"
+                option = page.get_by_role("checkbox", name=title, exact=True)
+                info = button("Info zu " + title)
                 label = page.get_by_label
                 await expect(option).not_to_be_checked()
+                await info.click()
+                dialog = page.get_by_role("dialog", name=title)
+                await expect(dialog).to_be_visible()
+                await expect(dialog).to_contain_text("Batterie-Entladegrenze")
+                await expect(dialog).to_contain_text("Mindest-SOC des Wechselrichters")
+                await expect(dialog).to_contain_text("2 kWh")
+                await expect(dialog).to_contain_text("Zieltag")
+                await expect(button("Schliessen")).to_be_in_viewport()
+                self.assertTrue(
+                    await dialog.evaluate(
+                        "d => d.scrollWidth <= d.clientWidth + 1 && d.getBoundingClientRect().width <= innerWidth"
+                    )
+                )
+                await button("Schliessen").click()
+                await expect(dialog).not_to_be_visible()
+                await expect(info).to_be_focused()
+                await expect(option).not_to_be_checked()
                 await option.check()
+                await expect(page.locator(".rule-body:visible")).not_to_contain_text(
+                    "Mindest-SOC des Wechselrichters"
+                )
+                timing = label("Zeitfenster", exact=True)
+                await expect(timing).to_have_value("time")
                 await expect(label("Nachtfreigabe von")).to_have_value("21:00")
                 await expect(label("Nachtfreigabe bis")).to_have_value("06:00")
                 await expect(label("Beginn des Hochtarifs")).to_have_value("07:00")
@@ -263,6 +293,37 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                 await expect(page.locator(".rule-condition-status")).to_have_text(
                     "Erfüllt"
                 )
+                await info.click()
+                await page.keyboard.press("Escape")
+                await expect(dialog).not_to_be_visible()
+                await timing.select_option("low")
+                await expect(label("Nachtfreigabe von")).to_have_count(0)
+                await expect(label("Nachtfreigabe bis")).to_have_count(0)
+                await expect(label("Beginn des Hochtarifs")).to_have_count(0)
+                await expect(page.locator(".tariff-peak")).to_contain_text(
+                    "28.12.2026, 08:00"
+                )
+                await expect(summary).to_contain_text("Morgenreserve 1.5 kWh")
+                await expect(summary).to_contain_text("500 W 08:00–11:00")
+                await expect(page.locator(".rule-condition-status")).to_have_text(
+                    "Erfüllt"
+                )
+                await timing.select_option("time")
+                await expect(label("Beginn des Hochtarifs")).to_have_value("07:30")
+                await timing.select_option("low")
+                await button("«Regeln» speichern").click()
+                await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+                await page.set_viewport_size({"width": 360, "height": 760})
+                await page.reload()
+                await open_rule()
+                await expect(timing).to_have_value("low")
+                await expect(label("Beginn des Hochtarifs")).to_have_count(0)
+                await expect(summary).to_contain_text("500 W 08:00–11:00")
+                saved = entry.options["workspace"]["battery_rules"][0]
+                self.assertEqual(saved["tariff_window"], "low")
+                self.assertEqual(saved["morning_start"], "tariff")
+                self.assertNotIn("start_time", saved)
+                self.assertNotIn("end_time", saved)
 
     async def test_formula_windows_cycle_duration_and_live_on_mobile_and_desktop(self):
         self.set_measurements()

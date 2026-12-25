@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from functools import lru_cache
 from math import isfinite, prod
 from operator import eq, ge, gt, le, lt, ne
 from typing import Any
@@ -342,6 +343,7 @@ _BATTERY_SCHEMAS = {
             **_RULE_CONDITIONS,
             vol.Optional("start_time"): str,
             vol.Optional("end_time"): str,
+            vol.Optional("tariff_window"): vol.In(("low", "high")),
             **fields,
         }
     )
@@ -1123,7 +1125,8 @@ def validate_workspace(
         reserve
         and target
         and not any(
-            r.get("start_time") or r.get("conditions") for r in (reserve, target)
+            r.get("start_time") or r.get("tariff_window") or r.get("conditions")
+            for r in (reserve, target)
         )
         and reserve["lower_soc"] >= target["upper_soc"]
     ):
@@ -1158,6 +1161,12 @@ def validate_workspace(
                     f"{rule['name']} · Unter Batterie Kapazität und maximale Ladeleistung zuordnen."
                 )
         start, end = rule.get("start_time"), rule.get("end_time")
+        period = rule.get("tariff_window")
+        if period and (start is not None or end is not None):
+            raise vol.Invalid(
+                f"{rule['name']} · Entweder Uhrzeiten oder Tarifwechsel auswählen.",
+                error_type="morning_period",
+            )
         if (start is not None or end is not None) and (
             not start
             or not end
@@ -1170,17 +1179,18 @@ def validate_workspace(
             )
         if "morning_start" in rule:
             morning = rule["morning_start"]
+            valid_window = (
+                period == "low" and morning == "tariff"
+                if period
+                else _valid_time(morning) and start and end and end <= morning < start
+            )
             if (
                 rule["target"] not in ("automatic", "discharge_only")
-                or not _valid_time(morning)
-                or not start
-                or not end
-                or not end <= morning < start
+                or not valid_window
             ):
                 raise vol.Invalid(
                     f"{rule['name']} · Morgenreserve nur bei Automatik oder Nur Entladen. "
-                    "Nachtfenster über Mitternacht angeben. Der Hochtarif muss "
-                    "frühestens am Ende der Nachtfreigabe beginnen.",
+                    "NT bis HT oder Nachtfenster bis spätestens zum HT-Beginn wählen.",
                     error_type="morning_period",
                 )
             if rule["enabled"] and not (
@@ -1390,14 +1400,25 @@ def _finite(value: Any) -> float | None:
 
 def weekly_slots(rows: list[dict], day: date, zone: tzinfo) -> tuple[PriceSlot, ...]:
     """Build real elapsed intervals using local weekdays, including DST folds."""
+    schedule = tuple(
+        (row["start"], row["end"], row["price"])
+        for row in rows
+        if row["day"] == day.weekday()
+    )
+    return _weekly_day(schedule, day, zone)
+
+
+@lru_cache(maxsize=32)
+def _weekly_day(
+    schedule: tuple[tuple[str, str, float], ...], day: date, zone: tzinfo
+) -> tuple[PriceSlot, ...]:
+    """Reuse the same local days across control cycles and draft previews."""
     start = datetime.combine(day, time.min, zone).astimezone(UTC)
     end = datetime.combine(day + timedelta(days=1), time.min, zone).astimezone(UTC)
     prices: list[float | None] = [None] * 1440
-    for row in rows:
-        if row["day"] != day.weekday():
-            continue
-        first, last = (_minute(row[key]) for key in ("start", "end"))
-        prices[first:last] = [row["price"]] * (last - first)
+    for left, right, price in schedule:
+        first, last = _minute(left), _minute(right)
+        prices[first:last] = [price] * (last - first)
     slots: list[PriceSlot] = []
     while start < end:
         local = start.astimezone(zone)
@@ -1514,6 +1535,17 @@ def evaluate_conditions(
     hass, config, rule, now, local, price, window, issues=None
 ) -> bool | None:
     """Return an indeterminate result when unavailable inputs prevent evaluation."""
+    if period := rule.get("tariff_window"):
+        # The window is a gate on the whole rule, independent of AND/OR/XOR.
+        level = config.get("current_tariff_level")
+        if config.get("tariff_paused") or level not in ("low", "high"):
+            _condition_issue(issues, "rule_tariff_level_unavailable")
+            return None
+        if period != level:
+            return False
+        if rule.get("morning_start") == "tariff" and not config.get("tariff_peak"):
+            _condition_issue(issues, "morning_no_peak")
+            return None
     if not rule["conditions"]:
         return True
     if config.get("tariff_paused") and any(
@@ -1568,7 +1600,9 @@ def evaluate_draft_condition(
             return state == rule["state"] if state in ("on", "off") else None
         draft = dict(draft)
         start = draft.pop("morning_start", None)
-        if start is not None and (not isinstance(start, str) or not _valid_time(start)):
+        if start not in (None, "tariff") and (
+            not isinstance(start, str) or not _valid_time(start)
+        ):
             return None
         condition = vol.Any(_CONDITION_GROUP, _CONDITION)(draft)
         for row in condition.get("conditions", [condition]):

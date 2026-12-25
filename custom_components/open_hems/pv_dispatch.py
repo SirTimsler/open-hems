@@ -123,7 +123,14 @@ class PVDispatch:
             for r in workspace.get("battery_rules", ())
             if "morning_start" in r
         }:
-            day = peak_start(now, start).date()
+            peak = (
+                workspace.get("tariff_peak")
+                if start == "tariff"
+                else peak_start(now, start)
+            )
+            if peak is None:
+                continue
+            day = peak.date()
             values: dict[str, float] = {}
             if self.updated and timedelta() <= now - self.updated <= MAX_FORECAST_AGE:
                 powers = [
