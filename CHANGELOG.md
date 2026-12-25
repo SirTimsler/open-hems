@@ -2,6 +2,8 @@
 
 ## Noch nicht veröffentlicht
 
+- **Stromtarife** fasst zusammenhängende Tarifperioden über Mitternacht hinweg zusammen. Die günstigste Periode zeigt ihre verbleibende Dauer. Das Diagramm umfasst 72 Stunden, der nächste Wechsel zeigt Tarifstufe und Preisänderung.
+
 - Unter **Wirkungsgrad** können Formeln Entitäten über eine feste Dauer, eine SOC-Differenz oder zwischen festen SOC-Grenzen messen. Die Vorlage **Batteriezyklus** vergleicht Lade- und Entladeenergie über dieselbe einstellbare SOC-Differenz unterhalb des erreichten Höchststands. Bestehende Live-Formeln bleiben erhalten.
 
 - Unter **PV-Prognosen** kannst du Anlagen von Swiss Solar Forecast direkt auswählen. Open HEMS übernimmt die Anlagensumme und die Stundenwerte für heute und morgen. Bei aktiviertem Diagnosesensor **Prognoselauf** prüft Open HEMS auch das Alter des Wettermodells.

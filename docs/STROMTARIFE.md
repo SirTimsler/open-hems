@@ -41,7 +41,9 @@ Bestehende Schalter der Tarif-Schaltgruppe erscheinen nach dem Update als Lasten
 
 ## Betrieb und Kostenrechnung
 
-Die Tarifübersicht zeigt Quelle, Gültigkeit, die Preisbestandteile, den nächsten Wechsel, die bekannten Tiefst- und Höchstpreise der nächsten 24 Stunden sowie den Verlauf der nächsten 48 Stunden. Fehlende Prognoseintervalle bleiben im Verlauf offen. Der aktuelle Gesamtbezugspreis, Rücklieferpreis, nächste Tarifwechsel und Quellenstatus sind auch als Home-Assistant-Entitäten verfügbar. Ladeplanung, Regeln und preisabhängige Steuerungen laufen in Open HEMS.
+Die Tarifübersicht zeigt Quelle, Gültigkeit, die Preisbestandteile, den nächsten Wechsel, die bekannten Tiefst- und Höchstpreise der nächsten 24 Stunden sowie den Verlauf der nächsten 72 Stunden. Zeitlich direkt anschliessende Abschnitte mit gleichem Preis und gleichen Preisbestandteilen gehören zur selben Tarifperiode. Bei einem Preiswechsel siehst du die neue Tarifstufe und bei positivem Ausgangspreis die prozentuale Änderung.
+
+Die günstigste Periode ist der erste Abschnitt mit dem tiefsten bekannten Preis der nächsten 24 Stunden. Läuft sie bereits, zeigt die Kachel die Restdauer. Die Periode reicht bis zum tatsächlichen Wechsel oder zum Ende der verfügbaren Daten, auch über Mitternacht und das Diagramm hinaus. Bei Wil.Strom Basis ist das üblicherweise von Freitag 21:00 Uhr bis Montag 07:00 Uhr. Fehlende Prognoseintervalle bleiben im Verlauf offen. Der aktuelle Gesamtbezugspreis, Rücklieferpreis, nächste Tarifwechsel und Quellenstatus sind auch als Home-Assistant-Entitäten verfügbar. Ladeplanung, Regeln und preisabhängige Steuerungen laufen in Open HEMS.
 
 Bei Ausfällen verwendet Open HEMS die gespeicherten Preise innerhalb ihrer veröffentlichten Gültigkeit. Gibt es keine gültigen Preise, kann ein manueller Bezugspreis für Preisgrenzen und die Kostenrechnung dienen. Die automatische Wahl eines günstigen Zeitfensters setzt vollständige Preisintervalle voraus. Ohne einen verwendbaren Preis bleibt die preisabhängige Steuerung gesperrt. Schutz- und PV-Regeln mit eigenen Bedingungen arbeiten weiter.
 

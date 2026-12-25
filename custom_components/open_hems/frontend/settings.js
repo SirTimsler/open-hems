@@ -453,7 +453,7 @@ const style = `
   .vse-components dt { overflow-wrap: anywhere; }
   .vse-components dd { margin: 0; text-align: end; }
   .vse-chart { width: 100%; display: block; color: var(--hems-muted); }
-  .vse-chart text { fill: currentColor; font-size: 12px; }
+  .vse-chart text { fill: currentColor; font-size: 16px; }
   .vse-line { stroke: var(--hems-focus); stroke-width: 3; fill: none; }
   .vse-grid { stroke: var(--hems-line); }
   @media (max-width: 620px) { .vse-prices { grid-template-columns: 1fr; } }
@@ -2446,7 +2446,7 @@ export class OpenHemsSettings extends HTMLElement {
     message.setAttribute("role", "status");
     const applyStatus = result => {
       this.vseStatus = result;
-      displayVseStatus(preview, result, el);
+      displayVseStatus(preview, result, el, this.german);
       candidate.replaceChildren();
       if (result?.candidate) {
         const use = this.button("Adresse prüfen", () => {
@@ -2493,7 +2493,7 @@ export class OpenHemsSettings extends HTMLElement {
       });
     const branchChoices = (items, value, label) => [["", label],
       ...(!items.length && value ? [[value, String(value)]] : []), ...items];
-    displayVseStatus(preview, this.vseStatus, el);
+    displayVseStatus(preview, this.vseStatus, el, this.german);
     const status = async () => {
       try {
         const result = await this.vseRequest("status", null, entry);

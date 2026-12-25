@@ -257,6 +257,24 @@ class VseCalendarTest(unittest.TestCase):
             (),
         )
 
+    def test_equal_dynamic_prices_do_not_bridge_missing_slots(self):
+        doc = constant_document()
+        url = "https://provider.example.org/dynamic.json"
+        doc["tariffs"][1].update(tariffForm="dynamic", prices={"dynamic": {"url": url}})
+        catalog = Catalog(doc)
+        config = selection(catalog)
+        start = at("2026-12-25T23:00")
+        slots = tuple(
+            PriceSlot(start + a * MINUTE, start + b * MINUTE, 0.1)
+            for a, b in ((0, 60), (60, 90), (120, 180))
+        )
+        book = Book(catalog.selected(config), config, {f"grid {url}": slots})
+        current = read(book, start + 70 * MINUTE)
+        self.assertEqual(book.period_start(current), start)
+        self.assertEqual(book.next_change(current), (start + 90 * MINUTE, None))
+        after = read(book, start + 130 * MINUTE)
+        self.assertEqual(book.period_start(after), start + 120 * MINUTE)
+
     def test_unknown_window_does_not_turn_an_off_comparison_into_a_permission(self):
         now = at("2026-01-01T00:00")
         for logic in ("all", "nand", "nor"):
@@ -324,6 +342,36 @@ class VseCacheTest(unittest.IsolatedAsyncioTestCase):
         result._changed = AsyncMock()
         result._schedule = Mock()
         return result
+
+    async def test_weekend_is_one_period_including_the_early_monday_hours(self):
+        source = self.source()
+        with patch(
+            "custom_components.open_hems.vse_source.async_catalog",
+            return_value=self.catalog,
+        ):
+            await source.async_refresh(force=True)
+        start, end = at("2026-12-25T21:00"), at("2026-12-28T07:00")
+        for stamp in ("2026-12-25T22:35", "2026-12-26T00:00", "2026-12-28T06:59"):
+            now = at(stamp)
+            result = source.status(now)
+            self.assertEqual(result["current_from"], start.isoformat())
+            self.assertEqual(result["current_until"], end.isoformat())
+            self.assertEqual(result["cheapest"], [start.isoformat(), end.isoformat()])
+            self.assertEqual(result["next"], end.isoformat())
+            self.assertEqual(result["next_level"], "high")
+            self.assertEqual(result["next_price"], 0.3518)
+            self.assertEqual(result["slots"][0]["end"], end.isoformat())
+            self.assertEqual(
+                result["slots"][-1]["end"], (now + timedelta(hours=72)).isoformat()
+            )
+        friday = source.status(at("2026-12-25T22:35"))
+        self.assertEqual((friday["min"], friday["max"]), (0.3085, 0.3085))
+        self.assertEqual(len(friday["slots"]), 3)
+        self.assertEqual(source.status(end)["next_level"], "low")
+        self.assertEqual(
+            source.status(end)["cheapest"],
+            [at("2026-12-28T21:00").isoformat(), at("2026-12-29T07:00").isoformat()],
+        )
 
     async def test_restart_outage_and_expiry_use_last_good_profile(self):
         self.config["fallback"] = 0.42

@@ -172,7 +172,7 @@ Unter **Batterie** konfigurierst du die Fronius-Entitäten, Entladeprofile und d
 
 ## Lastmanagement und Stromtarife
 
-Wähle **JSON / VSE-Standard**, um veröffentlichte Schweizer Stromtarifprodukte zu importieren. Die Oberfläche zeigt aktuelle und bevorstehende Preise, Tarifbestandteile und ein 48-Stunden-Diagramm. Die [Anleitung zu Schweizer Stromtarifen](docs/STROMTARIFE.md) beschreibt das Beispiel der Technischen Betriebe Wil (TBW), die Einrichtung über HACS, die Preisvalidierung und das Rückfallverhalten bei fehlenden Tarifdaten.
+Wähle **JSON / VSE-Standard**, um veröffentlichte Schweizer Stromtarifprodukte zu importieren. Die Oberfläche zeigt aktuelle und bevorstehende Preise, Tarifbestandteile und ein 72-Stunden-Diagramm. Die [Anleitung zu Schweizer Stromtarifen](docs/STROMTARIFE.md) beschreibt das Beispiel der Technischen Betriebe Wil (TBW), die Einrichtung über HACS, die Preisvalidierung und das Rückfallverhalten bei fehlenden Tarifdaten.
 
 Öffne **Konfigurieren** bei der Integration, um den Nennstrom der Hauptsicherung einzutragen und die Stromsensoren am Netzanschluss auszuwählen. Beginne mit einer Benachrichtigung in Home Assistant und wähle bei Bedarf Verbraucher aus, die bei einer Überlast abgeschaltet werden sollen. Für die dynamische Wallbox-Steuerung werden ein Schalter für die Ladefreigabe, ein Ladestrom-Sollwert und die gemessenen Ladeströme benötigt. Herstellerintegrationen oder Home Assistant Modbus können diese Entitäten bereitstellen.
 

@@ -21,6 +21,7 @@ from custom_components.open_hems.settings import (
     websocket_preview,
     websocket_save,
     websocket_savings,
+    websocket_vse_status,
 )
 from tests.test_open_hems import HomeAssistantTestCase
 from tests.test_solar_forecast import add_provider
@@ -43,6 +44,7 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                 "open_hems/settings": websocket_get,
                 "open_hems/settings/import": websocket_import,
                 "open_hems/settings/save": websocket_save,
+                "open_hems/settings/vse_status": websocket_vse_status,
                 "open_hems/settings/preview": websocket_preview,
             }[message["type"]]
             connection = MagicMock()
@@ -107,6 +109,51 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             yield page, button, calls
             self.assertFalse(errors)
             await browser.close()
+
+    async def test_tariff_period_across_the_weekend(self):
+        from tests.test_vse_tariffs import Catalog, at, selection, tbw_document
+
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        catalog = Catalog(tbw_document())
+        self.hass.config_entries.async_update_entry(
+            entry,
+            options={"workspace": {"tariff_mode": "vse", "vse": selection(catalog)}},
+        )
+        with (
+            patch(
+                "custom_components.open_hems.vse_source.async_catalog",
+                return_value=catalog,
+            ),
+            patch(
+                "custom_components.open_hems.vse_source.dt_util.utcnow",
+                return_value=at("2026-12-25T22:35"),
+            ),
+        ):
+            self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+            await self.hass.data["open_hems"][entry.entry_id].load.vse.async_refresh(
+                force=True
+            )
+            async with self.panel() as (page, button, _):
+                await button("Konfiguration").click()
+                await button("Stromtarife").click()
+                for width in (360, 1280):
+                    await page.set_viewport_size({"width": width, "height": 820})
+                    cards = page.locator(".vse-card")
+                    await expect(cards.nth(0)).to_contain_text("28.12.26")
+                    await expect(cards.nth(1)).to_contain_text("Hochtarif")
+                    await expect(cards.nth(1)).to_contain_text("+14.04")
+                    await expect(cards.nth(3)).to_contain_text("Bereits aktiv")
+                    await expect(cards.nth(3)).to_contain_text("56 h 25 min")
+                    await expect(page.locator(".vse-line")).to_have_count(3)
+                    await expect(page.locator(".vse-prices")).to_contain_text(
+                        "72 Stunden"
+                    )
+                    self.assertTrue(
+                        await cards.evaluate_all(
+                            "nodes => nodes.every(n => n.scrollWidth <= n.clientWidth + 1)"
+                        )
+                    )
 
     async def test_formula_windows_cycle_duration_and_live_on_mobile_and_desktop(self):
         self.set_measurements()
