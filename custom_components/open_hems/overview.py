@@ -90,7 +90,7 @@ async def async_show_overview(hass: HomeAssistant, version: str) -> None:
         hass,
         frontend_url_path=_PANEL_PATH,
         webcomponent_name="open-hems-overview",
-        module_url=f"{_MODULE_PATH}?v={version}-tariff-window1",
+        module_url=f"{_MODULE_PATH}?v={version}-soc-counters1",
         sidebar_title="Open HEMS",
         sidebar_icon="mdi:home-lightning-bolt-outline",
         require_admin=True,
@@ -566,10 +566,17 @@ def overview_snapshot(
         bucket = groups.setdefault(f"group:{group}" if group else "efficiency", [])
         result = coordinator.data.get(f"formula_{formula['id']}")
         error = coordinator.formula_errors.get(formula["id"])
+        window = coordinator.measurements.windows.get(formula["id"])
+        progress = (
+            window.counters.progress()
+            if window and window.counters and window.last is None
+            else None
+        )
         bucket.append(
             {
                 "name": formula["name"],
                 "role": "formula",
+                **({"soc_progress": progress} if progress else {}),
                 "virtual": True,
                 "unit": formula.get("unit"),
                 "decimals": formula.get("decimals", DEFAULT_FORMULA_DECIMALS),

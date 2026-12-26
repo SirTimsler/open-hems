@@ -369,11 +369,26 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             await difference.fill("12.5")
             await save.click()
             await expect(page.locator(".footer")).to_contain_text("Gespeichert")
-            await expect(status).to_contain_text("Wartet auf Ladung")
+            counters = page.locator(".soc-counters")
+            await expect(counters.locator("progress")).to_have_count(2)
+            await expect(counters).to_contain_text("Laden · 0 / 12.5")
+            await expect(counters).to_contain_text("Entladen · 0 / 12.5")
+            await page.reload()
+            await expect(page.locator(".formula-row")).to_contain_text("Laden 0/12.5")
+            await expect(page.locator(".formula-row")).to_contain_text(
+                "Entladen 0/12.5"
+            )
+            await button("Konfiguration").click()
+            await button("Wirkungsgrad").click()
             coordinator = self.hass.data["open_hems"][entry.entry_id]
             measurement = next(iter(coordinator.measurements.windows.values()))
             started = datetime.fromtimestamp(measurement.previous.time, UTC)
-            for elapsed, soc, power in ((5, 73, -0.9), (10, 40, 0)):
+            for elapsed, soc, power in (
+                (5, 46.25, -0.9),
+                (10, 40, 1),
+                (15, 46.25, -0.9),
+                (20, 40, 0),
+            ):
                 self.hass.states.async_set(
                     "sensor.soc", soc, {"unit_of_measurement": "%"}
                 )
@@ -385,11 +400,17 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                     return_value=started + timedelta(seconds=elapsed),
                 ):
                     await coordinator.async_refresh()
-            await page.locator("open-hems-overview").evaluate(
-                "panel => panel.refresh()"
-            )
+                await page.locator("open-hems-overview").evaluate(
+                    "panel => panel.refresh()"
+                )
+                if elapsed == 15:
+                    await expect(counters).to_contain_text("Laden · 12.5 / 12.5")
+                    await expect(counters).to_contain_text("Entladen · 6.25 / 12.5")
+                    await expect(page.locator(".formula-value")).to_have_text("—")
+                    await counters.locator("details.current summary").click()
+                    await expect(counters.locator("tbody tr")).to_have_count(13)
             await expect(status).to_contain_text("Letzte Messung")
-            await expect(status).to_contain_text("60.5 % → 73 % → 60.5 %")
+            await expect(counters).to_contain_text("Laden · 0 / 12.5")
             await expect(page.locator(".formula-value")).to_have_text("90.00 %")
             self.assertTrue(
                 any(call.get("formula_entry") == entry.entry_id for call in calls)
@@ -398,6 +419,8 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                 await open_editor(width)
                 await expect(mode).to_have_value("soc_delta")
                 await expect(difference).to_have_value("12.5")
+                await counters.locator("details.previous summary").click()
+                await expect(counters.locator("tbody tr")).to_have_count(13)
                 await expect(page.locator(".formula-value")).to_have_text("90.00 %")
                 self.assertTrue(
                     await page.locator(".formula-grid").evaluate(

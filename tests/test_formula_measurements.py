@@ -41,6 +41,17 @@ def formula(window, *tokens):
     return {"id": "eff", "name": "Messung", "window": window, "tokens": list(tokens)}
 
 
+def battery_formula(target, positive_discharge=True):
+    return formula(
+        {**SOC_DELTA, "delta": target},
+        entity("positive" if positive_discharge else "negative"),
+        {"kind": "operator", "value": "/"},
+        entity("negative" if positive_discharge else "positive"),
+        {"kind": "operator", "value": "*"},
+        {"kind": "number", "value": 100},
+    )
+
+
 class MeasurementTest(unittest.TestCase):
     def sample(self, calc, seconds, value, unit="W", soc=50, age=0):
         now = START + timedelta(seconds=seconds)
@@ -173,15 +184,194 @@ class MeasurementTest(unittest.TestCase):
             self.sample(power, t, 0, "W")
         self.assertEqual(power.last.values, [0])
 
-    def test_delta_tracks_peak_and_clips_both_crossings(self):
-        config = formula(
-            SOC_DELTA,
-            entity("positive"),
-            {"kind": "operator", "value": "/"},
-            entity("negative"),
-            {"kind": "operator", "value": "*"},
-            {"kind": "number", "value": 100},
+    def test_point_counters_keep_reversals_and_separate_signs(self):
+        for positive_discharge in (True, False):
+            with self.subTest(positive_discharge=positive_discharge):
+                config = battery_formula(20, positive_discharge)
+                calc = FormulaMeasurement(config, positive_discharge=positive_discharge)
+                sign = 1 if positive_discharge else -1
+                for i, (soc, power) in enumerate(
+                    [(50, -12), (62, 7.2), (54, -8), (62, 10.8), (50, 0)]
+                ):
+                    self.sample(calc, i * 10, power * sign, "kW", soc)
+                    if i < 4:
+                        self.assertIsNone(calc.last)
+                    if i == 3:
+                        counters = calc.status()["counters"]
+                        self.assertEqual(
+                            (counters["charge"], counters["discharge"]), (20, 8)
+                        )
+                self.assertEqual(calc.last.soc_points, 20)
+                self.assertIsNone(calc.last.lower_soc)
+                self.assertEqual(len(calc.last.charge_steps), 20)
+                self.assertEqual(len(calc.last.discharge_steps), 20)
+                self.assertAlmostEqual(sum(calc.last.charge_steps), 20 / 360)
+                self.assertAlmostEqual(sum(calc.last.discharge_steps), 18 / 360)
+                self.assertAlmostEqual(
+                    evaluate_formula(
+                        compile_formula(config["tokens"]),
+                        {},
+                        measurements=calc.last.values,
+                    ),
+                    90,
+                )
+                self.assertEqual(
+                    calc.counters.progress(),
+                    {"charge": 0, "discharge": 0, "target": 20},
+                )
+
+    def test_energy_meters_match_equal_distances_and_carry_surplus(self):
+        # Simulated independent Wh / kWh meters. Charge continues after
+        # 16.7 points of discharge, with a different energy per point.
+        calc = FormulaMeasurement(
+            formula(
+                {**SOC_DELTA, "delta": 20},
+                entity("counter", "out"),
+                entity("counter", "in"),
+            )
         )
+        for t, (soc, charged, discharged) in enumerate(
+            [
+                (32, 0, 0),
+                (54.3, 3.568, 0),
+                (37.6, 3.568, 2.4048),
+                (50.8, 5.944, 2.4048),
+                (47.5, 5.944, 2.88),
+            ]
+        ):
+            now = START + timedelta(seconds=5 * t)
+            readings = {
+                f"sensor.{key}": SimpleNamespace(
+                    state=str(v),
+                    attributes={"unit_of_measurement": unit},
+                    last_reported=now,
+                )
+                for key, v, unit in (
+                    ("soc", soc, "%"),
+                    ("in", charged * 1000, "Wh"),
+                    ("out", discharged, "kWh"),
+                )
+            }
+            calc.update(SimpleNamespace(states=readings), now)
+            if t == 3:
+                self.assertIsNone(calc.last)
+                current = calc.status()["counters"]
+                self.assertEqual(current["charge"], 20)
+                self.assertEqual(current["charge_extra"], 15.5)
+                self.assertEqual(current["discharge"], 16.7)
+        self.assertAlmostEqual(calc.last.values[0], 2.88)
+        self.assertAlmostEqual(calc.last.values[1], 3.2)
+        self.assertEqual(calc.status()["counters"]["charge"], 15.5)
+        self.assertAlmostEqual(sum(calc.status()["counters"]["charge_steps"]), 2.744)
+        self.assertAlmostEqual(calc.status()["counters"]["charge_steps"][2], 0.174)
+        self.assertEqual(calc.status()["counters"]["discharge"], 0)
+
+    def test_discharge_first_fractional_points_plateau_and_persistence(self):
+        cfg = battery_formula(1.5)
+        calc = FormulaMeasurement(cfg)
+        for i, (soc, power) in enumerate(
+            [(60, 0.9), (59.5, -1), (60.25, 0.9), (59.25, -1), (59.25, -2), (60, 0)]
+        ):
+            self.sample(calc, i * 5, power, "kW", soc)
+            if i < 5:
+                self.assertIsNone(calc.last)
+                restored = FormulaMeasurement(cfg)
+                restored.restore(json.loads(json.dumps(calc.snapshot())))
+                calc = restored
+        self.assertAlmostEqual(calc.last.values[0], 1.8 / 720)
+        self.assertAlmostEqual(calc.last.values[1], 4 / 720)
+        self.assertEqual(len(calc.last.charge_steps), 2)
+        self.assertAlmostEqual(calc.last.charge_steps[0], 2 / 720)
+        self.assertAlmostEqual(calc.last.charge_steps[1], 2 / 720)
+        self.assertEqual(calc.last.start, START.timestamp())
+        self.assertEqual(calc.last.end, START.timestamp() + 25)
+        self.assertEqual(calc.last.soc_points, 1.5)
+
+    def test_point_counters_pause_across_gaps_without_inventing_power(self):
+        cfg = battery_formula(2)
+        for missing in ("unavailable", 1):
+            calc = FormulaMeasurement(cfg)
+            self.sample(calc, 0, -1, "kW", 40)
+            self.sample(calc, 5, -30, "kW", 41)
+            self.sample(calc, 10, -30, "kW", 41)
+            if missing == "unavailable":
+                self.sample(calc, 12, missing, "kW", 41)
+            resumed = FormulaMeasurement(cfg)
+            resumed.restore(json.loads(json.dumps(calc.snapshot())))
+            self.sample(resumed, 70, -1, "kW", 50)
+            self.assertEqual(resumed.status()["counters"]["charge"], 1)
+            self.assertIn(
+                resumed.status()["counters"]["interruption"], ("gap", "missing")
+            )
+            self.sample(resumed, 75, 1.8, "kW", 51)
+            self.assertIsNone(resumed.last)
+            self.sample(resumed, 80, 0, "kW", 49)
+            self.assertAlmostEqual(resumed.last.values[1], 2 / 720)
+            self.assertAlmostEqual(resumed.last.values[0], 1.8 / 720)
+
+    def test_skipped_points_repeat_without_double_counting(self):
+        calc = FormulaMeasurement(battery_formula(1))
+        self.sample(calc, 0, -3, "kW", 10)
+        self.sample(calc, 5, 2.25, "kW", 13)
+        self.sample(calc, 10, 0.9, "kW", 10.5)
+        self.assertAlmostEqual(calc.last.values[1], 1 / 720)
+        self.assertAlmostEqual(calc.last.values[0], 0.9 / 720)
+        self.assertEqual(calc.last.end, START.timestamp() + 9)
+        self.assertEqual(calc.status()["counters"]["discharge"], 0.5)
+        self.assertEqual(calc.status()["counters"]["charge"], 1)
+        self.sample(calc, 15, 0, "kW", 10)
+        self.assertAlmostEqual(calc.last.values[0], 1.35 / 720)
+        self.assertEqual(calc.last.end, START.timestamp() + 15)
+        self.assertEqual(calc.status()["counters"]["discharge"], 0)
+        self.assertEqual(calc.status()["counters"]["charge"], 0)
+
+    def test_reversal_on_an_soc_plateau_keeps_both_power_integrals(self):
+        calc = FormulaMeasurement(battery_formula(1))
+        for i, (soc, power) in enumerate([(20, 0.6), (20, -1), (21, 0.3), (20, 0)]):
+            self.sample(calc, i * 5, power, "kW", soc)
+        self.assertAlmostEqual(calc.last.values[0], 0.9 / 720)
+        self.assertAlmostEqual(calc.last.values[1], 1 / 720)
+
+    def test_no_power_or_noise_alone_cannot_finish_a_pair(self):
+        calc = FormulaMeasurement(battery_formula(1))
+        self.sample(calc, 0, -1, "kW", 40)
+        self.sample(calc, 5, 0, "kW", 41)
+        self.sample(calc, 10, 0, "kW", 40)
+        self.assertIsNone(calc.last)
+        counters = calc.status()["counters"]
+        self.assertEqual(counters["charge"], 1)
+        self.assertEqual(counters["discharge"], 0)
+        self.assertEqual(counters["interruption"], "no_energy")
+
+    def test_old_peak_trace_keeps_only_complete_result(self):
+        cfg = battery_formula(10)
+        calc = FormulaMeasurement(cfg)
+        previous = calc.snapshot()
+        previous.pop("counters")
+        previous["last"] = {
+            "start": 0,
+            "end": 1,
+            "reported": 1,
+            "values": [0.9, 1],
+            "units": ["kWh", "kWh"],
+            "lower_soc": 40,
+            "upper_soc": 50,
+        }
+        previous["active"] = {"start": 2, "values": [1, 1], "peak": 30}
+        calc.restore(previous)
+        self.assertEqual(calc.last.values, [0.9, 1])
+        self.assertIsNone(calc.active)
+        self.assertEqual(calc.status()["counters"]["charge"], 0)
+        self.assertEqual(calc.status()["counters"]["discharge"], 0)
+        self.sample(calc, 0, -20, "kW", 30)
+        self.sample(calc, 5, 0, "kW", 35)
+        changed = FormulaMeasurement(battery_formula(20))
+        changed.restore(calc.snapshot())
+        self.assertIsNone(changed.last)
+        self.assertEqual(changed.status()["counters"]["charge"], 0)
+
+    def test_single_input_delta_tracks_peak_and_clips_both_crossings(self):
+        config = formula(SOC_DELTA, entity("energy"))
         calc = FormulaMeasurement(config)
         # Only 63 -> 73 -> 63 counts. The large earlier pulse is outside.
         for t, (soc, power) in enumerate(
@@ -199,54 +389,9 @@ class MeasurementTest(unittest.TestCase):
         self.assertEqual(
             (last.start, last.end), (START.timestamp() + 15, START.timestamp() + 45)
         )
-        ratio = evaluate_formula(
-            compile_formula(config["tokens"]), {}, measurements=last.values
-        )
-        self.assertAlmostEqual(ratio, 90)
+        self.assertAlmostEqual(last.values[0], -15 / 3600)
         self.assertIsNone(calc.active)
         self.assertFalse(calc.charge)
-
-    def test_delta_can_follow_different_peaks_with_two_counters(self):
-        calc = FormulaMeasurement(
-            formula(
-                {**SOC_DELTA, "delta": 12.5},
-                entity("counter", "out"),
-                entity("counter", "in"),
-            )
-        )
-        for t, (soc, charged, discharged) in enumerate(
-            [
-                (40, 0, 0),
-                (60, 10, 0),
-                (70, 12, 0),
-                (65, 12, 1),
-                (55, 12, 3),
-                (67.5, 17, 3),
-                (80, 20, 3),
-                (67.5, 20, 5.7),
-            ]
-        ):
-            now = START + timedelta(seconds=5 * t)
-            readings = {
-                f"sensor.{key}": SimpleNamespace(
-                    state=str(v),
-                    attributes={"unit_of_measurement": unit},
-                    last_reported=now,
-                )
-                for key, v, unit in (
-                    ("soc", soc, "%"),
-                    ("in", charged * 1000, "Wh"),
-                    ("out", discharged, "kWh"),
-                )
-            }
-            calc.update(SimpleNamespace(states=readings), now)
-            if t == 4:
-                self.assertEqual((calc.last.lower_soc, calc.last.upper_soc), (57.5, 70))
-                self.assertAlmostEqual(calc.last.values[0], 2.5)
-                self.assertAlmostEqual(calc.last.values[1], 3.25)
-        self.assertEqual((calc.last.lower_soc, calc.last.upper_soc), (67.5, 80))
-        self.assertAlmostEqual(calc.last.values[0], 2.7)
-        self.assertAlmostEqual(calc.last.values[1], 3.0)
 
     def test_delta_does_not_join_partial_passes_or_bridge_missing_data(self):
         for samples in [
@@ -385,6 +530,66 @@ class MeasurementTest(unittest.TestCase):
 
 
 class MeasurementIntegrationTest(HomeAssistantTestCase):
+    async def test_soc_progress_and_result_survive_reload(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+
+        def sensors(soc, power):
+            self.hass.states.async_set("sensor.soc", soc, {"unit_of_measurement": "%"})
+            self.hass.states.async_set(
+                "sensor.value", power, {"unit_of_measurement": "kW"}
+            )
+
+        sensors(40, 1)
+        draft = _snapshot(entry, self.hass)
+        draft["options"]["workspace"] = {"formulas": [battery_formula(10, False)]}
+        data, options = _validated(entry, draft, [], self.hass)
+        self.hass.config_entries.async_update_entry(entry, data=data, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        start = datetime.fromtimestamp(
+            coordinator.measurements.windows["eff"].previous.time, UTC
+        )
+        sensor = entity_registry.async_get(self.hass).async_get_entity_id(
+            "sensor", DOMAIN, f"{entry.entry_id}_formula_eff"
+        )
+        for elapsed, soc, power in [
+            (5, 45, -0.9),
+            (10, 40, 1),
+            (65, 45, -0.9),
+            (70, 40, 0),
+        ]:
+            sensors(soc, power)
+            with patch(
+                "homeassistant.util.dt.utcnow",
+                return_value=start + timedelta(seconds=elapsed),
+            ):
+                await coordinator.async_refresh()
+            if elapsed == 10:
+                with patch(
+                    "homeassistant.util.dt.utcnow",
+                    return_value=start + timedelta(seconds=60),
+                ):
+                    self.assertTrue(
+                        await self.hass.config_entries.async_reload(entry.entry_id)
+                    )
+                coordinator = self.hass.data[DOMAIN][entry.entry_id]
+                info = overview_snapshot(coordinator, dt_util.utcnow())["groups"][
+                    "efficiency"
+                ][0]
+                self.assertEqual(
+                    info["soc_progress"], {"charge": 5, "discharge": 5, "target": 10}
+                )
+                self.assertEqual(self.hass.states.get(sensor).state, "unavailable")
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        state = self.hass.states.get(sensor)
+        self.assertAlmostEqual(float(state.state), 90)
+        self.assertEqual(state.attributes["measurement_soc_points"], 10)
+        self.assertAlmostEqual(state.attributes["measurement_charge_kwh"], 2 / 720)
+        self.assertAlmostEqual(state.attributes["measurement_discharge_kwh"], 1.8 / 720)
+        self.assertNotIn("measurement_lower_soc", state.attributes)
+        self.assertNotIn("measurement_upper_soc", state.attributes)
+
     async def test_save_measure_reload_edit_and_delete(self):
         self.set_measurements()
         entry = await self.add_open_hems()

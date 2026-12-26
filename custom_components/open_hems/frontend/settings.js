@@ -433,7 +433,14 @@ const style = `
   .formula-row-actions { grid-column: 4; display: flex; gap: 2px; }
   .formula-reference { grid-column: 2 / -1; overflow-wrap: anywhere; }
   .formula-help, .formula-status { display: block; white-space: pre-line; margin: 6px 0 10px; line-height: 1.5; }
-  .formula-status:empty { display: none; }
+  .formula-status:empty, .soc-counters:empty { display: none; }
+  .soc-counters { display: grid; gap: 10px; margin-block: 12px; font-variant-numeric: tabular-nums; }
+  .soc-counters progress { display: block; width: 100%; height: 10px; margin: 3px 0; accent-color: var(--primary-color); }
+  .soc-counters summary { cursor: pointer; color: var(--primary-color); font-size: .9em; }
+  .soc-counters table { width: 100%; margin-block: 6px; font-size: .85em; }
+  .soc-counters th, .soc-counters td { text-align: end; padding: 3px; }
+  .soc-counters tr > :first-child { text-align: start; }
+  .soc-counters tfoot th { border-top: 1px solid var(--hems-line); }
   .formula-reading:empty { display: none; }
   .formula-row-actions button { padding: 3px 6px; min-width: 29px; }
   .formula-reading { text-align: end; overflow-wrap: anywhere; max-width: 10ch; }
@@ -2249,13 +2256,14 @@ export class OpenHemsSettings extends HTMLElement {
     const t = (de, en) => this.german ? de : en;
     const methods = methodOptions(this.german);
     const status = el("small", null, "formula-status");
+    const counters = el("div", null, "soc-counters");
     const list = el("ol", null, "formula-blocks");
     const expression = el("div", null, "formula-expression");
     const numbers = el("small", null, "formula-numbers");
     const value = el("output", null, "formula-value");
     value.setAttribute("aria-live", "polite");
     const readings = new Map();
-    const update = () => this.updateFormula({formula, expression, numbers, value, readings, status});
+    const update = () => this.updateFormula({formula, expression, numbers, value, readings, status, counters});
     this.formulaReadouts.push(update);
     const move = (from, to, direction) => {
       if (from === to || to < 0 || to >= formula.tokens.length) return;
@@ -2303,7 +2311,7 @@ export class OpenHemsSettings extends HTMLElement {
       actions.append(remove);
       row.append(grip, content, reading, actions);
       if (token.kind === "entity" && formula.window) {
-        const method = this.field(t("Auswertung", "Method"), token, "measurement", methods, {after:update});
+        const method = this.field(t("Auswertung", "Method"), token, "measurement", methods, {after:update, render:formula.window.mode === "soc_delta"});
         method.classList.add("formula-reference");
         row.append(method);
       } else if (token.kind === "entity") {
@@ -2331,7 +2339,7 @@ export class OpenHemsSettings extends HTMLElement {
       ...Object.entries(formulaSigns).map(([operator, sign]) => add(sign, {kind:"operator", value:operator})));
     const result = el("div", null, "formula-result");
     const heading = formula.window ? t("Letztes Ergebnis", "Last result") : t("Live-Ergebnis", "Live result");
-    result.append(el("strong", heading), value, numbers, status,
+    result.append(el("strong", heading), value, numbers, counters, status,
       this.field(t("Ergebniseinheit", "Result unit"), formula, "unit", "text", {after:update}));
     const precision = this.config.formula_decimals;
     if (precision) {
@@ -2354,8 +2362,8 @@ export class OpenHemsSettings extends HTMLElement {
       this.removeButton(this.work.formulas, formula, t("Formel entfernen", "Remove formula")));
   }
 
-  updateFormula({formula, expression, numbers, value, readings, status}) {
-    const measurement = formula.window ? measurementResult(this, formula, status) : null;
+  updateFormula({formula, expression, numbers, value, readings, status, counters}) {
+    const measurement = formula.window ? measurementResult(this, formula, status, counters) : null;
     let index = 0;
     const resolved = formula.tokens.map(token => {
       if (token.kind === "operator") return formulaSigns[token.value];
