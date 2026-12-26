@@ -14,6 +14,7 @@ from homeassistant.helpers.storage import Store
 from .const import CONF_BATTERY_SOC, DEFAULT_UPDATE_INTERVAL, DOMAIN
 from .formula import finite_number
 from .readings import ENERGY_TO_KWH, PERCENT, POWER_TO_WATTS, number, reading
+from .soc_counters import SocCounters
 
 POWER_METHODS = ("energy", "positive", "negative")
 METHODS = ("delta", "counter", "average", "start", "end", *POWER_METHODS)
@@ -62,15 +63,27 @@ class Result:
     units: list[str | None]
     lower_soc: float | None = None
     upper_soc: float | None = None
+    soc_points: float | None = None
+    charge_steps: list[float] | None = None
+    discharge_steps: list[float] | None = None
 
 
 class FormulaMeasurement:
     """Keep running totals and the most recent complete interval."""
 
-    def __init__(self, formula: dict) -> None:
+    def __init__(self, formula: dict, *, positive_discharge: bool = True) -> None:
         self.window = formula["window"]
         self.inputs = [t for t in formula["tokens"] if t["kind"] == "entity"]
         self.methods = [t["measurement"] for t in self.inputs]
+        self.counters: SocCounters | None = None
+        if self.window["mode"] == "soc_delta" and len(self.methods) == 2:
+            if set(self.methods) == {"positive", "negative"}:
+                charge = self.methods.index(
+                    "negative" if positive_discharge else "positive"
+                )
+                self.counters = SocCounters(self.window["delta"], charge)
+            elif self.methods == ["counter", "counter"]:
+                self.counters = SocCounters(self.window["delta"], None)
         self.previous: Sample | None = None
         self.active: Interval | None = None
         self.charge: deque[ChargePoint] = deque()
@@ -81,6 +94,7 @@ class FormulaMeasurement:
     def snapshot(self) -> dict:
         return {
             "window": self.window,
+            **({"counters": self.counters.snapshot()} if self.counters else {}),
             "inputs": self.inputs,
             "previous": asdict(self.previous) if self.previous else None,
             "active": asdict(self.active) if self.active else None,
@@ -91,8 +105,22 @@ class FormulaMeasurement:
     def restore(self, data: dict) -> None:
         if data.get("window") != self.window or data.get("inputs") != self.inputs:
             return
+        saved = data.get("counters")
+        if (
+            self.counters
+            and saved
+            and self.counters.charge_index is not None
+            and saved["charge_index"] != self.counters.charge_index
+        ):
+            return
         if last := data.get("last"):
             self.last = Result(**last)
+        if self.counters:
+            # Keep the last complete result on upgrade. An old peak trace
+            # does not contain the separate directional point histories.
+            if not saved:
+                return
+            self.counters.restore(saved)
         if previous := data.get("previous"):
             self.previous = Sample(**previous)
             if active := data.get("active"):
@@ -103,6 +131,7 @@ class FormulaMeasurement:
         """Expose only display data, never the mutable accumulators."""
         return {
             "issue": self.issue,
+            **({"counters": self.counters.status()} if self.counters else {}),
             "entity": self.entity,
             "started": self.active.start if self.active else None,
             "returning": bool(self.active and self.active.returning),
@@ -158,7 +187,7 @@ class FormulaMeasurement:
         return Sample(stamp, reported, values, units, position)
 
     def update(self, hass: HomeAssistant, now: datetime) -> None:
-        """Invalidate incomplete windows when the sampling chain is broken."""
+        """Reject gaps without dropping completed directional contributions."""
         self.issue = None
         previous = self.previous
         current = self.previous = self._read(hass, now)
@@ -166,6 +195,8 @@ class FormulaMeasurement:
             self.charge.clear()
             self.active = None
             self.issue = self.issue or "missing"
+            if self.counters:
+                self.counters.interrupt(self.issue)
             return
         if previous:
             if not 0 <= current.time - previous.time <= MAX_GAP:
@@ -178,6 +209,8 @@ class FormulaMeasurement:
             ):
                 self.issue = "reset"
             if self.issue:
+                if self.counters:
+                    self.counters.interrupt(self.issue)
                 self.charge.clear()
                 previous = self.active = None
         if current.position is None:
@@ -193,7 +226,9 @@ class FormulaMeasurement:
                 self.active = Interval(stop, self._at(previous, current, stop))
                 self._accumulate(previous, current, stop, current.time)
         elif previous is not None:
-            if self.window["mode"] == "soc_delta":
+            if self.counters:
+                self._count_points(previous, current)
+            elif self.window["mode"] == "soc_delta":
                 self._soc_delta(previous, current)
             else:
                 self._soc(previous, current)
@@ -201,6 +236,43 @@ class FormulaMeasurement:
             self.charge.clear()
             self.active = None
             self.issue = "overflow"
+
+    def _count_points(self, previous: Sample, current: Sample) -> None:
+        assert (
+            self.counters
+            and current.position is not None
+            and previous.position is not None
+        )
+        elapsed = current.time - previous.time
+        energy = [
+            current.values[i] - previous.values[i]
+            if method == "counter"
+            else previous.values[i] * (elapsed / 3_600_000)
+            for i, method in enumerate(self.methods)
+        ]
+        completed = self.counters.add(
+            current.position - previous.position, energy, previous.time, current.time
+        )
+        if not completed:
+            return
+        charge, discharge = completed
+        values = [sum(charge.steps), sum(discharge.steps)]
+        if self.counters.charge_index == 1:
+            values.reverse()
+        if not all(map(isfinite, values)):
+            self.issue = "overflow"
+            return
+        end = max(charge.end, discharge.end)
+        self.last = Result(
+            min(charge.start, discharge.start),
+            end,
+            min(end, current.reported),
+            values,
+            current.units,
+            soc_points=self.counters.target,
+            charge_steps=charge.steps,
+            discharge_steps=discharge.steps,
+        )
 
     def _lower_soc(self) -> float | None:
         if not self.active or self.active.peak is None:
@@ -384,13 +456,21 @@ class FormulaMeasurements:
     """Persist completed windows and allow short configuration reloads."""
 
     def __init__(
-        self, hass: HomeAssistant, entry_id: str, formulas: list[dict]
+        self,
+        hass: HomeAssistant,
+        entry_id: str,
+        formulas: list[dict],
+        *,
+        positive_discharge: bool = True,
     ) -> None:
         self.hass = hass
         self.store = measurement_store(hass, entry_id)
         self._loaded = False
+        self._next_save = 0.0
         self.windows = {
-            f["id"]: FormulaMeasurement(f) for f in formulas if "window" in f
+            f["id"]: FormulaMeasurement(f, positive_discharge=positive_discharge)
+            for f in formulas
+            if "window" in f
         }
 
     def _snapshot(self) -> dict:
@@ -410,7 +490,16 @@ class FormulaMeasurements:
             last = window.last
             window.update(self.hass, now)
             completed |= last is not window.last
-        if completed:
+        # Checkpoint partial points at most once a minute. A completed
+        # result is saved immediately, even when a new batch has started.
+        if completed or (
+            now.timestamp() >= self._next_save
+            and any(w.counters and w.counters.dirty for w in self.windows.values())
+        ):
+            for window in self.windows.values():
+                if window.counters:
+                    window.counters.dirty = False
+            self._next_save = now.timestamp() + 60
             self.store.async_delay_save(self._snapshot, 1)
 
     async def async_close(self) -> None:

@@ -8,7 +8,7 @@
 
 - Unter **Regeln → Batterie-Betriebsart** kannst du eine Morgenreserve aktivieren. Die Nachtregel reserviert die volle Grundlast vom eingestellten HT-Beginn bis zur ersten ausreichenden PV-Stunde. Frühere PV-Erträge bleiben als Puffer. Zwei neue Prognosebedingungen für kW und kWh behalten über Mitternacht denselben Zieltag bei.
 
-- Unter **Wirkungsgrad** können Formeln Entitäten über eine feste Dauer, eine SOC-Differenz oder zwischen festen SOC-Grenzen messen. Die Vorlage **Batteriezyklus** vergleicht Lade- und Entladeenergie über dieselbe einstellbare SOC-Differenz unterhalb des erreichten Höchststands. Bestehende Live-Formeln bleiben erhalten.
+- Unter **Wirkungsgrad** können Formeln Entitäten über eine feste Dauer, eine SOC-Differenz oder zwischen festen SOC-Grenzen messen. Die Vorlage **Batteriezyklus** zählt die kWh pro SOC-Prozentpunkt getrennt für Laden und Entladen. Richtungswechsel lassen beide Zählerstände bestehen. Sobald beide das Ziel erreichen, vergleicht Open HEMS gleich viele Punkte. Überschüssige Punkte zählen für die nächste Messung. Bestehende Live-Formeln bleiben erhalten.
 
 - Unter **PV-Prognosen** kannst du Anlagen von Swiss Solar Forecast direkt auswählen. Open HEMS übernimmt die Anlagensumme und die Stundenwerte für heute und morgen. Bei aktiviertem Diagnosesensor **Prognoselauf** prüft Open HEMS auch das Alter des Wettermodells.
 

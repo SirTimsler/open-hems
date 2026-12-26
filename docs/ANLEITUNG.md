@@ -58,7 +58,7 @@ Unter **Open HEMS → Konfiguration → Energiekosten** ordnest du Netzbezugs- u
 
 ## Wirkungsgrad und Heizverhalten
 
-Unter **Open HEMS → Konfiguration → Wirkungsgrad** kannst du Formeln mit Entitäten, Zahlen, Rechenzeichen und Klammern erstellen. Wähle Live-Werte, eine feste Dauer, eine SOC-Differenz oder einen festen SOC-Bereich. Bei **Batteriezyklus** gibst du die Differenz in Prozentpunkten ein. Open HEMS ermittelt den höchsten Ladestand automatisch. Im Editor siehst du den Messstatus und das Ergebnis. Gespeicherte Formeln stehen als Home-Assistant-Sensoren zur Verfügung. Die [Anleitung für freie Formeln](WIRKUNGSGRAD.md) beschreibt Beispiele und den Wechsel von den bisherigen Wirkungsgradprofilen.
+Unter **Open HEMS → Konfiguration → Wirkungsgrad** kannst du Formeln mit Entitäten, Zahlen, Rechenzeichen und Klammern erstellen. Wähle Live-Werte, eine feste Dauer, eine SOC-Differenz oder einen festen SOC-Bereich. Bei **Batteriezyklus** gibst du die Zielzahl an Prozentpunkten je Richtung ein. Lade- und Entladezähler addieren die Teilstrecken mit ihren kWh auch über mehrere Richtungswechsel. Im Editor siehst du den Messstatus und das Ergebnis. Gespeicherte Formeln stehen als Home-Assistant-Sensoren zur Verfügung. Die [Anleitung für freie Formeln](WIRKUNGSGRAD.md) beschreibt Beispiele und den Wechsel von den bisherigen Wirkungsgradprofilen.
 
 ## Bestehende Waschmaschinen-Benachrichtigungen
 

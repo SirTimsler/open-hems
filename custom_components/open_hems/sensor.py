@@ -273,6 +273,14 @@ class OpenHemsSensor(CoordinatorEntity[OpenHemsCoordinator], SensorEntity):
                         window.last.end, UTC
                     ).isoformat(),
                 )
+                if window.last.soc_points is not None:
+                    attributes["measurement_soc_points"] = window.last.soc_points
+                    attributes["measurement_charge_kwh"] = sum(
+                        window.last.charge_steps or []
+                    )
+                    attributes["measurement_discharge_kwh"] = sum(
+                        window.last.discharge_steps or []
+                    )
                 if window.last.lower_soc is not None:
                     attributes["measurement_lower_soc"] = window.last.lower_soc
                     attributes["measurement_upper_soc"] = window.last.upper_soc

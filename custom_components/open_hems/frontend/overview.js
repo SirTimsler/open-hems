@@ -91,7 +91,7 @@ const de = {
   mains: "Messpunkte und Lastabwurf", consumers: "Verbraucher", currentMissing: "Kein Messwert",
   wallbox: "Ladestation",
   tariff: "Tarife und Verbraucher",
-  efficiency: "Wirkungsgrad", formula: "Formel", formulaResults: "Ergebnisse",
+  efficiency: "Wirkungsgrad", formula: "Formel", formulaResults: "Ergebnisse", socUp: "Laden", socDown: "Entladen",
   formula_missing_value: "Numerischer Wert fehlt", formula_division_by_zero: "Division durch null",
   formula_invalid_result: "Ergebnis ausserhalb des Zahlenbereichs",
   pv_power: "PV-Leistung",
@@ -296,7 +296,7 @@ const en = {
   mains: "Measurements and load shedding", consumers: "Consumers", currentMissing: "No reading",
   wallbox: "EV charger",
   tariff: "Tariffs and controlled loads",
-  efficiency: "Efficiency", formula: "Formula", formulaResults: "results",
+  efficiency: "Efficiency", formula: "Formula", formulaResults: "results", socUp: "Charge", socDown: "Discharge",
   formula_missing_value: "Numeric reading missing", formula_division_by_zero: "Division by zero",
   formula_invalid_result: "Result outside the numeric range",
   pv_power: "PV power",
@@ -768,7 +768,7 @@ template.innerHTML = `
     td span, td small { display: block; }
     td small, td span + span { margin-top: 3px; }
     tr.problem { background: var(--hems-error-surface); }
-    .formula-row td:last-child { text-align: end; font-variant-numeric: tabular-nums; padding-inline-end: 16px; }
+    .formula-row td:last-child { white-space: pre-line; text-align: end; font-variant-numeric: tabular-nums; padding-inline-end: 16px; }
     .mobile-label { display: none; }
     @media (max-width: 590px) {
       main { padding: 18px 12px 32px; }
@@ -1227,6 +1227,12 @@ class OpenHemsOverview extends HTMLElement {
   }
 
   formulaResult(row) {
+    if (row.soc_progress) {
+      const {charge, discharge, target} = row.soc_progress;
+      const fmt = new Intl.NumberFormat(this.language, {maximumFractionDigits:3});
+      const distance = v => fmt.format(v) + "/" + fmt.format(target);
+      return this.strings.socUp + " " + distance(charge) + "\n" + this.strings.socDown + " " + distance(discharge);
+    }
     if (row.status === "awaiting_calculation") return this.strings.awaiting_calculation;
     if (typeof row.value !== "number") return faultReason(row) ? this.strings.unavailable : "–";
     const places = row.decimals ?? 2;

@@ -15,6 +15,7 @@ from homeassistant.util import dt as dt_util
 from .autonomy import BaseLoad, autonomy, solar_intervals
 from .const import (
     CONF_BATTERY_POWER,
+    CONF_BATTERY_SIGN,
     CONF_BATTERY_SOC,
     CONF_EXPORT_LIMIT,
     CONF_NOTIFY_ENABLED,
@@ -67,7 +68,12 @@ class OpenHemsCoordinator(
         )
         self.solar_yield = SolarYield(hass)
         self.formulas = self.load.workspace.get("formulas", [])
-        self.measurements = FormulaMeasurements(hass, entry.entry_id, self.formulas)
+        self.measurements = FormulaMeasurements(
+            hass,
+            entry.entry_id,
+            self.formulas,
+            positive_discharge=entry.data.get(CONF_BATTERY_SIGN, True),
+        )
         self._formula_instructions = {
             formula["id"]: compile_formula(formula["tokens"])
             for formula in self.formulas
