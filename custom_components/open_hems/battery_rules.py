@@ -21,7 +21,7 @@ def has_battery_control(workspace: dict) -> bool:
 
 
 def uses_tariff(rule: dict) -> bool:
-    return any(
+    return "tariff_window" in rule or any(
         part["source"] == "tariff_level"
         for condition in rule["conditions"]
         for part in condition.get("conditions", [condition])
@@ -43,6 +43,7 @@ class BatteryPlan:
     phase: str | None = None
     at_reserve: bool = False
     morning: MorningReserve | None = None
+    tariff_peak: datetime | None = None
     night_guard: bool = False
     constrained_by: str | None = None
     surplus: float | None = None
@@ -176,9 +177,10 @@ def plan_battery_rules(
     local = dt_util.as_local(now)
     time = local.strftime("%H:%M")
     result = BatteryPlan(
+        tariff_peak=workspace.get("tariff_peak"),
         block="battery_grid_measurement_missing"
         if grid_block == "missing_measurement"
-        else grid_block
+        else grid_block,
     )
     uncertain = set()
     for rule in sorted(
@@ -190,13 +192,23 @@ def plan_battery_rules(
             start <= time < end if start < end else time >= start or time < end
         )
         if rule["enabled"] and "morning_start" in rule:
-            result.night_guard |= time >= start or time < rule["morning_start"]
+            if rule["morning_start"] == "tariff":
+                result.night_guard |= workspace.get("current_tariff_level") != "high"
+            else:
+                result.night_guard |= time >= start or time < rule["morning_start"]
         issues = []
         reason = None
         if not rule["enabled"]:
             reason = "device_rule_disabled"
         elif not in_time:
             reason = "battery_rule_outside_time"
+        elif (
+            "tariff_window" in rule
+            and not workspace.get("tariff_paused")
+            and workspace.get("current_tariff_level") in ("low", "high")
+            and workspace["current_tariff_level"] != rule["tariff_window"]
+        ):
+            reason = "battery_rule_outside_tariff"
         elif (
             matches := evaluate_conditions(
                 hass, workspace, rule, now, local, price, window, issues

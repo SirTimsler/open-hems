@@ -105,7 +105,7 @@
       "message": "Morning reserve · Assign solar, grid and battery power and state of charge under Measurements."
     },
     "morning_period": {
-      "message": "Morning reserve · Choose Automatic or Discharge only and an overnight window ending no later than the start of peak hours."
+      "message": "Choose either fixed times or tariff changes. Morning reserve requires Automatic or Discharge only and either the off-peak period or an overnight window ending no later than the start of peak hours."
     },
     "morning_capacity": {
       "message": "Morning reserve · Enter the usable capacity in kWh under Battery."

@@ -35,6 +35,8 @@ Gleich teure, überlappende Intervalle derselben Komponente werden zusammengefü
 
 ## Hoch- und Niedertarif als Regel verwenden
 
+Bei Batterieregeln kannst du unter **Zeitfenster** zwischen festen Uhrzeiten und Tarifwechseln wählen. **NT → HT** gilt ab Beginn des Niedertarifs bis zum Wechsel in den Hochtarif. **HT → NT** gilt entsprechend während des Hochtarifs. Das Zeitfenster schränkt die gesamte Regel unabhängig von ihrer Bedingungslogik ein. Bei aktiver [Morgenreserve](KONFIGURATION.md#morgenreserve-für-den-hochtarif) steht für Tarifwechsel nur **NT → HT** zur Wahl. Ein saisonaler Preiswechsel innerhalb derselben Tarifstufe beendet das Zeitfenster nicht.
+
 Wähle in der Regel **Bedingung hinzufügen → Tarifstufe → Gleich → Niedertarif** oder **Hochtarif**. Bei einem VSE-Tarif mit zwei eindeutigen Preisstufen wertet Open HEMS das gültige Monats- und Wochenprofil aus. Damit gilt die gleiche Regel im Sommer und Winter und am Wochenende. Ein manueller Wochentarif mit genau zwei Preisen wird ebenfalls unterstützt. Bei Einheitstarifen, dynamischen Preisen und mehrdeutigen Plänen bleibt die Tarifstufe unbekannt. Für diese Quellen kannst du den Preis oder das günstige Tariffenster als Bedingung wählen.
 
 Bestehende Schalter der Tarif-Schaltgruppe erscheinen nach dem Update als Lasten mit Regeln für das günstige Tariffenster. Sie starten mit der bisherigen Gruppenreserve je Schalter, einzeln nach Prüfung der Strommessung. Die bisherige Ladefreigabe der Ladestation erscheint ebenfalls unter **Regeln**.

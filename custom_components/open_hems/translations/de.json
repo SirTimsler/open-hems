@@ -105,7 +105,7 @@
       "message": "Morgenreserve · Ordne unter Messungen die PV-, Netz- und Batterieleistung sowie den Ladezustand zu."
     },
     "morning_period": {
-      "message": "Morgenreserve · Wähle Automatik oder Nur Entladen und ein Zeitfenster über Mitternacht, das spätestens zu Beginn des Hochtarifs endet."
+      "message": "Wähle entweder Uhrzeiten oder Tarifwechsel. Die Morgenreserve gilt bei Automatik und Nur Entladen von NT bis HT oder in einem Nachtfenster bis spätestens zum HT-Beginn."
     },
     "morning_capacity": {
       "message": "Morgenreserve · Trage unter Batterie die nutzbare Kapazität in kWh ein."

@@ -220,10 +220,13 @@ const controlReasonsEn = {
   battery_profile_idle: "Only applies in Discharge only",
   battery_missing_measurement: "Battery reading missing or stale",
   morning_no_forecast: "Target day forecast unavailable",
+  morning_no_peak: "The tariff schedule has no confirmed start of peak hours",
+  rule_tariff_level_unavailable: "No unambiguous peak or off-peak tariff",
   battery_grid_measurement_missing: "A phase reading is missing or stale",
   rule_inputs_invalid: "Condition unavailable", device_rule_matches: "Conditions met",
   device_rule_disabled: "Rule disabled", device_rule_no_match: "Conditions not met",
   device_rule_priority: "A higher rule takes precedence", battery_rule_outside_time: "Outside time range",
+  battery_rule_outside_tariff: "Outside the selected tariff period",
   battery_limits_conflict: "The discharge floor must be below the charge target",
   battery_cycle_priority: "Battery rules reserve this output",
   island_paused: "Control paused until grid operation is confirmed",
@@ -247,9 +250,11 @@ const reasonLabels = {
   battery_profile_idle: "Wirkt nur bei «Nur Entladen»",
   battery_missing_measurement: "Batteriemesswert fehlt oder ist veraltet",
   morning_no_forecast: "Aktuelle PV-Prognose für den Zieltag fehlt",
+  morning_no_peak: "Der nächste HT-Beginn ist im Tarifplan nicht durchgehend erfasst",
   battery_grid_measurement_missing: "Phasenstrom fehlt oder ist veraltet",
   battery_limits_conflict: "Die Entladegrenze muss unter der Ladegrenze liegen",
   battery_rule_outside_time: "Ausserhalb des eingestellten Zeitfensters",
+  battery_rule_outside_tariff: "Ausserhalb der gewählten Tarifstufe",
   rule_inputs_invalid: "Bedingung konnte nicht ausgewertet werden",
   rule_input_stale: "Letzte Meldung ist älter als das erlaubte Meldealter",
   rule_input_unavailable: "Entität nicht verfügbar",
@@ -352,6 +357,8 @@ const style = `
   label.check { display: flex; gap: 7px; align-items: flex-start; padding: 7px 0; font-weight: 500; }
   label.check { overflow-wrap:anywhere; }
   label.check input { width: auto; margin-top: 3px; accent-color: var(--hems-primary); }
+  .reserve-option { display: flex; align-items: center; gap: 4px; }
+  .reserve-option button { flex: none; }
   input, select {
     box-sizing: border-box;
     width: 100%;
@@ -475,6 +482,7 @@ export class OpenHemsSettings extends HTMLElement {
     this.active = "start";
     this.confirmations = new Set();
     this.openRules = new Set();
+    this.fixedWindows = new WeakMap();
     this.conditionReadouts = [];
     this.formulaReadouts = [];
     this.message = "";
@@ -1520,6 +1528,12 @@ export class OpenHemsSettings extends HTMLElement {
     return [...rows].sort((a, b) => b.priority - a.priority).map(row => {
       const preview = el("div");
       preview.append(el("p", row.name + " · " + (states[row.action] || row.action) + " · " + (reasons[row.reason] || row.reason)));
+      if (row.tariff_peak) {
+        const start = row.tariff_peak.slice(0, 10).split("-");
+        const date = german ? start.reverse().join(".") : start.join("-");
+        preview.append(el("p", (german ? "Nächster Hochtarif" : "Next peak period") +
+          " · " + date + ", " + row.tariff_peak.slice(11, 16), "tariff-peak"));
+      }
       if (row.morning) preview.append(el("p", morningSummary(row.morning, german), "morning-summary"));
       if (row.dispatch) preview.append(el("p", pvSummary(row.dispatch, this.hass.language, reasons)));
       const targets = Object.entries(row.targets || {});
@@ -1760,11 +1774,7 @@ export class OpenHemsSettings extends HTMLElement {
         this.sequence(rule.start, "Beim Start"), this.sequence(rule.stop, "Beim Ende (optional)"),
       ];
     }
-    const night = rule.morning_start !== undefined;
-    return [...this.batteryRule(rule), this.fields(
-      this.field(night ? (this.german ? "Nachtfreigabe von" : "Night discharge from") : (this.german ? "Von (optional)" : "From (optional)"), rule, "start_time", "time", {required:night}),
-      this.field(night ? (this.german ? "Nachtfreigabe bis" : "Night discharge until") : (this.german ? "Bis (optional)" : "Until (optional)"), rule, "end_time", "time", {required:night}),
-    ), conditions];
+    return [...this.batteryRule(rule), ...this.batteryWindow(rule), conditions];
   }
 
   conditionsEditor(owner, group = false, rule = owner) {
@@ -1787,7 +1797,9 @@ export class OpenHemsSettings extends HTMLElement {
     if (group) actions.append(this.removeButton(group, owner, "Gruppe entfernen"));
     const box = this.box(group ? "Bedingungsgruppe" : "Bedingungen",
       ...(owner.conditions.length ? [this.field("Logik", owner, "logic", conditionLogic, {default: "all"})]
-        : [el("small", "Ohne Bedingung gilt die Regel jederzeit.")]),
+        : [el("small", rule.tariff_window || rule.start_time
+          ? (this.german ? "Ohne weitere Bedingung gilt die Regel im ganzen Zeitfenster." : "With no further conditions the rule applies throughout this window.")
+          : (this.german ? "Ohne Bedingung gilt die Regel jederzeit." : "With no conditions this rule always applies."))]),
       ...owner.conditions.map(condition => condition.source === "group"
         ? this.conditionsEditor(condition, owner.conditions, rule)
         : this.conditionEditor(owner.conditions, condition, !group || owner.conditions.length > 1, rule)),
@@ -2030,30 +2042,81 @@ export class OpenHemsSettings extends HTMLElement {
     }));
   }
 
+  useFixedWindow(rule, reserve) {
+    delete rule.tariff_window;
+    const saved = this.fixedWindows.get(rule);
+    const window = rule.conditions.find(c => c.source === "time_range" && c.value > c.end_time);
+    if (saved?.start_time) rule.start_time = saved.start_time;
+    if (saved?.end_time) rule.end_time = saved.end_time;
+    if (reserve) {
+      rule.start_time ||= window?.value || "21:00";
+      rule.end_time ||= window?.end_time || "06:00";
+      rule.morning_start = saved?.morning_start || "07:00";
+    }
+    this.fixedWindows.delete(rule);
+  }
+
+  batteryWindow(rule) {
+    const t = (de, en) => this.german ? de : en;
+    const night = rule.morning_start !== undefined;
+    const choices = [
+      ["time", t("Feste Uhrzeiten", "Fixed times")],
+      ["low", t("Tarifwechsel · NT → HT", "Tariff · Off-peak to peak")],
+    ];
+    if (!night) choices.push(["high", t("Tarifwechsel · HT → NT", "Tariff · Peak to off-peak")]);
+    const mode = {source: rule.tariff_window || "time"};
+    const selector = this.field(t("Zeitfenster", "Time window"), mode, "source", choices, {
+      render:true, after: value => {
+        if (value === "time") {
+          this.useFixedWindow(rule, night);
+          return;
+        }
+        // Remember manual edits only while editing. Save exactly one schedule.
+        if (!rule.tariff_window) this.fixedWindows.set(rule, {
+          start_time:rule.start_time, end_time:rule.end_time, morning_start:rule.morning_start,
+        });
+        delete rule.start_time;
+        delete rule.end_time;
+        rule.tariff_window = value;
+        if (night) rule.morning_start = "tariff";
+      },
+    });
+    if (rule.tariff_window) return [selector];
+    const times = [
+      this.field(night ? t("Nachtfreigabe von", "Night discharge from") : t("Von (optional)", "From (optional)"), rule, "start_time", "time", {required:night}),
+      this.field(night ? t("Nachtfreigabe bis", "Night discharge until") : t("Bis (optional)", "Until (optional)"), rule, "end_time", "time", {required:night}),
+    ];
+    if (night) times.push(this.field(t("Beginn des Hochtarifs", "Start of peak hours"), rule, "morning_start", "time",
+      {required:true, keepEmpty:true}));
+    return [selector, this.fields(...times)];
+  }
+
   morningSettings(rule) {
     if (!["automatic", "discharge_only"].includes(rule.target)) return [];
     const t = (de, en) => this.german ? de : en;
     const option = {enabled: rule.morning_start !== undefined};
-    const fields = [this.field(t("Morgenreserve für den Hochtarif", "Morning reserve for peak hours"),
-      option, "enabled", "checkbox", {render: true, after: checked => {
-        if (!checked) {
-          delete rule.morning_start;
-          return;
-        }
-        const window = rule.conditions.find(c => c.source === "time_range" && c.value > c.end_time);
-        rule.start_time ||= window?.value || "21:00";
-        rule.end_time ||= window?.end_time || "06:00";
-        rule.morning_start = "07:00";
-      }})];
-    if (option.enabled) {
-      fields.push(this.field(t("Beginn des Hochtarifs", "Start of peak hours"), rule, "morning_start", "time",
-        {required:true, keepEmpty:true}),
-        el("small", t("Für eine Prognosebedingung über Mitternacht wähle unter Quelle den PV-Ertrag (kWh) oder die PV-Spitzenleistung (kW) am Zieltag. Vor Mitternacht gilt morgen, danach heute.",
-          "For an overnight forecast condition, select target day solar energy (kWh) or peak power (kW). This uses tomorrow before midnight and today afterwards.")),
-        el("small", t("Zur aktiven Entladegrenze kommt die volle Grundlast ab dieser Uhrzeit hinzu, bis die erste PV-Prognosestunde den Bedarf deckt. Frühere PV-Erträge bleiben als Puffer. Ohne aktive Entladegrenze, aktuelle Grundlast oder ausreichende Stundenprognose bleibt die Entladung gesperrt.",
-          "The full baseload from this time to the first sufficient solar forecast hour is added to the active discharge floor. Earlier solar production provides a buffer. Discharge is blocked without an active floor, fresh baseload or sufficient hourly forecast.")));
-    }
-    return fields;
+    const title = t("Morgenreserve für den Hochtarif", "Morning reserve for peak hours");
+    const toggle = this.field(title, option, "enabled", "checkbox", {render:true, after: checked => {
+      if (!checked) delete rule.morning_start;
+      else if (rule.tariff_window) rule.morning_start = "tariff";
+      else this.useFixedWindow(rule, true);
+    }});
+    toggle.querySelector("input").disabled = rule.tariff_window === "high";
+    const row = el("div", null, "reserve-option");
+    row.append(toggle, this.infoButton(title, this.german ? [
+      ["Woher kommt der Mindest-SOC?", "Er stammt aus der obersten aktuell passenden Regel «Batterie-Entladegrenze». Open HEMS liest den Mindest-SOC des Wechselrichters nicht aus."],
+      ["Wie viel bleibt im Akku?", "Zusätzlich zum Mindest-SOC bleibt die volle Grundlast ab HT-Beginn reserviert, bis die PV sie laut Prognose deckt. Bei 500 W von 07:00 bis 11:00 sind das 2 kWh. Frühere PV-Erträge bleiben als Puffer."],
+      ["Wann darf der Akku entladen?", "Wähle feste Uhrzeiten oder die Zeit vom Beginn des Niedertarifs (NT) bis zum nächsten Hochtarif (HT). Das kann auch das ganze Wochenende sein."],
+      ["Welche Prognose gilt?", "Wähle als Bedingung den PV-Ertrag (kWh) oder die PV-Spitzenleistung (kW) am Zieltag. Das ist der Tag, an dem der HT beginnt. Er bleibt über Mitternacht gleich."],
+      ["Wann bleibt die Entladung gesperrt?", "Fehlen Entladegrenze, Kapazität, aktueller SOC, Grundlast, ein eindeutiger HT-Beginn oder eine ausreichende PV-Stundenprognose, gibt die Regel keine Energie frei."],
+    ] : [
+      ["Where does minimum SOC come from?", "Open HEMS uses the highest-priority matching battery discharge floor rule. It does not read minimum SOC from the inverter."],
+      ["How much energy is reserved?", "The full baseload from the start of peak hours to the first hour of sufficient solar generation is added to the discharge floor. At 500 W from 07:00 to 11:00 this adds 2 kWh. Earlier generation is a buffer."],
+      ["When is discharge allowed?", "Choose fixed times or the interval from the start of off-peak to the next actual start of peak hours, even across a long weekend."],
+      ["Which forecast applies?", "You can use solar energy (kWh) or peak solar power (kW) on the target day as a condition. The target is the day peak hours start. It stays the same across midnight."],
+      ["When is discharge blocked?", "This rule only releases energy above the reserve. It needs an active discharge floor, capacity, current baseload and SOC, and sufficient hourly solar generation. Tariff mode also requires a confirmed start of peak hours."],
+    ]));
+    return [row];
   }
 
   batteryRule(rule) {

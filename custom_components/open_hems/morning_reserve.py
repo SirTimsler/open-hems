@@ -43,7 +43,7 @@ class MorningReserve:
 
 def morning_reserve(
     now: datetime,
-    start: str,
+    start: str | datetime,
     *,
     base_w: float | None,
     base_updated: datetime | None,
@@ -58,7 +58,7 @@ def morning_reserve(
     All durations use actual elapsed time. The power profile locates the first
     sufficient hour only. Earlier production is never credited to the battery.
     """
-    peak = peak_start(now, start)
+    peak = start if isinstance(start, datetime) else peak_start(now, start)
     day = peak.date()
     begin = peak.astimezone(UTC)
     stamp = peak.isoformat()

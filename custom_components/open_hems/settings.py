@@ -253,6 +253,7 @@ def _only_battery_control_changed(previous: dict, updated: dict) -> bool:
                 "logic",
                 "start_time",
                 "end_time",
+                "tariff_window",
                 "upper_soc",
             )
         ):
@@ -819,12 +820,10 @@ def websocket_preview(
     local = dt_util.as_local(now)
     if error is None:
         config = with_input_polarities(options[WORKSPACE])
-        config["morning_values"] = coordinator.load.pv_dispatch.morning_values(
-            now, config
-        )
         price, window, config["current_tariff_level"] = coordinator.load.preview_tariff(
             config, options[TARIFF], now, local
         )
+        config = coordinator.load.morning_context(config, now)
     else:
         config, price, window = _draft_condition_settings(
             coordinator.load, msg["configuration"]["options"], now, local

@@ -559,11 +559,13 @@ template.innerHTML = `
     .issue-link span:last-child { text-decoration: underline; text-underline-offset: 3px; }
     .issue-link:focus-visible { outline: 2px solid var(--hems-focus); outline-offset: 2px; }
     .with-info { position: relative; }
-    .info-button {
+    .with-info > .info-button {
       position: absolute;
       inset-block-start: 2px;
       inset-inline-end: 2px;
       z-index: 1;
+    }
+    .info-button, open-hems-settings::part(info-button) {
       display: grid;
       place-items: center;
       width: 38px;
@@ -575,12 +577,12 @@ template.innerHTML = `
       color: var(--hems-primary);
       cursor: pointer;
     }
-    .info-button:hover { background: var(--hems-surface-tinted); }
+    .info-button:hover, open-hems-settings::part(info-button):hover { background: var(--hems-surface-tinted); }
     .info-button:focus-visible, .info-close:focus-visible {
       outline: 2px solid var(--hems-focus);
       outline-offset: -2px;
     }
-    .info-symbol {
+    .info-symbol, open-hems-settings::part(info-symbol) {
       display: grid;
       place-items: center;
       box-sizing: border-box;
@@ -602,9 +604,18 @@ template.innerHTML = `
       overflow-wrap: anywhere;
     }
     .info-dialog::backdrop { background: rgb(0 0 0 / 47%); }
-    .info-dialog > div { padding: 18px; }
+    .info-dialog > div {
+      display: flex;
+      flex-direction: column;
+      box-sizing: border-box;
+      max-height: calc(100dvh - 48px);
+      padding: 18px;
+    }
+    #info-text { overflow-y: auto; overscroll-behavior: contain; }
     .info-dialog p { margin-block: 10px 16px; }
-    .info-actions { display: flex; justify-content: flex-end; }
+    .info-dialog h3 { font: inherit; font-weight: 600; margin: 14px 0 0; }
+    .info-dialog h3 + p { margin-top: 4px; }
+    .info-actions { display: flex; justify-content: flex-end; padding-top: 8px; }
     .info-close {
       border: 0;
       border-radius: var(--ha-border-radius-md, 8px);
@@ -786,7 +797,7 @@ template.innerHTML = `
   <dialog class="info-dialog" aria-labelledby="info-title" aria-describedby="info-text">
     <div>
       <h2 id="info-title"></h2>
-      <p id="info-text"></p>
+      <div id="info-text"></div>
       <div class="info-actions"><button type="button" class="info-close" autofocus></button></div>
     </div>
   </dialog>
@@ -959,6 +970,7 @@ class OpenHemsOverview extends HTMLElement {
       await import(frontendAsset("settings.js"));
       if (!this.settingsShown) return;
       this.settings = document.createElement("open-hems-settings");
+      this.settings.infoButton = (title, sections) => this.infoButton(title, sections);
       this.settings.context = {hass: this._hass, entries: this.entries || []};
       this.render();
     } catch {
@@ -995,23 +1007,34 @@ class OpenHemsOverview extends HTMLElement {
     return new Intl.NumberFormat(this.language, {style: "percent", maximumFractionDigits: 1}).format(value / 100);
   }
 
-  withInfo(card, entry, key, title = this.strings[key]) {
+  infoButton(title, details) {
     const t = this.strings;
     const button = element("button", null, "info-button");
     button.type = "button";
+    button.part.add("info-button");
     button.setAttribute("aria-label", t.infoLabel + " " + title);
     button.setAttribute("aria-haspopup", "dialog");
-    button.dataset.focusKey = JSON.stringify([entry, "info", key]);
     const symbol = element("span", "i", "info-symbol");
+    symbol.part.add("info-symbol");
     symbol.setAttribute("aria-hidden", "true");
     button.append(symbol);
     button.addEventListener("click", () => {
       this.infoSource = button.dataset.focusKey;
       this.infoDialog.querySelector("#info-title").textContent = title;
-      this.infoDialog.querySelector("#info-text").textContent = t.help[key] || t.help.group;
+      const body = this.infoDialog.querySelector("#info-text");
+      body.replaceChildren(...(Array.isArray(details)
+        ? details.flatMap(([heading, text]) => [element("h3", heading), element("p", text)])
+        : [element("p", details)]));
       this.infoClose.textContent = t.infoClose;
       this.infoDialog.showModal();
+      body.scrollTop = 0;
     });
+    return button;
+  }
+
+  withInfo(card, entry, key, title = this.strings[key]) {
+    const button = this.infoButton(title, this.strings.help[key] || this.strings.help.group);
+    button.dataset.focusKey = JSON.stringify([entry, "info", key]);
     card.classList.add("with-info");
     card.append(button);
     return card;
