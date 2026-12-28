@@ -13,7 +13,7 @@ Für die Entitätsauswahl suche nach dem Anzeigenamen oder der Entitäts-ID. Die
 
 | Reiter | Einrichtung |
 | --- | --- |
-| **Start** | Einrichtungsstand, Sicherung der Einstellungen und Gerätegruppen. |
+| **Start** | Einrichtungsstand, Sicherung der Einstellungen, Betriebsprotokoll und Gerätegruppen. |
 | **Zuleitung** | Hauptsicherung je Aussenleiter, Regelreserve, Netzstrom und Netzspannung für L1–L3, Netzfrequenz, zulässige Schieflast und optional [Backup / Inselbetrieb](INSELBETRIEB.md). |
 | **Benachrichtigungen** | Empfänger, Antwortfrist für Lastfreigaben und [Meldungen zu Regeln und Versorgungsart](INSELBETRIEB.md#freigaben-und-benachrichtigungen). |
 | **Regeln** | Batterieregeln einzeln priorisieren, Lasten schalten und Geräteabläufe mit Schaltern, Zahlenwerten, Auswahloptionen und Tasten einrichten. Bedingungen können Entitäten, den aktuellen Preis, Hoch- und Niedertarif, das Tariffenster und die lokale Uhrzeit vergleichen. |
@@ -36,6 +36,25 @@ Die **Systemübersicht** zeigt zuerst die Auffälligkeiten. Mit **Details anzeig
 Unter **Geräte und Messungen** findest du **Messpunkte und Lastabwurf** sowie die einklappbare **PV-Anlage**. Die PV-Kategorie zeigt Gesamtleistung, gemessenen Tagesertrag und die addierten Prognosen für heute und morgen. Für den gemessenen Ertrag verwendet Open HEMS die PV-Zähler des Home-Assistant-Energie-Dashboards und deren Fünf-Minuten-Statistik seit Mitternacht. Ordne dort entweder den Gesamtzähler oder die einzelnen Zähler deiner PV-Anlage zu. Bei fehlenden oder veralteten Statistikwerten erscheint «Nicht verfügbar». Auffällige Kategorien starten aufgeklappt. Deine Auswahl bleibt beim Aktualisieren der Messwerte erhalten.
 
 Unter **Messungen → PV-Erzeugung** kannst du mehrere Leistungssensoren hinzufügen, zum Beispiel die DC-Leistung von MPPT 1 und MPPT 2. Wähle je Messpfad entweder den Gesamtwert oder seine einzelnen Eingänge, damit deren Leistung einmal gezählt wird. Open HEMS zeigt die Summe in der Übersicht und nutzt sie für die Energiebilanz und die PV-Freigabe der Batterie. Bei Auffälligkeiten führt die Übersicht zur betroffenen Quelle. Die Summe ist verfügbar, sobald alle ausgewählten Quellen gültige aktuelle Werte melden. Eine bestehende Einzelquelle steht bereits in der Liste.
+
+## Betriebsprotokoll exportieren
+
+Öffne **Open HEMS → Konfiguration → Start → Betriebsprotokoll**. Wähle **Von** und **Bis einschliesslich** in der angezeigten Zeitzone von Home Assistant. Die gesamte letzte Minute gehört zum Export. Leere Felder stehen für den frühesten verfügbaren Eintrag bzw. den aktuellen Zeitpunkt. Mit **Protokoll exportieren (JSON)** lädst du die Daten der gewählten Installation herunter. Dafür brauchst du Administratorrechte. Der Export speichert keine Einstellungen und löst keine Schaltungen aus.
+
+Für eine unerwartete Entladung um 00:01 Uhr empfiehlt sich das Zeitfenster von 23:50 Uhr am Vorabend bis 00:10 Uhr. Vergleiche in der Datei unter `events` folgende Einträge.
+
+| Ereignis | Worauf du achten kannst |
+| --- | --- |
+| `system` | `tariff` ist `low` für NT und `high` für HT. `battery_w` ist beim Entladen positiv und beim Laden negativ. `null` bedeutet, dass ein Wert fehlt. Die Einträge enthalten auch SOC, PV- und Netzleistung, Versorgungsart, Überlaststatus und Entscheidungen zu gesteuerten Lasten. |
+| `battery` | Vergleiche die angeforderte Betriebsart `mode_requested` mit der Rückmeldung `mode_reported`. `mode_source` benennt den Ursprung, etwa `mode_rule` für eine Betriebsartregel, `charge_limit` für eine Ladegrenze oder `default` für die Standardautomatik. Prüfe auch Sperren unter `block` und die Morgenreserve unter `morning`. |
+| `battery.rules` | Die Liste im Batterieeintrag zeigt aktivierte Regeln. Die Position zählt alle Batterieregeln von oben, einschliesslich deaktivierter Regeln. `selected` kennzeichnet die Auswahl je Funktion, `device_rule_priority` eine überstimmte Regel. `checks` enthält die geprüften Bedingungen in ihrer Reihenfolge. Eine Gruppe hat ein gemeinsames Ergebnis. |
+| `command` | `sending` bezeichnet den Versuch, `accepted` die Annahme durch Home Assistant und `failed` einen Fehlschlag. `confirmed` zeigt, ob die Entität den Sollwert gemeldet hat. `output: mode` bezeichnet die Batteriebetriebsart. Die Ausgangsnummer gilt bis zum Neuladen. |
+
+Eine Freigabe in der Betriebsart **Automatik** allein belegt noch keine Entladung. Vergleiche die gemessene Leistung. Bleibt der Tarif gleich, prüfe besonders den Wochentag und die Prognose. Eine feste Quelle «morgen» wechselt um Mitternacht ihren Bezugstag. Die Prognose **am Zieltag** der Morgenreserve orientiert sich am kommenden HT-Beginn.
+
+Die Aufzeichnung beginnt beim ersten Start mit dieser Funktion. Open HEMS protokolliert Zustandswechsel und Befehle. Bei gleichbleibendem Zustand erfasst es etwa alle fünf Minuten einen Zwischenstand und zusätzlich den Tageswechsel. Vorschauen bleiben unberücksichtigt. Pro Installation werden die letzten 14 × 24 Stunden lokal gespeichert. Die Daten bleiben bei einem Neustart erhalten. Open HEMS schreibt sie minutenweise, beim Export und beim regulären Beenden. Bei einem abrupten Stromausfall können die jüngsten Einträge fehlen. Das Entfernen des Integrationseintrags löscht sein Protokoll.
+
+Die JSON-Datei enthält Verbrauchs- und Zeitangaben. Prüfe sie vor dem Weitergeben. Regel- und Gerätenamen, Entitäts-IDs, frei eingegebene Auswahltexte und Zugangsdaten werden nicht ins Betriebsprotokoll übernommen. Das Protokoll ist getrennt von der Einstellungssicherung und lässt sich nicht als Konfiguration importieren.
 
 ## Einstellungen sichern und wiederherstellen
 

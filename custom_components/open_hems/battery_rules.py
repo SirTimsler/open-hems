@@ -35,9 +35,14 @@ class BatteryPlan:
     selected: dict[str, dict] = field(default_factory=dict)
     reasons: dict[str, str | None] = field(default_factory=dict)
     winners: dict[str, dict] = field(default_factory=dict)
+    checks: dict[str, list[dict]] = field(default_factory=dict)
+    morning_values: dict[str, dict[str, float]] = field(default_factory=dict)
+    soc: float | None = None
+    battery_w: float | None = None
     issues: dict[str, list] = field(default_factory=dict)
     block: str | None = None
     tariff: str | None = None
+    mode_source: str = "default"
     mode: str = "hold"
     status: str = "battery_mode_hold"
     phase: str | None = None
@@ -83,8 +88,10 @@ class BatteryPlan:
                 if mode:
                     self.replace_winner(mode, target)
                     del self.selected["mode"]
+                self.mode_source = "charge_limit"
                 return request
         if mode:
+            self.mode_source = "mode_rule"
             if uses_tariff(mode):
                 self.tariff = workspace.get("current_tariff_level") or "unknown"
             return mode["target"]
@@ -96,6 +103,7 @@ class BatteryPlan:
                 if r["enabled"] and r["action"] == "mode" and uses_tariff(r)
             ]
             if modes:
+                self.mode_source = "missing_tariff"
                 self.tariff = "unknown"
                 return (
                     "charge_only"
@@ -104,6 +112,7 @@ class BatteryPlan:
                 )
         # The implicit automatic mode must not drain a protected battery
         # between the end of the night permission and the start of peak hours.
+        self.mode_source = "night_guard" if self.night_guard else "default"
         return "charge_only" if self.night_guard else "automatic"
 
     def select_power(self, hardware: dict) -> None:
@@ -178,6 +187,7 @@ def plan_battery_rules(
     time = local.strftime("%H:%M")
     result = BatteryPlan(
         tariff_peak=workspace.get("tariff_peak"),
+        morning_values=workspace.get("morning_values", {}),
         block="battery_grid_measurement_missing"
         if grid_block == "missing_measurement"
         else grid_block,
@@ -211,7 +221,15 @@ def plan_battery_rules(
             reason = "battery_rule_outside_tariff"
         elif (
             matches := evaluate_conditions(
-                hass, workspace, rule, now, local, price, window, issues
+                hass,
+                workspace,
+                rule,
+                now,
+                local,
+                price,
+                window,
+                issues,
+                result.checks.setdefault(rule["id"], []),
             )
         ) is not True:
             reason = (

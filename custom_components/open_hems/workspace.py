@@ -1532,7 +1532,7 @@ def matches_conditions(hass, config, rule, now, local, price, window) -> bool:
 
 
 def evaluate_conditions(
-    hass, config, rule, now, local, price, window, issues=None
+    hass, config, rule, now, local, price, window, issues=None, checks=None
 ) -> bool | None:
     """Return an indeterminate result when unavailable inputs prevent evaluation."""
     if period := rule.get("tariff_window"):
@@ -1572,6 +1572,11 @@ def evaluate_conditions(
         )
         for row in rule["conditions"]
     ]
+    if checks is not None:
+        checks.extend(
+            {"source": row["source"], "matched": result}
+            for row, result in zip(rule["conditions"], results, strict=True)
+        )
     return _combine_conditions(rule.get("logic", "all"), results)
 
 

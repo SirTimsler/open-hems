@@ -92,6 +92,7 @@ class OpenHemsCoordinator(
         self._notification_id = f"{DOMAIN}_washing_machine_{entry.entry_id}"
 
     async def _async_setup(self) -> None:
+        self.load.log.start()
         await self.load.battery_cycle.async_setup()
         await self.energy_costs.async_setup()
         await self.measurements.async_setup()
@@ -99,6 +100,12 @@ class OpenHemsCoordinator(
             await self.load.vse.async_setup()
 
     async def async_close(self) -> None:
+        try:
+            await self._close_components()
+        finally:
+            await self.load.log.close()
+
+    async def _close_components(self) -> None:
         await self.forecast.async_close()
         if self._control_started:
             await self.load.async_close()
@@ -164,6 +171,7 @@ class OpenHemsCoordinator(
         now = dt_util.utcnow()
         supply = self.load.supply
         pv, grid, battery, soc = supply.readings(now)
+        self.load.log.system(now, self.load, load_data, pv, grid, battery, soc)
 
         balance = energy_balance(
             pv=pv,

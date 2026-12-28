@@ -12,6 +12,7 @@ from homeassistant.loader import async_get_loaded_integration
 from .battery_cycle import cycle_store
 from .const import DOMAIN, PLATFORMS
 from .coordinator import OpenHemsCoordinator
+from .decision_log import log_path, remove_log
 from .energy_costs import costs_store
 from .formula_measurements import measurement_store
 from .migration import (
@@ -91,6 +92,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Remove the saved measurements and control state with their entry."""
+    await hass.async_add_executor_job(remove_log, log_path(hass, entry.entry_id))
     await measurement_store(hass, entry.entry_id).async_remove()
     await cycle_store(hass, entry.entry_id).async_remove()
     await costs_store(hass, entry.entry_id).async_remove()

@@ -275,8 +275,7 @@ class BatteryCycle:
         self.confirmed_watts = self.confirmed_limits.get("discharge")
         if self._task is not None and not self._task.done():
             self.command_status = "battery_applying"
-            return
-        if change is None:
+        elif change is None:
             self._previous = self._retry_at = None
         elif change == self._previous and self._retry_at and now < self._retry_at:
             self.command_status = "battery_unconfirmed"
@@ -287,6 +286,8 @@ class BatteryCycle:
             self._task = self.entry.async_create_background_task(
                 self.controller.hass, self._apply(change), "Open HEMS battery cycle"
             )
+
+        self.controller.log.battery(now, self)
 
     def evaluate(
         self,
@@ -323,6 +324,7 @@ class BatteryCycle:
         pv, grid, battery, soc = energy_readings(
             self.controller.hass, core, now, _POWER_MAX_AGE
         )
+        result.soc, result.battery_w = soc, battery
         release = selected.get("release", {"pv_release": "none"})
         target = selected.get("charge_limit", {})
         reserve = selected.get("reserve", {})

@@ -18,6 +18,7 @@ from custom_components.open_hems.settings import (
     _validated,
     websocket_get,
     websocket_import,
+    websocket_log,
     websocket_preview,
     websocket_save,
     websocket_savings,
@@ -43,6 +44,7 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                 "open_hems/savings": websocket_savings,
                 "open_hems/settings": websocket_get,
                 "open_hems/settings/import": websocket_import,
+                "open_hems/settings/log": websocket_log,
                 "open_hems/settings/save": websocket_save,
                 "open_hems/settings/vse_status": websocket_vse_status,
                 "open_hems/settings/preview": websocket_preview,
@@ -109,6 +111,38 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             yield page, button, calls
             self.assertFalse(errors)
             await browser.close()
+
+    async def test_log_download(self):
+        self.set_measurements()
+        await self.add_open_hems()
+        async with self.panel() as (page, button, calls):
+            await button("Konfiguration").click()
+            export = button("Protokoll exportieren (JSON)")
+            await expect(export).to_be_visible()
+            group = page.get_by_role("group", name="Betriebsprotokoll")
+            start, end = (
+                group.get_by_label("Von"),
+                group.get_by_label("Bis einschliesslich"),
+            )
+            await start.fill("2026-12-28T00:01")
+            await end.fill("2026-12-27T23:59")
+            await export.click()
+            await expect(group.get_by_role("status")).to_contain_text("Reihenfolge")
+            await start.fill("")
+            await end.fill("")
+            for width in (360, 1280):
+                await page.set_viewport_size({"width": width, "height": 820})
+                self.assertTrue(
+                    await group.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+                )
+                async with page.expect_download() as download:
+                    await export.click()
+                file = await (await download.value).path()
+                result = json.loads(file.read_text())
+                self.assertEqual(result["format"], "open_hems_log")
+                self.assertIn("system", [e["event"] for e in result["events"]])
+                await expect(button("«Start» speichern")).to_be_disabled()
+            self.assertFalse(any(call["type"].endswith("/save") for call in calls))
 
     async def test_tariff_period_across_the_weekend(self):
         from tests.test_vse_tariffs import Catalog, at, selection, tbw_document

@@ -84,6 +84,7 @@ def async_register_settings(hass: HomeAssistant) -> None:
         websocket_get,
         websocket_save,
         websocket_export,
+        websocket_log,
         websocket_import,
         websocket_preview,
         websocket_tariff,
@@ -186,6 +187,7 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
         )
         if hass
         else [],
+        "log_timezone": str(dt_util.DEFAULT_TIME_ZONE),
         "battery_rules_supported": True,
         "independent_battery_rules": True,
         "formulas_supported": True,
@@ -627,6 +629,37 @@ async def websocket_save(
                 ):
                     registry.async_remove(entity_id)
         connection.send_result(msg["id"], _snapshot(entry, hass))
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "open_hems/settings/log",
+        vol.Required("entry"): str,
+        vol.Required("start"): vol.All(str, vol.Length(max=16)),
+        vol.Required("end"): vol.All(str, vol.Length(max=16)),
+        vol.Required("after"): vol.All(int, vol.Range(min=0, max=2**53 - 1)),
+        vol.Optional("through", default=0): vol.All(int, vol.Range(min=0, max=2**53 - 1)),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def websocket_log(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Read one page from this entry without re-evaluating the rules."""
+    if (coordinator := _coordinator(hass, connection, msg)) is None:
+        return
+    try:
+        result = await coordinator.load.log.page(
+            msg["start"], msg["end"], msg["after"], msg.get("through", 0)
+        )
+    except (ValueError, OverflowError):
+        connection.send_error(msg["id"], "invalid_period", "Ungültiger Zeitraum.")
+        return
+    if result is None:
+        connection.send_error(msg["id"], "log_unavailable", "Protokoll nicht verfügbar.")
+        return
+    connection.send_result(msg["id"], result)
 
 
 @websocket_api.websocket_command(

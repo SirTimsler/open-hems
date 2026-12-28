@@ -1129,6 +1129,74 @@ export class OpenHemsSettings extends HTMLElement {
     this.scheduleRulePreview();
   }
 
+  decisionLog() {
+    const de = this.german;
+    const entry = this.entry;
+    const zone = this.config.log_timezone;
+    const field = title => {
+      const label = el("label", title);
+      const input = el("input");
+      input.type = "datetime-local";
+      label.append(input);
+      return {label, input};
+    };
+    const from = field(de ? "Von" : "From");
+    const to = field(de ? "Bis einschliesslich" : "Through");
+    const status = el("span");
+    status.setAttribute("role", "status");
+    const invalid = de ? "Prüfe Datum, Uhrzeit und Reihenfolge." : "Check the dates, times and their order.";
+    const download = this.button(de ? "Protokoll exportieren (JSON)" : "Export log (JSON)", async () => {
+      const start = from.input.value, end = to.input.value;
+      if (!from.input.checkValidity() || !to.input.checkValidity() || (start && end && start > end)) {
+        status.textContent = invalid;
+        return;
+      }
+      download.disabled = from.input.disabled = to.input.disabled = true;
+      const parts = ['{"format":"open_hems_log","version":1,"timezone":', JSON.stringify(zone), ',"events":[\n'];
+      let count = 0, after = 0, through = 0;
+      try {
+        do {
+          status.textContent = de ? `Lade Protokoll … ${count} Einträge` : `Loading log … ${count} entries`;
+          const page = await this.hass.callWS({type:"open_hems/settings/log", entry, start, end, after, through});
+          if (this.entry !== entry || !download.isConnected) return;
+          if (page.events.length) {
+            if (count) parts.push(",\n");
+            parts.push(page.events.map(event => JSON.stringify(event)).join(",\n"));
+            count += page.events.length;
+          }
+          through = page.through;
+          after = page.next;
+        } while (after != null);
+        if (!count) {
+          status.textContent = de ? "Keine Einträge im gewählten Zeitraum." : "No entries in this period.";
+          return;
+        }
+        parts.push("\n]}\n");
+        const url = URL.createObjectURL(new Blob(parts, {type:"application/json"}));
+        const link = el("a");
+        link.download = `open-hems-log-${(start || "14d").replace(":", "")}-${(end || "now").replace(":", "")}.json`;
+        link.href = url;
+        this.content.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+        status.textContent = de ? `${count} Einträge exportiert.` : `Exported ${count} entries.`;
+      } catch (error) {
+        status.textContent = error.code === "invalid_period" ? invalid : this.backupText.exportFailed;
+      } finally {
+        download.disabled = from.input.disabled = to.input.disabled = false;
+      }
+    });
+    const actions = el("div", null, "actions");
+    actions.append(download, status);
+    return this.box(de ? "Betriebsprotokoll" : "Operating log",
+      el("p", de
+        ? `Tarife, Regelentscheidungen, Messwerte und Befehle der letzten 14 Tage. Für den gesamten Zeitraum beide Felder leer lassen. Zeitzone von Home Assistant (${zone}).`
+        : `Tariffs, rule decisions, readings and commands from the last 14 days. Leave both fields empty for the full period. Home Assistant time zone (${zone}).`),
+      this.fields(from.label, to.label), actions,
+      el("small", de ? "Die Datei enthält Verbrauchsdaten. Prüfe sie vor dem Teilen." : "The file contains consumption data. Review it before sharing."));
+  }
+
   settingsBackup() {
     const t = this.backupText;
     const file = el("input");
@@ -1177,7 +1245,7 @@ export class OpenHemsSettings extends HTMLElement {
       groups.append(group);
     }
     groups.append(this.button("Gruppe hinzufügen", () => this.add(this.work.groups, {name: ""})));
-    return [intro, summary, ...(this.imported ? [] : [this.settingsBackup()]), groups,
+    return [intro, summary, ...(this.imported ? [] : [this.settingsBackup(), ...(this.config.log_timezone ? [this.decisionLog()] : [])]), groups,
       el("small", "Beim Speichern lädt Home Assistant den Eintrag neu. Gesteuerte Lasten können dabei kurz pausieren.")];
   }
 

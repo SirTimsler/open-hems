@@ -18,6 +18,7 @@ from homeassistant.util import dt as dt_util
 
 from .battery_cycle import BatteryCycle, battery_outputs
 from .const import DOMAIN
+from .decision_log import DecisionLog
 from .device_rules import DeviceRules, device_targets, plan_device_rules
 from .island import Supply
 from .island_loads import IslandLoads
@@ -73,6 +74,7 @@ class LoadCommand:
     confirmed: bool = False
     tolerance: float = 1e-6
     rounds_down: bool = False
+    confirmation_logged: bool = False
 
     def observe(self, state: str | None) -> bool:
         matches = state == self.target
@@ -97,6 +99,7 @@ class LoadController:
         self.hass = hass
         self._entry_id = entry.entry_id
         self._entry = entry
+        self.log = DecisionLog(hass, entry.entry_id)
         self.grid = entry.options.get(GRID_LIMITS, {})
         self.wallbox = entry.options.get(WALLBOX, {})
         self.tariff = entry.options.get(TARIFF, {})
@@ -282,6 +285,7 @@ class LoadController:
         )
         command = LoadCommand(target, now, waiting_since, result=result)
         self.commands[entity_id] = command
+        self.log.command(self, entity_id, command)
         return command
 
     async def _command(
@@ -339,6 +343,7 @@ class LoadController:
                 )
         except (HomeAssistantError, TimeoutError, OSError, ValueError) as err:
             command.result = "failed"
+            self.log.command(self, entity_id, command)
             _LOGGER.warning(
                 "Open HEMS: %s for %s failed (%s)",
                 service,
@@ -359,6 +364,7 @@ class LoadController:
                     resolution if rounds_down else resolution / 2
                 ) + 1e-6
             command.observe(state.state)
+        self.log.command(self, entity_id, command)
         return True
 
     async def _switch(self, entity_id: str, *, enable: bool) -> None:
@@ -493,6 +499,8 @@ class LoadController:
                 return {}
             for entity_id, command in self.commands.items():
                 command.observe(self._state(entity_id))
+                if command.confirmed and not command.confirmation_logged:
+                    self.log.command(self, entity_id, command)
             previous = self.supply.state
             self.supply.update(now)
             self.workspace.update(
