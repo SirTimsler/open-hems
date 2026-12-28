@@ -166,6 +166,10 @@ Unter **Open HEMS → Konfiguration → Wirkungsgrad** kannst du mit Live-Werten
 
 **Aktualisierung von Versionen vor 0.12.0:** Nach der Aktualisierung über HACS und einem Neustart von Home Assistant entfernt Open HEMS die bisherigen Wirkungsgradprofile, deren Entitäten und die gespeicherten Messdaten des alten Moduls. Batteriesteuerung und Entladeprofile bleiben erhalten. Passe Verweise in Dashboards und Automationen auf alte Wirkungsgradsensoren an die neuen Formelsensoren an.
 
+## Betriebsprotokoll
+
+Unter **Open HEMS → Konfiguration → Start → Betriebsprotokoll** kannst du als Administrator einen Zeitraum aus den letzten 14 Tagen als JSON exportieren. Das [Betriebsprotokoll](docs/KONFIGURATION.md#betriebsprotokoll-exportieren) hilft dir, Tarifstufen, Batterieregeln, Schaltbefehle und gemessene Leistung miteinander zu vergleichen.
+
 ## Fronius-Batteriesteuerung
 
 Unter **Batterie** konfigurierst du die Fronius-Entitäten, Entladeprofile und die Daten zur Restlaufzeit. Unter **Regeln** ordnest du Betriebsart, Lade- und Entladegrenzen, Watt-Limits, PV-Ladefreigabe, PV-Ladepriorität und Überschussverteilung einzeln an. Pro Funktion gilt die oberste passende Regel. Für HT und NT kannst du zwei getrennte Betriebsartregeln anlegen. Als Ladebedingung kann ein minimaler PV-Überschuss, eine minimale PV-Erzeugung oder beides vorgegeben werden. Open HEMS steuert den Fronius-Batteriemodus und die Netzladefreigabe über Home-Assistant-Entitäten. Die Übersicht zeigt die aktuelle Betriebsphase und den Grund für die jeweilige Entscheidung. Siehe [Anleitung zur Batteriesteuerung](docs/KONFIGURATION.md#batterie-mit-pv-laden-und-für-den-hausverbrauch-entladen).

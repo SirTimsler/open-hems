@@ -355,6 +355,57 @@ class NightControllerTest(HomeAssistantTestCase):
                     else:
                         self.assertIsNone(result.morning)
 
+    async def test_midnight_log_distinguishes_weekday_from_tariff_change(self):
+        automatic_window(self.night)
+        self.night["conditions"].append({"source": "weekday", "value": [0]})
+        self.night["name"] = "private"
+        self.load.workspace.update(
+            tariff_mode="weekly",
+            current_tariff_level="low",
+            weekly=[
+                {"day": 6, "start": "21:00", "end": "24:00", "price": 0.22},
+                {"day": 0, "start": "00:00", "end": "07:00", "price": 0.22},
+                {"day": 0, "start": "07:00", "end": "21:00", "price": 0.35},
+            ],
+        )
+        self.load.workspace["battery_rules"].append(
+            rule(
+                "NT",
+                "mode",
+                6,
+                target="charge_only",
+                tariff_window="low",
+                conditions=[],
+            )
+        )
+        with (
+            patch.object(dt_util, "DEFAULT_TIME_ZONE", ZONE),
+            patch.object(dt_util, "utcnow") as clock,
+        ):
+            for now in (at(27, 23, 59), at(28, 0, 1)):
+                clock.return_value = now
+                self.readings(now, 62)
+                self.plan(now)  # A preview must never produce a log entry.
+                self.cycle.update(now, block_priority=-10002, grid_block=None)
+                self.cycle.update(now, block_priority=-10002, grid_block=None)
+            clock.return_value = at(28, 0, 2)
+            page = await self.load.log.page("2026-12-27T23:59", "2026-12-28T00:01", 0)
+            before, after = [e for e in page["events"] if e["event"] == "battery"]
+            self.assertEqual([before["tariff"], after["tariff"]], ["low", "low"])
+            self.assertEqual([before["soc"], after["soc"]], [62, 62])
+            self.assertEqual(before["mode_requested"], "charge_only")
+            self.assertFalse(before["rules"][0]["checks"][1]["matched"])
+            self.assertTrue(after["rules"][0]["checks"][1]["matched"])
+            self.assertEqual(after["mode_requested"], "automatic")
+            self.assertEqual(after["rules"][0]["result"], "selected")
+            self.assertEqual(after["rules"][1]["result"], "device_rule_priority")
+            self.assertEqual(after["next_peak"], "2026-12-28T07:00:00+01:00")
+            self.assertEqual(after["morning"]["limit_soc"], 40)
+            self.assertEqual(after["forecast"]["tariff"]["morning_kwh"], 7)
+            self.assertNotIn("private", str(page))
+            minute = await self.load.log.page("2026-12-28T00:01", "2026-12-28T00:01", 0)
+            self.assertEqual(minute["events"], [after])
+
     async def test_weekly_tariff_gaps_unknown_levels_and_changed_boundaries(self):
         automatic_window(self.night)
         now = at(27, 22)
