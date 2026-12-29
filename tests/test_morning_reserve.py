@@ -258,6 +258,25 @@ class NightControllerTest(HomeAssistantTestCase):
             ),
         )
 
+    async def test_forecast_limit_applies_to_both_peak_and_reserve(self):
+        now = at(27, 22)
+        self.readings(now)
+        dispatch = self.load.pv_dispatch
+        dispatch.updated = now - 3 * HOUR
+        self.assertEqual(self.plan(now).morning.reason, "morning_no_forecast")
+        self.night["conditions"][0]["source"] = "morning_peak_kw"
+        self.assertNotIn(
+            "morning_peak_kw",
+            dispatch.morning_values(now, self.load.workspace)["07:00"],
+        )
+        self.load.workspace["forecast_rule_hours"] = 4
+        self.assertEqual(self.plan(now).morning.available_kwh, 6)
+        dispatch.updated = now - 5 * HOUR
+        self.assertNotIn(
+            "morning_peak_kw",
+            dispatch.morning_values(now, self.load.workspace)["07:00"],
+        )
+
     async def test_date_aligned_conditions_and_night_end(self):
         for now in (at(27, 21), at(27, 23, 59), at(28, 0), at(28, 5, 59)):
             self.readings(now)

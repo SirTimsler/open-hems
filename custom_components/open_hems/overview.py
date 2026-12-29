@@ -90,7 +90,7 @@ async def async_show_overview(hass: HomeAssistant, version: str) -> None:
         hass,
         frontend_url_path=_PANEL_PATH,
         webcomponent_name="open-hems-overview",
-        module_url=f"{_MODULE_PATH}?v={version}-decision-log1",
+        module_url=f"{_MODULE_PATH}?v={version}-forecast-age1",
         sidebar_title="Open HEMS",
         sidebar_icon="mdi:home-lightning-bolt-outline",
         require_admin=True,
@@ -715,7 +715,7 @@ def overview_snapshot(
         for condition in rule["conditions"]:
             for row in condition_readings(condition):
                 entity = row["entity"]
-                age = condition_max_age(coordinator.hass, row)
+                age = condition_max_age(coordinator.hass, row, workspace)
                 previous = rule_readings.get(entity)
                 if previous is None or age is not None and age < previous:
                     rule_readings[entity] = age
@@ -880,12 +880,7 @@ def overview_snapshot(
         "groups": groups,
         "notices": notices,
         "active_rules": [] if supply.paused else _active_rules(load, now),
-        "pv_forecast": {
-            "today": data.get("forecast_today"),
-            "tomorrow": data.get("forecast_tomorrow"),
-        }
-        if forecast_sources
-        else None,
+        "pv_forecast": coordinator.forecast.display if forecast_sources else None,
         "energy_costs": coordinator.energy_costs.snapshot(
             now, ZONE if load.vse else dt_util.DEFAULT_TIME_ZONE
         ),

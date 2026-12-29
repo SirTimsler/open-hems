@@ -14,13 +14,14 @@ from homeassistant.util import dt as dt_util
 
 from .autonomy import solar_intervals
 from .battery_rules import BatteryPlan
-from .const import CONF_BATTERY_POWER, CONF_GRID_POWER, MAX_FORECAST_AGE
+from .const import CONF_BATTERY_POWER, CONF_GRID_POWER
 from .load_management import DEFAULT_FUSE, DEFAULT_RESERVE
 from .managed_loads import SAMPLE_SKEW
 from .morning_reserve import peak_start
 from .outputs import dispatch_loads
 from .pv_planning import Allocation, ChargePlan, allocate, charge_plan
 from .readings import POWER_TO_WATTS, energy_readings, number, pv_sources, reading
+from .solar_forecast import rule_age
 from .workspace import decide
 
 if TYPE_CHECKING:
@@ -118,6 +119,7 @@ class PVDispatch:
     ) -> dict[str, dict[str, float]]:
         """Expose date-aligned conditions for opted-in rules, never modify a sensor."""
         result = {}
+        max_age = rule_age(workspace)
         for start in {
             r["morning_start"]
             for r in workspace.get("battery_rules", ())
@@ -132,7 +134,7 @@ class PVDispatch:
                 continue
             day = peak.date()
             values: dict[str, float] = {}
-            if self.updated and timedelta() <= now - self.updated <= MAX_FORECAST_AGE:
+            if self.updated and timedelta() <= now - self.updated <= max_age:
                 powers = [
                     w
                     for ts, w in self.hourly.items()
@@ -140,10 +142,7 @@ class PVDispatch:
                 ]
                 if powers:
                     values["morning_peak_kw"] = max(powers) / 1000
-            if (
-                self.forecast_at
-                and timedelta() <= now - self.forecast_at <= MAX_FORECAST_AGE
-            ):
+            if self.forecast_at and timedelta() <= now - self.forecast_at <= max_age:
                 offset = (day - dt_util.as_local(self.forecast_at).date()).days
                 if offset in (0, 1):
                     energy = self.forecast.get(("today", "tomorrow")[offset])
@@ -258,7 +257,13 @@ class PVDispatch:
         intervals = []
         if self.forecast or self.hourly:
             intervals, method = solar_intervals(
-                self.hass, now, pv, self.forecast, self.hourly, self.updated
+                self.hass,
+                now,
+                pv,
+                self.forecast,
+                self.hourly,
+                self.updated,
+                rule_age(self.controller.workspace),
             )
             if method in ("live", "none"):
                 intervals = []

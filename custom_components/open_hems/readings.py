@@ -32,16 +32,22 @@ def input_state(value: str | None, active_on: bool) -> str | None:
     return "off" if value == "on" else "on"
 
 
-def fresh(state: State, now: datetime, max_age: timedelta) -> bool:
-    """The time an entity was republished cannot refresh a formula input."""
-    if not timedelta() <= now - state.last_reported <= max_age:
-        return False
+def oldest_report(state: State, now: datetime) -> datetime | None:
+    """A republished formula is only as recent as its oldest input."""
+    if state.last_reported > now:
+        return None
     if (source := state.attributes.get("open_hems_oldest_source")) is None:
-        return True
+        return state.last_reported
     try:
-        return timedelta() <= now - datetime.fromisoformat(source) <= max_age
+        stamp = datetime.fromisoformat(source)
+        return min(state.last_reported, stamp) if stamp <= now else None
     except (ValueError, TypeError, OverflowError):
-        return False
+        return None
+
+
+def fresh(state: State, now: datetime, max_age: timedelta) -> bool:
+    reported = oldest_report(state, now)
+    return reported is not None and now - reported <= max_age
 
 
 def reading(

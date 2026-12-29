@@ -93,9 +93,10 @@ def solar_intervals(
     forecast: dict,
     hourly: dict[datetime, float],
     updated: datetime | None,
+    max_age: timedelta = MAX_FORECAST_AGE,
 ) -> tuple[list[tuple[float, float]], str]:
     """Build ordered (hours, W) segments. Never move future energy into the night."""
-    if not updated or not timedelta() <= now - updated <= MAX_FORECAST_AGE:
+    if not updated or not timedelta() <= now - updated <= max_age:
         hourly = {}
     local = dt_util.as_local(now)
     result: list[tuple[float, float]] = []

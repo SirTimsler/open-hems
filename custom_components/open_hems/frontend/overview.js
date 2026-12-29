@@ -14,8 +14,8 @@ const de = {
     houseLoad: "So viel elektrische Leistung verbraucht dein Haushalt gerade. Open HEMS berechnet den Wert aus PV-Leistung, Netzfluss und gegebenenfalls Batterieleistung. Im aktiven Inselbetrieb gilt die zugeordnete Hausleistung.",
     battery: "Die Prozentzahl zeigt den Ladezustand. Die Leistung darunter zeigt, wie stark die Batterie gerade lädt oder entlädt.",
     grid: "Zeigt, wie viel Leistung du gerade aus dem Stromnetz beziehst oder ins Netz einspeist.",
-    forecastToday: "Geschätzte PV-Energie für den ganzen heutigen Tag in kWh. Open HEMS addiert die Tageswerte der zugeordneten Prognosequellen.",
-    forecastTomorrow: "Geschätzte PV-Energie für den ganzen morgigen Tag in kWh. Open HEMS addiert die Tageswerte der zugeordneten Prognosequellen.",
+    forecastToday: "Geschätzte PV-Energie für den ganzen heutigen Tag in kWh. Open HEMS addiert die Tageswerte der zugeordneten Prognosequellen. Die Warnung zeigt das Alter der ältesten Quelle. Ab 12 Stunden entfällt die Anzeige.",
+    forecastTomorrow: "Geschätzte PV-Energie für den ganzen morgigen Tag in kWh. Open HEMS addiert die Tageswerte der zugeordneten Prognosequellen. Die Warnung zeigt das Alter der ältesten Quelle. Ab 12 Stunden entfällt die Anzeige.",
     phaseReserve: "Zeigt für jede Phase den noch freien Anteil des Nennstroms der Hauptsicherung. Ein negativer Wert bedeutet, dass der gemessene Strom darüber liegt.",
     energyCosts: "Vergleicht Stromkosten und geschätzte Einsparungen für den gewählten Zeitraum. Die Abdeckung zeigt, für welchen Anteil Messwerte und Preise vorliegen.",
     costNet: "Kosten für den Netzbezug abzüglich der Vergütung für eingespeisten Strom im gewählten Zeitraum.",
@@ -100,6 +100,7 @@ const de = {
   grid_power: "Netzleistung",
   battery_power: "Batterieleistung",
   battery_soc: "Batterie-Ladezustand",
+  forecastAge: "alt", forecastExcluded: "Nur Anzeige", forecastAllowed: "Für Steuerung zugelassen",
   forecastToday: "Prognose heute", forecastTomorrow: "Prognose morgen",
   shedding: "Lastabwurf",
   enable: "Ladefreigabe",
@@ -219,8 +220,8 @@ const en = {
     houseLoad: "Current household power consumption. Open HEMS calculates it from solar production, grid flow and battery power where available. Island mode uses the selected house power source.",
     battery: "The percentage is the state of charge. The power below it shows how fast the battery is charging or discharging.",
     grid: "Shows how much power you are currently drawing from the grid or feeding into it.",
-    forecastToday: "Estimated solar energy for all of today in kWh. Open HEMS adds the daily estimates from your assigned forecast sources.",
-    forecastTomorrow: "Estimated solar energy for all of tomorrow in kWh. Open HEMS adds the daily estimates from your assigned forecast sources.",
+    forecastToday: "Estimated solar energy for all of today in kWh. Open HEMS adds the daily estimates from your assigned forecast sources. The warning shows the age of the oldest source. Estimates expire after 12 hours.",
+    forecastTomorrow: "Estimated solar energy for all of tomorrow in kWh. Open HEMS adds the daily estimates from your assigned forecast sources. The warning shows the age of the oldest source. Estimates expire after 12 hours.",
     phaseReserve: "Shows how much of the main fuse rating is still available on each phase. A negative value means the measured current exceeds the rating.",
     energyCosts: "Compares energy costs and estimated savings for the selected period. Coverage shows how much of the period has readings and prices.",
     costNet: "Cost of grid imports minus the credit for exported electricity during the selected period.",
@@ -305,6 +306,7 @@ const en = {
   grid_power: "Grid power",
   battery_power: "Battery power",
   battery_soc: "Battery state of charge",
+  forecastAge: "old", forecastExcluded: "Display only", forecastAllowed: "Allowed for control",
   forecastToday: "Forecast today", forecastTomorrow: "Forecast tomorrow",
   shedding: "Load shedding",
   enable: "Charger enable",
@@ -673,6 +675,8 @@ template.innerHTML = `
     .open-savings:hover::after, .open-savings:focus-visible::after {
       outline: 2px solid var(--hems-focus);
     }
+    .forecast-age { display: block; margin-top: 6px; overflow-wrap: anywhere; }
+    .forecast-age span { color: var(--hems-warning); font-size: 1.25em; }
     .metric-detail { display: block; margin-top: 4px; overflow-wrap: anywhere; }
     .active-rules { margin-top: 12px; padding: 12px; }
     .active-rules h2 { margin: 0 0 6px; }
@@ -1181,12 +1185,26 @@ class OpenHemsOverview extends HTMLElement {
     const energy = value => typeof value === "number"
       ? this.value(formatter.format(value), "kWh")
       : t.unavailable;
+    const daily = (day, key) => {
+      const card = this.metric(entry, key, energy(forecast?.[day]));
+      const warning = forecast?.[day + "_warning"];
+      if (warning) {
+        const minutes = Math.floor(warning.age_seconds / 60);
+        const age = Math.floor(minutes / 60) + " h " + (minutes % 60) + " min " + t.forecastAge;
+        const note = element("small", null, "forecast-age");
+        const icon = element("span", "⚠︎");
+        icon.setAttribute("aria-hidden", "true");
+        note.append(icon, " " + age, element("br"), warning.excluded ? t.forecastExcluded : t.forecastAllowed);
+        card.append(note);
+      }
+      return card;
+    };
     const metrics = element("div", null, "metrics pv-metrics");
     metrics.append(
       this.metric(entry, "pvGeneration", power == null ? t.unavailable : this.power(power)),
       this.metric(entry, "pvYieldToday", energy(todayYield)),
-      this.metric(entry, "forecastToday", energy(forecast?.today)),
-      this.metric(entry, "forecastTomorrow", energy(forecast?.tomorrow)),
+      daily("today", "forecastToday"),
+      daily("tomorrow", "forecastTomorrow"),
     );
     const key = JSON.stringify([entry, "pvSystem"]);
     const group = this.groupDisclosure(key, t.pvSystem, this.power(power));
