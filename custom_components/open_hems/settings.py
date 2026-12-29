@@ -35,7 +35,6 @@ from .const import (
     CONF_BATTERY_SOC,
     CONF_PV_POWER,
     DOMAIN,
-    MAX_FORECAST_AGE,
     MAX_SAMPLE_AGE,
 )
 from .energy_costs import COST_HISTORY_SCHEMA
@@ -48,6 +47,7 @@ from .solar_forecast import (
     SWISS_SOLAR,
     SolarForecast,
     forecast_entries,
+    rule_age,
     run_for_sensor,
 )
 from .tariff_source import async_fetch_prices
@@ -217,7 +217,9 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
             and hass.states.get(entity_id) is not None
         },
         "pv_dispatch_supported": True,
-        "rule_forecast_age_seconds": MAX_FORECAST_AGE.total_seconds(),
+        "rule_forecast_age_seconds": rule_age(
+            entry.options.get(WORKSPACE, {})
+        ).total_seconds(),
         "rule_forecast_entities": forecast_sensors,
         "rule_forecast_runs": {
             sensor: run

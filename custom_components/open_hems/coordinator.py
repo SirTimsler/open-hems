@@ -33,7 +33,7 @@ from .energy_costs import EnergyCosts
 from .formula import FormulaError, compile_formula, evaluate_formula
 from .formula_measurements import FormulaMeasurements
 from .load_controller import LoadController
-from .solar_forecast import SolarForecast
+from .solar_forecast import SolarForecast, rule_age
 from .solar_yield import SolarYield
 from .vse_tariffs import ZONE
 
@@ -64,7 +64,10 @@ class OpenHemsCoordinator(
         self.pv_method = "none"
         self.energy_costs = EnergyCosts(hass, entry, self.load)
         self.forecast = SolarForecast(
-            hass, entry.data, self.load.workspace.get("forecasts", [])
+            hass,
+            entry.data,
+            self.load.workspace.get("forecasts", []),
+            rule_age(self.load.workspace),
         )
         self.solar_yield = SolarYield(hass)
         self.formulas = self.load.workspace.get("formulas", [])
@@ -162,6 +165,10 @@ class OpenHemsCoordinator(
         self._control_started = True
         now = dt_util.utcnow()
         forecast = self.forecast.update(now, self.entry)
+        if self.forecast.sources:
+            self.load.log.forecast(
+                now, self.forecast.issues, self.forecast.ages, self.forecast.max_age
+            )
         dispatch = self.load.pv_dispatch
         dispatch.forecast = forecast
         dispatch.forecast_at = now
@@ -260,6 +267,7 @@ class OpenHemsCoordinator(
                 forecast,
                 self.forecast.hourly,
                 self.forecast.hourly_updated_at,
+                self.forecast.max_age,
             )
             runtime = autonomy(base, soc, self.runtime_config, intervals)
             runtime_now = autonomy(measured_house, soc, self.runtime_config, intervals)

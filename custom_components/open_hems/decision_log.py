@@ -204,6 +204,21 @@ class DecisionLog:
         self._last[event] = (now, state)
         self.add(now, event, **state, **values)
 
+    def forecast(
+        self,
+        now: datetime,
+        issues: list[dict],
+        ages: dict[str, float],
+        limit: timedelta,
+    ) -> None:
+        """Log changes immediately and sample ages without storing entity identifiers."""
+        self._sample(
+            now,
+            "forecast",
+            {"issues": issues, "rule_limit_seconds": int(limit.total_seconds())},
+            oldest_seconds={key: int(age) for key, age in ages.items()},
+        )
+
     def system(
         self,
         now: datetime,

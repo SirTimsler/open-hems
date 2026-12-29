@@ -49,6 +49,7 @@ def morning_reserve(
     base_updated: datetime | None,
     hourly: dict[datetime, float],
     updated: datetime | None,
+    max_age: timedelta = MAX_FORECAST_AGE,
     capacity_kwh: float | None,
     minimum_soc: float | None,
     soc: float | None,
@@ -76,7 +77,7 @@ def morning_reserve(
         or not timedelta() <= now - base_updated <= MAX_SAMPLE_AGE
     ):
         return MorningReserve(stamp, "morning_no_base")
-    if not updated or not timedelta() <= now - updated <= MAX_FORECAST_AGE:
+    if not updated or not timedelta() <= now - updated <= max_age:
         return MorningReserve(stamp, "morning_no_forecast")
     profile = [
         (at.astimezone(UTC), watts)

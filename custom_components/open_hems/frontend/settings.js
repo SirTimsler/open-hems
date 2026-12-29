@@ -1403,6 +1403,11 @@ export class OpenHemsSettings extends HTMLElement {
       return card;
     });
     return [
+      this.fields(this.field(t("Maximales Prognosealter für die Steuerung", "Maximum forecast age for control"),
+        this.work, "forecast_rule_hours", Array.from({length: 12}, (_, i) => [i + 1, (i + 1) + " h"]),
+        {numeric: true, default: 2})),
+      el("p", t("Standard sind 2 Stunden. Ältere Tageswerte bleiben mit Warnung sichtbar, bis sie 12 Stunden alt sind. Eigene Zeitgrenzen in einzelnen Regelbedingungen haben Vorrang.",
+                "The default is 2 hours. Older daily estimates remain visible with a warning until they reach 12 hours. Explicit age limits in individual conditions take precedence.")),
       el("p", t("Wähle eine Anlage aus Swiss Solar Forecast oder Forecast.Solar oder ordne einzelne Sensoren zu. Open HEMS addiert alle Quellen. Erfasse jede Dachfläche nur einmal.",
                 "Select a plant from Swiss Solar Forecast or Forecast.Solar, or assign individual sensors. Open HEMS adds all sources. Include each roof plane only once.")),
       ...rows,
@@ -1985,7 +1990,7 @@ export class OpenHemsSettings extends HTMLElement {
   defaultConditionAge(entity) {
     if (!entity.startsWith("sensor.")) return null;
     return this.config.rule_forecast_entities?.includes(entity)
-      ? this.config.rule_forecast_age_seconds : this.config.rule_sample_age_seconds;
+      ? (this.work.forecast_rule_hours * 3600 || this.config.rule_forecast_age_seconds) : this.config.rule_sample_age_seconds;
   }
 
   reportedConditionAt(entity, state) {

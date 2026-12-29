@@ -13,7 +13,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .const import CONF_FORECAST_POWER, CONF_FORECAST_REMAINING, MAX_FORECAST_AGE
-from .readings import ENERGY_TO_KWH, POWER_TO_WATTS, number, reading
+from .readings import ENERGY_TO_KWH, POWER_TO_WATTS, number, oldest_report
 
 FORECAST_SOLAR = "forecast_solar"
 SWISS_SOLAR = "swiss_solar_forecast"
@@ -39,9 +39,17 @@ FORECAST_PROVIDERS = {
         "tomorrow": "energy_tomorrow",
     },
 }
+DISPLAY_LIMIT = timedelta(hours=12)
+_DAYS = ("today", "tomorrow")
 _REFERENCE_AGE = timedelta(minutes=5)
 _HOUR = timedelta(hours=1)
 Hours = dict[datetime, float]
+
+
+def rule_age(workspace: Mapping) -> timedelta:
+    """Return the configured control limit, independent of display freshness."""
+    hours = workspace.get("forecast_rule_hours")
+    return timedelta(hours=hours) if hours is not None else MAX_FORECAST_AGE
 
 
 def swiss_run_entity(hass: HomeAssistant, entry_id: str) -> str | None:
@@ -76,9 +84,13 @@ def forecast_run(
     hass: HomeAssistant, run: str, now: datetime, max_age: timedelta = MAX_FORECAST_AGE
 ) -> datetime | None:
     """Swiss Solar Forecast may republish a cached model during a service outage."""
-    state = reading(hass, run, now, max_age)
+    state = hass.states.get(run)
+    reported = oldest_report(state, now) if state else None
     stamp = _timestamp(state.state) if state else None
-    return stamp if stamp and timedelta() <= now - stamp <= max_age else None
+    if not reported or not stamp or stamp > now:
+        return None
+    oldest = min(stamp, reported)
+    return oldest if now - oldest <= max_age else None
 
 
 @callback
@@ -92,6 +104,13 @@ def forecast_entries(hass: HomeAssistant) -> list[dict]:
                 item["run_entity"] = swiss_run_entity(hass, entry.entry_id)
             entries.append(item)
     return sorted(entries, key=lambda item: (item["domain"], item["title"].casefold()))
+
+
+def _total(rows: list[float | None]) -> float | None:
+    """A missing roof plane invalidates the sum, while zero is a valid yield."""
+    if not rows or None in rows:
+        return None
+    return sum(value for value in rows if value is not None)
 
 
 def _valid_watts(value: object) -> bool:
@@ -141,7 +160,17 @@ def _swiss_periods(state: State, day: date, today: State | None) -> Hours:
 class SolarForecast:
     """Expose current totals, plus today's and tomorrow's hourly profiles."""
 
-    def __init__(self, hass: HomeAssistant, core: dict, profiles: list[dict]) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        core: dict,
+        profiles: list[dict],
+        max_age: timedelta = MAX_FORECAST_AGE,
+    ) -> None:
+        self.max_age = max_age
+        self.display: dict = {}
+        self.issues: list[dict] = []
+        self.ages: dict[str, float] = {}
         self.hass = hass
         legacy = {
             field: core[key]
@@ -183,30 +212,35 @@ class SolarForecast:
             for field, key in FORECAST_PROVIDERS[domain].items()
         }
 
-    def _read_source(
-        self, source: dict, now: datetime, domain: str | None
-    ) -> tuple[dict[str, State], datetime | None]:
-        """Require a fresh model when the optional run sensor is enabled."""
-        run = (
-            swiss_run_entity(self.hass, source["entry"])
-            if domain == SWISS_SOLAR
-            else None
-        )
-        stamp = forecast_run(self.hass, run, now) if run else None
-        states: dict[str, State] = {}
-        if run and stamp is None:
-            return states, None
-        for field, entity_id in self.entities(source).items():
-            if not entity_id or not (
-                state := reading(self.hass, entity_id, now, MAX_FORECAST_AGE)
-            ):
-                continue
-            if domain is None:
-                manual_run = run_for_sensor(self.hass, entity_id)
-                if manual_run and not forecast_run(self.hass, manual_run, now):
-                    continue
-            states[field] = state
-        return states, stamp
+    def _read_metric(
+        self, entity: str | None, run: str | None, now: datetime, field: str
+    ) -> tuple[State | None, datetime | None, str | None]:
+        """Keep known timestamps on expiry, but never restore unavailable sensors."""
+        state = self.hass.states.get(entity) if entity else None
+        if state is None or state.state in ("unknown", "unavailable"):
+            return None, None, "sensor_unavailable"
+        if number(state, FORECAST_METRICS[field], minimum=0) is None:
+            return None, None, "invalid_value_or_unit"
+        oldest = oldest_report(state, now)
+        if not oldest:
+            return None, None, "invalid_source_time"
+        reason = "sensor_too_old"
+        if run:
+            stamp = forecast_run(self.hass, run, now, timedelta.max)
+            if not stamp:
+                return None, None, "invalid_run"
+            if stamp <= oldest:
+                oldest, reason = stamp, "run_too_old"
+        # A pre-midnight daily sensor still describes yesterday's calendar dates.
+        if (
+            field in (*_DAYS, "remaining")
+            and dt_util.as_local(state.last_reported).date()
+            != dt_util.as_local(now).date()
+        ):
+            return None, oldest, "previous_day"
+        if now - oldest >= DISPLAY_LIMIT:
+            return None, oldest, reason
+        return state, oldest, reason if now - oldest > self.max_age else None
 
     def update(self, now: datetime, entry: ConfigEntry) -> dict[str, float | None]:
         values: dict[str, list[float | None]] = {
@@ -217,16 +251,46 @@ class SolarForecast:
         solar_ids: list[str] = []
         self._swiss_series = []
         timestamps: list[datetime] = []
-        for source in self.sources:
+        self.issues = []
+        self.ages = {}
+        daily: dict[str, list[float | None]] = {day: [] for day in _DAYS}
+        for index, source in enumerate(self.sources, 1):
             entry_id = source.get("entry")
             domain = self._domain(entry_id) if entry_id else None
-            states, stamp = self._read_source(source, now, domain)
+            run = (
+                swiss_run_entity(self.hass, entry_id) if domain == SWISS_SOLAR else None
+            )
+            states: dict[str, State] = {}
+            entities = self.entities(source)
             for field, factors in FORECAST_METRICS.items():
-                if entry_id or field in source:
-                    value = number(states.get(field), factors, minimum=0)
-                    values[field].append(value)
-                    if value is None:
-                        states.pop(field, None)
+                if not entry_id and field not in source:
+                    continue
+                entity = entities.get(field)
+                model = (
+                    run_for_sensor(self.hass, entity) if not domain and entity else run
+                )
+                state, stamp, reason = self._read_metric(entity, model, now, field)
+                value = number(state, factors, minimum=0)
+                if stamp:
+                    self.ages[field] = max(
+                        self.ages.get(field, 0), (now - stamp).total_seconds()
+                    )
+                if field in daily:
+                    daily[field].append(value)
+                if reason:
+                    self.issues.append(
+                        {
+                            "source": index,
+                            "field": field,
+                            "reason": reason,
+                            "display_eligible": value is not None and field in daily,
+                        }
+                    )
+                values[field].append(None if reason else value)
+                if state and not reason:
+                    states[field] = state
+                    if domain == SWISS_SOLAR and field in daily and stamp:
+                        timestamps.append(stamp)
             if domain == FORECAST_SOLAR:
                 solar_ids.append(entry_id)
             elif domain == SWISS_SOLAR:
@@ -234,15 +298,20 @@ class SolarForecast:
                 for key, day in (("today", today), ("tomorrow", tomorrow)):
                     if state := states.get(key):
                         hours.update(_swiss_periods(state, day, states.get("today")))
-                        timestamps.append(stamp or state.last_reported)
                 self._swiss_series.append(hours)
         self._swiss_at = min(timestamps, default=None)
-        totals = {
-            field: sum(value for value in rows if value is not None)
-            if rows and None not in rows
-            else None
-            for field, rows in values.items()
-        }
+        totals = {field: _total(rows) for field, rows in values.items()}
+        self.display = {}
+        for day, rows in daily.items():
+            total = _total(rows)
+            self.display[day] = total
+            if total is not None and (
+                self.ages[day] > MAX_FORECAST_AGE.total_seconds() or totals[day] is None
+            ):
+                self.display[day + "_warning"] = {
+                    "age_seconds": int(self.ages[day]),
+                    "excluded": totals[day] is None,
+                }
         automatic = len(solar_ids) + len(self._swiss_series) == len(self.sources)
         eligible = automatic and totals["tomorrow"] is not None
         if self._hourly_day != tomorrow or not eligible:

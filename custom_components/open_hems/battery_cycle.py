@@ -23,6 +23,7 @@ from .const import DEFAULT_UPDATE_INTERVAL, DOMAIN
 from .energy import SustainedCondition
 from .morning_reserve import morning_reserve
 from .readings import energy_readings, number, reading
+from .solar_forecast import rule_age
 
 if TYPE_CHECKING:
     from .load_controller import LoadController
@@ -388,6 +389,7 @@ class BatteryCycle:
                 base_updated=dispatch.base_updated,
                 hourly=dispatch.hourly,
                 updated=dispatch.updated,
+                max_age=rule_age(workspace),
                 capacity_kwh=hardware.get("capacity_kwh")
                 or workspace.get("island", {}).get("capacity_kwh"),
                 minimum_soc=reserve.get("lower_soc"),

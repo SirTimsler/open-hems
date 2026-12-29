@@ -5,6 +5,7 @@ from types import MappingProxyType
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, SupportsResponse
 from homeassistant.helpers import entity_registry as er
@@ -91,6 +92,112 @@ class SolarForecastTest(HomeAssistantTestCase):
             attrs["unit_of_measurement"] = unit
         self.hass.states.async_set(sensor.entity_id, value, attrs)
         return sensor.entity_id
+
+    async def test_old_run_is_visible_but_not_used_until_limit_changes(self):
+        run = self.register("run", (dt_util.utcnow() - timedelta(hours=3)).isoformat())
+        draft = _snapshot(self.hems, self.hass)
+        workspace = draft["options"]["workspace"] = {"forecasts": [self.source]}
+        condition = {
+            "entity": self.next_day,
+            "source": "entity",
+            "op": "gt",
+            "value": 0,
+        }
+        for limit in (2, 4):
+            if limit != 2:
+                workspace["forecast_rule_hours"] = limit
+            data, options = _validated(self.hems, draft, [], self.hass)
+            self.hass.config_entries.async_update_entry(
+                self.hems, data=data, options=options
+            )
+            self.assertTrue(
+                await self.hass.config_entries.async_reload(self.hems.entry_id)
+            )
+            coordinator = self.hass.data[DOMAIN][self.hems.entry_id]
+            now = dt_util.utcnow()
+            view = overview_snapshot(coordinator, now)["pv_forecast"]
+            self.assertEqual(view["today"], 8)
+            self.assertEqual(view["tomorrow"], 3.4)
+            for day in ("today", "tomorrow"):
+                warning = view[day + "_warning"]
+                self.assertGreaterEqual(warning["age_seconds"], 10800)
+                self.assertEqual(warning["excluded"], limit == 2)
+            self.assertEqual(
+                coordinator.data["forecast_tomorrow"], None if limit == 2 else 3.4
+            )
+            self.assertEqual(bool(coordinator.forecast.hourly), limit == 4)
+            self.assertEqual(
+                _snapshot(self.hems, self.hass)["rule_forecast_age_seconds"],
+                limit * 3600,
+            )
+            self.assertIs(
+                evaluate_conditions(
+                    self.hass,
+                    workspace,
+                    {"conditions": [condition]},
+                    now,
+                    now,
+                    None,
+                    None,
+                ),
+                None if limit == 2 else True,
+            )
+            log = await coordinator.load.log.page("", "", 0)
+            event = [e for e in log["events"] if e["event"] == "forecast"][-1]
+            self.assertEqual(event["rule_limit_seconds"], limit * 3600)
+            self.assertEqual(
+                {i["reason"] for i in event["issues"]},
+                {"run_too_old"} if limit == 2 else set(),
+            )
+            self.assertNotIn(run, str(event))
+        self.hass.states.async_set(run, dt_util.utcnow().isoformat())
+        await coordinator.async_refresh()
+        self.assertEqual(coordinator.forecast.display, {"today": 8, "tomorrow": 3.4})
+
+    async def test_display_boundaries_and_invalid_sources(self):
+        now = dt_util.utcnow()
+        model = SolarForecast(self.hass, {}, [self.source])
+        run = self.register("run", now.isoformat())
+        now = dt_util.utcnow()
+        for age, visible in ((2, True), (11, True), (12, False), (13, False)):
+            self.hass.states.async_set(run, (now - timedelta(hours=age)).isoformat())
+            model.update(dt_util.utcnow(), self.hems)
+            self.assertEqual(model.display["tomorrow"], 3.4 if visible else None)
+        self.hass.states.async_set(run, "unknown")
+        model.update(dt_util.utcnow(), self.hems)
+        self.assertIsNone(model.display["today"])
+        self.assertEqual(model.issues[0]["reason"], "invalid_run")
+        self.hass.states.async_set(run, (now - timedelta(hours=3)).isoformat())
+        self.hass.states.async_set(self.next_day, "unavailable")
+        model.update(dt_util.utcnow(), self.hems)
+        self.assertEqual(model.display["today"], 8)
+        self.assertIsNone(model.display["tomorrow"])
+        self.assertNotIn("tomorrow_warning", model.display)
+
+    async def test_manual_sources_are_combined_only_for_the_correct_day(self):
+        start = self.today.replace(hour=20)
+        model = SolarForecast(
+            self.hass, {}, [{"today": "sensor.east"}, {"today": "sensor.west"}]
+        )
+        for entity, value in (("sensor.east", 0), ("sensor.west", 3)):
+            self.hass.states.async_set(entity, value, timestamp=start.timestamp())
+        self.assertEqual(
+            model.update(start + timedelta(hours=2), self.hems)["today"], 3
+        )
+        self.assertNotIn("today_warning", model.display)
+        self.assertIsNone(model.update(start + timedelta(hours=3), self.hems)["today"])
+        self.assertEqual(model.display["today"], 3)
+        self.assertEqual(model.display["today_warning"]["age_seconds"], 10800)
+        model.update(start + timedelta(hours=4), self.hems)
+        self.assertIsNone(model.display["today"])
+        self.assertEqual(model.issues[0]["reason"], "previous_day")
+
+    async def test_invalid_forecast_limit_is_rejected(self):
+        draft = _snapshot(self.hems, self.hass)
+        for value in (0, 13, 1.5, True, "2"):
+            draft["options"]["workspace"] = {"forecast_rule_hours": value}
+            with self.assertRaises(vol.Invalid):
+                _validated(self.hems, draft, [], self.hass)
 
     async def test_choose_save_reload_plant_and_use_curves_without_service(self):
         self.registry.async_update_entity(self.power, new_entity_id="sensor.renamed_pv")

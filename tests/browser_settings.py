@@ -506,6 +506,40 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             await expect(methods).to_have_value("delta")
             await expect(status).to_contain_text("sensor.heat")
 
+    async def test_older_forecast_warning(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        draft = _snapshot(entry)
+        draft["options"]["workspace"] = {
+            "forecasts": [{"id": "pv", "name": "PV", "today": "sensor.today"}]
+        }
+        self.hass.states.async_set(
+            "sensor.today",
+            0,
+            {
+                "unit_of_measurement": "kWh",
+                "open_hems_oldest_source": (
+                    datetime.now(UTC) - timedelta(hours=3)
+                ).isoformat(),
+            },
+        )
+        core, options = _validated(entry, draft, [], self.hass)
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        async with self.panel() as (page, _, _):
+            await page.locator("summary").filter(has_text="PV-Anlage").first.click()
+            warning = page.locator(".forecast-age")
+            await expect(warning).to_be_visible()
+            await expect(warning).to_contain_text("3 h 0 min alt")
+            await expect(warning).to_contain_text("Nur Anzeige")
+            for width in (360, 1280):
+                await page.set_viewport_size({"width": width, "height": 820})
+                self.assertTrue(
+                    await warning.evaluate(
+                        "n => n.scrollWidth <= n.clientWidth + 1 && n.getBoundingClientRect().right <= innerWidth"
+                    )
+                )
+
     async def test_swiss_forecast_choice_save_and_reload(self):
         self.set_measurements()
         entry = await self.add_open_hems()
@@ -517,6 +551,9 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             await button("PV-Prognosen").click()
             await button("PV-Prognose hinzufügen").click()
             source = page.get_by_label("Quelle", exact=True)
+            limit = page.get_by_label("Maximales Prognosealter für die Steuerung")
+            await expect(limit).to_have_value("2")
+            await limit.select_option("6")
             await source.select_option(value=solar.entry_id)
             await button("PV-Prognose hinzufügen").click()
             await source.last.select_option(value=second.entry_id)
@@ -534,6 +571,7 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             )
             await button("«PV-Prognosen» speichern").click()
             await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            self.assertEqual(entry.options["workspace"]["forecast_rule_hours"], 6)
             forecasts = entry.options["workspace"]["forecasts"]
             self.assertEqual([row["entry"] for row in forecasts], [swiss.entry_id])
             for width in (360, 1280):
@@ -542,6 +580,7 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                 await button("Konfiguration").click()
                 await button("PV-Prognosen").click()
                 await expect(source).to_have_value(swiss.entry_id)
+                await expect(limit).to_have_value("6")
                 self.assertTrue(
                     await source.evaluate(
                         "s => s.getBoundingClientRect().right <= innerWidth"

@@ -25,7 +25,6 @@ from .const import (
     CONF_BATTERY_SOC,
     CONF_GRID_POWER,
     CONF_PV_POWER,
-    MAX_FORECAST_AGE,
     MAX_SAMPLE_AGE,
 )
 from .energy_costs import costs_grid_source
@@ -51,6 +50,7 @@ from .solar_forecast import (
     FORECAST_METRICS,
     FORECAST_PROVIDERS,
     forecast_run,
+    rule_age,
     run_for_sensor,
 )
 from .vse_source import public_https
@@ -557,6 +557,13 @@ _NOTIFICATIONS = vol.Schema(
     }
 )
 
+
+def _forecast_hours(value: object) -> int:
+    if type(value) is not int or not 1 <= value <= 12:
+        raise vol.Invalid("PV-Prognosen · Ganze Stunden von 1 bis 12 auswählen.")
+    return value
+
+
 _SCHEMA = vol.Schema(
     {
         vol.Optional("island"): _ISLAND,
@@ -573,6 +580,7 @@ _SCHEMA = vol.Schema(
         ),
         vol.Optional("battery_cycle", default=dict): _BATTERY_CYCLE,
         vol.Optional("battery_rules"): vol.All([_battery_rule], vol.Length(max=100)),
+        vol.Optional("forecast_rule_hours"): _forecast_hours,
         vol.Optional("forecasts", default=list): vol.All(
             [_FORECAST], vol.Length(max=12)
         ),
@@ -1371,7 +1379,7 @@ def condition_readings(condition: dict) -> tuple[dict, ...]:
     return (condition,) if source == "entity" else ()
 
 
-def condition_max_age(hass: HomeAssistant, row: dict) -> timedelta | None:
+def condition_max_age(hass: HomeAssistant, row: dict, config: dict) -> timedelta | None:
     if "max_age" in row:
         return timedelta(seconds=row["max_age"])
     entity = row["entity"]
@@ -1379,7 +1387,7 @@ def condition_max_age(hass: HomeAssistant, row: dict) -> timedelta | None:
         return None
     registered = er.async_get(hass).async_get(entity)
     if registered is not None and registered.platform in FORECAST_PROVIDERS:
-        return MAX_FORECAST_AGE
+        return rule_age(config)
     return MAX_SAMPLE_AGE
 
 
@@ -1554,22 +1562,9 @@ def evaluate_conditions(
         for part in item.get("conditions", [item])
     ):
         return None
-    polarities = config.get("input_polarities", {})
-    tariff_level = config.get("current_tariff_level")
+    morning = config.get("morning_values", {}).get(rule.get("morning_start"))
     results = [
-        _matches(
-            hass,
-            row,
-            now,
-            local,
-            price,
-            window,
-            polarities,
-            issues,
-            tariff_level,
-            config.get("supply"),
-            config.get("morning_values", {}).get(rule.get("morning_start")),
-        )
+        _matches(hass, row, now, local, price, window, config, issues, morning)
         for row in rule["conditions"]
     ]
     if checks is not None:
@@ -1658,14 +1653,14 @@ def _condition_issue(issues: list | None, reason: str, entity: str | None = None
 
 
 def _condition_value(
-    hass: HomeAssistant, row: dict, now: datetime, issues: list | None
+    hass: HomeAssistant, row: dict, now: datetime, issues: list | None, config: dict
 ) -> tuple[Any, str]:
     entity = row["entity"]
     state = hass.states.get(entity)
     if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
         _condition_issue(issues, "rule_input_unavailable", entity)
         return None, ""
-    max_age = condition_max_age(hass, row)
+    max_age = condition_max_age(hass, row, config)
     run = run_for_sensor(hass, entity) if entity.startswith("sensor.") else None
     if max_age is not None and (
         not fresh(state, now, max_age)
@@ -1683,13 +1678,13 @@ def _condition_value(
 
 
 def _calculate_condition(
-    hass: HomeAssistant, row: dict, now: datetime, issues: list | None
+    hass: HomeAssistant, row: dict, now: datetime, issues: list | None, config: dict
 ) -> float | None:
     values = []
     units = []
     operation = row["calculation"]
     for operand in row["operands"]:
-        raw, unit = _condition_value(hass, operand, now, issues)
+        raw, unit = _condition_value(hass, operand, now, issues, config)
         if raw is None:
             continue
         value = None if isinstance(raw, bool) else _finite(raw)
@@ -1738,11 +1733,9 @@ def _matches(
     local: datetime,
     price: float | None,
     window: bool | None,
-    polarities: dict[str, bool],
+    config: dict,
     issues: list | None,
-    tariff_level: str | None,
-    supply: str | None = None,
-    morning: dict[str, float] | None = None,
+    morning: dict[str, float] | None,
 ) -> bool | None:
     source = row["source"]
     if source == "group":
@@ -1750,23 +1743,14 @@ def _matches(
             row.get("logic", "all"),
             [
                 _matches(
-                    hass,
-                    member,
-                    now,
-                    local,
-                    price,
-                    window,
-                    polarities,
-                    issues,
-                    tariff_level,
-                    supply,
-                    morning,
+                    hass, member, now, local, price, window, config, issues, morning
                 )
                 for member in row["conditions"]
             ],
         )
     target = row["value"]
     if source == "supply":
+        supply = config.get("supply")
         if (
             supply is None
             or supply == "disabled"
@@ -1780,13 +1764,15 @@ def _matches(
         clock, end = local.strftime("%H:%M"), row["end_time"]
         return target <= clock < end if target < end else clock >= target or clock < end
     if source == "entity":
-        value, _ = _condition_value(hass, row, now, issues)
+        value, _ = _condition_value(hass, row, now, issues, config)
         if value is not None and not row.get("attribute"):
-            value = input_state(value, polarities.get(row["entity"], True))
+            value = input_state(
+                value, config.get("input_polarities", {}).get(row["entity"], True)
+            )
         if isinstance(value, bool):
             value = "true" if value else "false"
     elif source == "calculation":
-        value = _calculate_condition(hass, row, now, issues)
+        value = _calculate_condition(hass, row, now, issues, config)
     elif source in MORNING_SOURCES:
         value = (morning or {}).get(source)
         if value is None:
@@ -1795,6 +1781,7 @@ def _matches(
     elif source == "price":
         value = price
     elif source == "tariff_level":
+        tariff_level = config.get("current_tariff_level")
         if tariff_level is None:
             _condition_issue(issues, "rule_tariff_level_unavailable")
             return None
