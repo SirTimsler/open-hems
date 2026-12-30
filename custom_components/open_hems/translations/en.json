@@ -30,6 +30,7 @@
       }
     },
     "error": {
+      "profile_exclusions": "Check the excluded loads under Open HEMS → Configuration → Measurements.",
       "energy_flow": "Check the home consumption sources in Open HEMS → Configuration → Measurements → Energy flow.",
       "workspace": "Check grid and backup measurements in Open HEMS → Configuration.",
       "morning_reserve": "Assign solar, grid and battery power and state of charge for the morning reserve.",
@@ -123,6 +124,7 @@
   },
   "entity": {
     "sensor": {
+      "load_profile": {"name": "7-day consumption profile current block"},
       "base_load": {"name": "House baseload"},
       "runtime_base": {"name": "Baseload autonomy"},
       "runtime_now": {"name": "Current load autonomy"},

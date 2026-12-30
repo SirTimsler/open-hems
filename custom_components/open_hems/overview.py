@@ -91,7 +91,7 @@ async def async_show_overview(hass: HomeAssistant, version: str) -> None:
         hass,
         frontend_url_path=_PANEL_PATH,
         webcomponent_name="open-hems-overview",
-        module_url=f"{_MODULE_PATH}?v={version}-energy-flow1",
+        module_url=f"{_MODULE_PATH}?v={version}-load-profile1",
         sidebar_title="Open HEMS",
         sidebar_icon="mdi:home-lightning-bolt-outline",
         require_admin=True,
@@ -393,6 +393,8 @@ def overview_snapshot(
             )
     else:
         point("energy", "grid_power", config.get(CONF_GRID_POWER), units=POWER_TO_WATTS)
+        for entity in workspace.get("profile_exclusions", []):
+            point("energy", "profile_exclusion", entity, units=POWER_TO_WATTS, minimum=0)
         flow = workspace.get("energy_flow", {})
         for role in ("inverter_ac", "inverter_dc", "house_power"):
             point("energy", role, flow.get(role), units=POWER_TO_WATTS)
@@ -835,6 +837,7 @@ def overview_snapshot(
             "house_entity": supply.cfg.get("house_power"),
             "estimated": supply.cfg.get("ac_estimate", False),
             "base_load": data.get("base_load"),
+            "profile": coordinator.profile.summary(now),
             "provisional": coordinator.baseload.peak is not None or house_load is None,
             "runtime_base": data.get("runtime_base"),
             "runtime_now": data.get("runtime_now"),

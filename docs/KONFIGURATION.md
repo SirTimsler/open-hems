@@ -56,6 +56,24 @@ Beispiel für einen Hybridwechselrichter mit zwei PV-Eingängen und DC-Speicher
 
 Ist ein benötigter Messwert veraltet, ungültig oder fehlt er, bleibt die Hausleistung unbekannt. Das gilt auch für einen negativen Gesamtverbrauch. Eine gemessene Null bleibt gültig. Die gewählte Methode liefert die Grundlage für Grundlast, Restlaufzeit und die Kostenschätzung ohne Hausenergiezähler. Im aktiven Inselbetrieb gelten weiterhin die [Ersatzmessungen](INSELBETRIEB.md).
 
+### 7-Tage-Verbrauchsprofil
+
+Öffne **Systemübersicht → Leistung jetzt → 7-Tage-Verbrauchsprofil**. Die zwölf Zeilen zeigen, wie viel Leistung dein Haushalt zur jeweiligen Tageszeit im Mittel benötigt. Die aktuelle Zeitspanne ist hervorgehoben. **Tage** zählt die Kalendertage mit Messdaten im jeweiligen Block. **Erfasst** zeigt die gesamte gültige Messdauer in Stunden und Minuten. Der Home-Assistant-Sensor **7-Tage-Verbrauchsprofil aktueller Block** liefert den Mittelwert der aktuellen Zeitspanne in Watt.
+
+Open HEMS lernt bei gültiger Hausmessung automatisch ab der Installation dieser Funktion. Es berücksichtigt den laufenden Tag und die sechs vorherigen Kalendertage. Die Grenzen liegen bei 00, 02, 04 Uhr und so weiter in der Zeitzone von Home Assistant. Pro Block erscheint der erste Mittelwert nach insgesamt fünf gültigen Messminuten. Ein Strich bedeutet, dass diese Messdauer noch fehlt. Gemessene 0 W zählen mit.
+
+Eine Stunde mit 600 W und eine halbe Stunde mit 300 W im gleichen Zeitblock ergeben 500 W. Für die Gewichtung zählt die tatsächliche Messdauer. Das gilt auch bei den Zeitumstellungen. Zwischen zwei gültigen Aktualisierungen rechnet Open HEMS mit der zuletzt gemessenen Leistung. Unterbrechungen über 15 Sekunden, ungültige Messwerte und Neustarts werden nicht überbrückt. Im erkannten Inselbetrieb und während der Umschaltprüfung pausiert die Erfassung. Bei ausgeschalteter Inselerkennung geht Open HEMS von Netzbetrieb aus.
+
+**Verbraucher aus dem Profil herausrechnen**
+
+1. Öffne **Konfiguration → Messungen → 7-Tage-Verbrauchsprofil**.
+2. Wähle **Verbraucher abziehen** und ordne die momentane Leistung des Geräts in W oder kW zu. Ein Beispiel ist die Wallbox. Der Sensor muss beim Laden positive Werte und bei Stillstand 0 W melden.
+3. Wähle jeden Verbraucher einmal. Verwende getrennte Messungen ohne Überschneidung, etwa für Wallbox und Boiler. Speichere **Messungen**.
+
+Wenn ein Abzug fehlt, veraltet oder negativ ist oder die Summe der Abzüge die Hausleistung übersteigt, bleibt das Intervall offen. Bereits erfasste Mittelwerte bleiben sichtbar. Die Abzüge gelten ausschliesslich für das Profil. Die aktuelle Hausleistung, die Energiekosten und die bisherige 15-Minuten-Grundlast für Regeln und Akkurestlaufzeit bleiben unverändert. Ohne Abzüge enthält das Profil auch die Verbrauchsspitzen.
+
+Open HEMS speichert höchstens 84 Zeitblöcke mit Leistungsintegral und Messdauer lokal in Home Assistant. Der Zwischenstand wird bei laufender Erfassung etwa alle 15 Minuten und beim regulären Entladen gesichert. Bei einem abrupten Stromausfall können die jüngsten Minuten fehlen. Ein Wechsel der relevanten Messquellen, ihrer Vorzeichen, der abgezogenen Verbraucher oder der Zeitzone startet das Profil neu. Die Konfigurationssicherung enthält die Zuordnungen der Verbraucher. Die Messhistorie bleibt bei der jeweiligen Installation.
+
 ## Betriebsprotokoll exportieren
 
 Öffne **Open HEMS → Konfiguration → Start → Betriebsprotokoll**. Wähle **Von** und **Bis einschliesslich** in der angezeigten Zeitzone von Home Assistant. Die gesamte letzte Minute gehört zum Export. Leere Felder stehen für den frühesten verfügbaren Eintrag bzw. den aktuellen Zeitpunkt. Mit **Protokoll exportieren (JSON)** lädst du die Daten der gewählten Installation herunter. Dafür brauchst du Administratorrechte. Der Export speichert keine Einstellungen und löst keine Schaltungen aus.

@@ -585,6 +585,7 @@ _SCHEMA = vol.Schema(
         vol.Optional("forecasts", default=list): vol.All(
             [_FORECAST], vol.Length(max=12)
         ),
+        vol.Optional("profile_exclusions"): vol.All([_SENSOR], vol.Length(max=40)),
         vol.Optional("energy_flow"): {
             vol.Optional("method", default="dc"): vol.In(("dc", *HOUSE_SOURCES)),
             vol.Optional("house_power"): _SENSOR,
@@ -902,6 +903,23 @@ def validate_workspace(
     config = split_battery_rules(_SCHEMA(raw))
     if flow := config.get("energy_flow"):
         _validate_energy_flow(flow, core or {})
+    if excluded := config.get("profile_exclusions"):
+        meters = core or {}
+        flow = config.get("energy_flow", {})
+        reserved = {
+            *pv_sources(meters),
+            meters.get(CONF_GRID_POWER),
+            meters.get(CONF_BATTERY_POWER),
+            meters.get(CONF_BATTERY_SOC),
+            flow.get("house_power"),
+            flow.get("inverter_ac"),
+            flow.get("inverter_dc"),
+        }
+        if len(set(excluded)) != len(excluded) or reserved.intersection(excluded):
+            raise vol.Invalid(
+                "Verbrauchsprofil · Jeden Verbraucher einmal und separat von der Hausbilanz messen.",
+                error_type="profile_exclusions",
+            )
     island = config.get("island", {})
     if island.get("mode", "off") != "off":
         grid = options.get(GRID_LIMITS, {})

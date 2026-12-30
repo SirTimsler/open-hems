@@ -63,6 +63,7 @@ _REFERENCE_FIELDS = {
     "house_power",
     "inverter_ac",
     "inverter_dc",
+    "profile_exclusions",
     "recipients",
     "mode_entity",
     "grid_charge_switch",
@@ -115,6 +116,7 @@ def _settings(configuration: dict) -> list[Setting]:
                 "battery_cycle",
                 "energy_costs",
                 "energy_flow",
+                "profile_exclusions",
                 "island",
                 "notifications",
             )

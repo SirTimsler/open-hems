@@ -392,7 +392,17 @@ def _validated(
             raise vol.Invalid(
                 "Energiefluss · Leistungssensoren in W, kW oder MW wählen."
             )
-        for entity_id in meters:
+        excluded = tuple(workspace.get("profile_exclusions", []))
+        previous_exclusions = entry.options.get(WORKSPACE, {}).get(
+            "profile_exclusions", []
+        )
+        if set(excluded) != set(previous_exclusions) and pv_sources_error(
+            hass, excluded
+        ):
+            raise vol.Invalid(
+                "Verbrauchsprofil · Leistungssensoren in W, kW oder MW wählen."
+            )
+        for entity_id in (*meters, *excluded):
             source = registry.async_get(entity_id)
             if (
                 source
