@@ -22,7 +22,7 @@ from .battery_rules import (
 from .const import DEFAULT_UPDATE_INTERVAL, DOMAIN
 from .energy import SustainedCondition
 from .morning_reserve import morning_reserve
-from .readings import energy_readings, number, reading
+from .readings import energy_readings, house_measurement, number, reading
 from .solar_forecast import rule_age
 
 if TYPE_CHECKING:
@@ -378,7 +378,10 @@ class BatteryCycle:
                 pv is not None
                 and grid is not None
                 and battery is not None
-                and pv + battery + grid >= 0
+                and house_measurement(
+                    self.controller.hass, workspace, now, _POWER_MAX_AGE
+                ).demand(pv, grid, battery)
+                is not None
             )
             morning = result.morning = morning_reserve(
                 now,

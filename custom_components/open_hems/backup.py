@@ -61,6 +61,8 @@ _REFERENCE_FIELDS = {
     "frequency",
     "contact",
     "house_power",
+    "inverter_ac",
+    "inverter_dc",
     "recipients",
     "mode_entity",
     "grid_charge_switch",
@@ -112,6 +114,7 @@ def _settings(configuration: dict) -> list[Setting]:
                 "frequency",
                 "battery_cycle",
                 "energy_costs",
+                "energy_flow",
                 "island",
                 "notifications",
             )
@@ -283,6 +286,12 @@ def _omit_dependencies(configuration: dict) -> list[dict]:
         for rule in workspace["battery_rules"]:
             rule["enabled"] = False
         omit("battery_rules")
+
+    if workspace.get("energy_flow", {}).get("method") == "ac" and not data.get(
+        CONF_GRID_POWER
+    ):
+        del workspace["energy_flow"]
+        omit("energy_flow")
 
     costs = workspace.get("energy_costs", {})
     if (

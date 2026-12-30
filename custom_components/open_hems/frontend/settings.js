@@ -82,6 +82,7 @@ const backupMessages = {
       pv_power_entity:"PV-Leistung", grid_power_entity:"Netzleistung", battery_power_entity:"Batterieleistung",
       battery_soc_entity:"Ladezustand", forecast_power_entity:"PV-Prognoseleistung", forecast_remaining_entity:"PV-Restertrag",
       grid_limits:"Zuleitung", wallbox:"Ladestation", price_source:"Tarifsensor", voltage:"Netzspannungen",
+      energy_flow:"Energiefluss", inverter_ac:"AC-Leistung des Wechselrichters", inverter_dc:"DC-Gesamtleistung des Wechselrichters",
       island:"Inselbetrieb", notifications:"Benachrichtigungen", recipients:"Empfänger", contact:"Stellungssignal", house_power:"Hausleistung",
       frequency:"Netzfrequenz", battery_cycle:"Batteriesteuerung", energy_costs:"Energiekosten",
       forecasts:"PV-Prognose", points:"Entität", loads:"Last", permissions:"Eingangsfreigabe",
@@ -131,6 +132,7 @@ const backupMessages = {
       pv_power_entity:"PV power", grid_power_entity:"Grid power", battery_power_entity:"Battery power",
       battery_soc_entity:"State of charge", forecast_power_entity:"Forecast PV power", forecast_remaining_entity:"Remaining PV forecast",
       grid_limits:"Service entrance", wallbox:"EV charger", price_source:"Tariff sensor", voltage:"Grid voltages",
+      energy_flow:"Energy flow", inverter_ac:"Inverter AC power", inverter_dc:"Total inverter DC power",
       island:"Island operation", notifications:"Notifications", recipients:"Recipients", contact:"Position", house_power:"House power",
       frequency:"Grid frequency", battery_cycle:"Battery control", energy_costs:"Energy costs",
       forecasts:"PV forecast", points:"Entity", loads:"Load", permissions:"Input permission",
@@ -1291,6 +1293,37 @@ export class OpenHemsSettings extends HTMLElement {
     return parent;
   }
 
+  energyFlow() {
+    const t = (de, en) => this.german ? de : en;
+    const flow = this.work.energy_flow || {};
+    const after = () => { this.work.energy_flow = flow; };
+    const method = flow.method || "dc";
+    const methods = [
+      ["dc", t("PV + Batterie + Netz", "PV + battery + grid")],
+      ["ac", t("Wechselrichter AC + Netz", "Inverter AC + grid")],
+      ["direct", t("Direkte Hausmessung", "Direct home meter")],
+    ];
+    const help = {
+      dc: t("Bei DC-Messungen enthält der berechnete Verbrauch auch die Umwandlungsverluste.", "With DC measurements, calculated consumption includes conversion losses."),
+      ac: t("Wähle die gesamte AC-Wirkleistung des Wechselrichters. Netzbezug kommt dazu, Einspeisung wird abgezogen. PV und Batterie sind bereits im AC-Wert enthalten.", "Select total inverter AC active power. Grid imports are added and exports subtracted. AC power already includes solar and battery contributions."),
+      direct: t("Wähle die gesamte Hausleistung in W oder kW. Der Netzanschlusspunkt allein misst nur den Austausch mit dem Netz.", "Select total household power in W or kW. The grid meter alone only measures grid exchange."),
+    };
+    const fields = [this.field(t("Hausverbrauch im Netzbetrieb", "Grid-connected home consumption"), flow, "method", methods, {default: "dc", after, render: true})];
+    if (method === "direct" || flow.house_power) fields.push(
+      this.field(t("Direkte Hausleistung", "Direct home power"), flow, "house_power", "entity", {after}),
+      this.field(t("Hausverbrauch ist negativ", "Consumption is negative"), flow, "invert_house_power", "checkbox", {after}),
+    );
+    fields.push(
+      this.field(t("AC-Leistung des Wechselrichters", "Inverter AC power"), flow, "inverter_ac", "entity", {after}),
+      this.field(t("AC-Abgabe ist negativ", "AC output is negative"), flow, "invert_inverter_ac", "checkbox", {after}),
+      this.field(t("DC-Gesamtleistung (optional)", "Total DC power (optional)"), flow, "inverter_dc", "entity", {after}),
+    );
+    return this.box(t("Energiefluss", "Energy flow"),
+      el("p", help[method]), this.fields(...fields),
+      el("p", t("Nur die gewählte Methode bestimmt den Hausverbrauch. Die DC-Gesamtleistung dient der Diagnose und kann Batterieflüsse enthalten. Für die PV-Erzeugung bleiben die PV-Eingänge massgebend.", "Only the selected method determines consumption. Total DC power is for diagnostics and may include battery flows. Use the PV inputs for solar generation.")),
+    );
+  }
+
   points(kind) {
     const core = this.config.data;
     const legacyWasherFields = ["washer_power_w", "washer_min_window_min", "notify_enabled"];
@@ -1303,6 +1336,7 @@ export class OpenHemsSettings extends HTMLElement {
       ...["grid_positive_is_import", "battery_positive_is_discharge"].map(key => this.field(labels[key], core, key, "checkbox", {default: true})),
       this.field(labels.export_limit_w, core, "export_limit_w", "number"),
     ))] : kind === "input" ? [el("p", "Ordne Eingänge zu und wähle bei binären Signalen die Kontaktart.")] : [el("p", "Ordne Schaltern, Sollwerten, Betriebsarten und Tasten Namen und Gerätegruppen zu. Unter Regeln kannst du diese Entitäten direkt ansteuern.")];
+    if (kind === "measurement") existing.push(this.energyFlow());
     if (kind === "measurement" && legacyWasherFields.some(key => Object.hasOwn(core, key))) {
       existing.push(this.advanced("Bestehende Waschmaschinen-Empfehlung", this.fields(
         this.field(labels.washer_power_w, core, "washer_power_w", "number", {default: 2000}),
@@ -1339,6 +1373,7 @@ export class OpenHemsSettings extends HTMLElement {
     const {grid_limits: grid, wallbox, tariff} = options;
     if (kind === "measurement") return [...new Set([
       ...data.pv_power_entity, ...energyKeys.map(key => data[key]),
+      ...Object.values(this.work.energy_flow || {}),
       data.forecast_power_entity, data.forecast_remaining_entity,
       ...this.work.forecasts.flatMap(row => [row.power, row.today, row.remaining, row.tomorrow]), ...phases.map(phase => grid[phase]),
       ...Object.values(this.work.voltage), this.work.frequency, tariff.price_source,

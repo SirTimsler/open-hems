@@ -232,6 +232,7 @@ class OpenHemsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     validate_cost_source(costs, core)
                     if (
                         workspace.get("battery_rules")
+                        or workspace.get("energy_flow")
                         or cycle.get("dispatch")
                         or workspace.get("island", {}).get("mode", "off") != "off"
                     ):

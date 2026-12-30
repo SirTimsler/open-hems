@@ -112,6 +112,49 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             self.assertFalse(errors)
             await browser.close()
 
+    async def test_energy_flow_selection_and_reload(self):
+        self.set_measurements(grid=-0.1)
+        self.hass.states.async_set("sensor.ac", -750, {"unit_of_measurement": "W"})
+        entry = await self.add_open_hems()
+        async with self.panel() as (page, button, _):
+            await button("Konfiguration").click()
+            await button("Messungen").click()
+            method = page.get_by_label("Hausverbrauch im Netzbetrieb")
+            await expect(method).to_have_value("dc")
+            await method.select_option("ac")
+            await page.locator("open-hems-overview").evaluate("""panel => {
+                panel.hass = {...panel._hass, states:{"sensor.ac":{state:"-750",attributes:{unit_of_measurement:"W"}}}};
+            }""")
+            ac = page.get_by_label("AC-Leistung des Wechselrichters", exact=True)
+            await ac.fill("sensor.ac")
+            await page.keyboard.press("Enter")
+            polarity = page.get_by_label("AC-Abgabe ist negativ")
+            await polarity.check()
+            await button("«Messungen» speichern").click()
+            await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            self.assertEqual(entry.options["workspace"]["energy_flow"]["method"], "ac")
+            for width in (360, 1280):
+                await page.set_viewport_size({"width": width, "height": 820})
+                await page.reload()
+                await expect(
+                    page.get_by_text("Wechselrichter AC + Netz", exact=True)
+                ).to_be_visible()
+                await expect(
+                    page.get_by_text("850 W", exact=True).first
+                ).to_be_visible()
+                await button("Konfiguration").click()
+                await button("Messungen").click()
+                await expect(method).to_have_value("ac")
+                await expect(ac).to_have_value("sensor.ac")
+                await expect(polarity).to_be_checked()
+                await method.select_option("direct")
+                await expect(page.get_by_label("Direkte Hausleistung")).to_be_visible()
+                self.assertTrue(
+                    await method.evaluate(
+                        "el => el.getBoundingClientRect().right <= innerWidth"
+                    )
+                )
+
     async def test_log_download(self):
         self.set_measurements()
         await self.add_open_hems()

@@ -421,6 +421,18 @@ class PVGuardTests(TestCase):
             can_increase=True,
         )
 
+    def test_ac_dispatch_requires_coherent_ac_but_no_dc_total(self):
+        self.config["energy_flow"] = {
+            "method": "ac",
+            "inverter_ac": "sensor.ac",
+            "inverter_dc": "sensor.dc",
+        }
+        self.assertEqual(self.evaluate().reason, "missing_measurement")
+        self.publish("sensor.ac", 525, "W")
+        self.assertEqual(self.evaluate().reason, "pv_charging")
+        self.states["sensor.ac"].last_reported -= timedelta(seconds=6)
+        self.assertEqual(self.evaluate().reason, "missing_measurement")
+
     def test_low_tariff_keeps_pv_loads_available_after_reaching_target(self):
         settings = {
             **CYCLE,

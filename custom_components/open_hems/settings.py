@@ -41,7 +41,7 @@ from .energy_costs import COST_HISTORY_SCHEMA
 from .formula import DEFAULT_FORMULA_DECIMALS, MAX_FORMULA_DECIMALS
 from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX, WALLBOX_RULE_TARGET
 from .outputs import check_outputs
-from .readings import pv_sources
+from .readings import HOUSE_SOURCES, pv_sources
 from .solar_forecast import (
     FORECAST_PROVIDERS,
     SWISS_SOLAR,
@@ -382,6 +382,26 @@ def _validated(
     )
     if hass:
         registry = er.async_get(hass)
+        flow = workspace.get("energy_flow", {})
+        meters = tuple(
+            flow[key] for key in (*HOUSE_SOURCES.values(), "inverter_dc") if key in flow
+        )
+        if flow != entry.options.get(WORKSPACE, {}).get(
+            "energy_flow"
+        ) and pv_sources_error(hass, meters):
+            raise vol.Invalid(
+                "Energiefluss · Leistungssensoren in W, kW oder MW wählen."
+            )
+        for entity_id in meters:
+            source = registry.async_get(entity_id)
+            if (
+                source
+                and source.platform == DOMAIN
+                and source.config_entry_id == entry.entry_id
+            ):
+                raise vol.Invalid(
+                    "Energiefluss · Externe Messwerte wählen, um eine Rückkopplung zu vermeiden."
+                )
         for formula in workspace["formulas"]:
             entities = [t["entity"] for t in formula["tokens"] if t["kind"] == "entity"]
             if soc := formula.get("window", {}).get(CONF_BATTERY_SOC):

@@ -142,6 +142,7 @@ Unter **Zuleitung → Backup / Inselbetrieb** kannst du die Versorgung anhand ei
 | Eingang | Auswahl |
 | --- | --- |
 | PV-Leistung | Ein oder mehrere Sensoren der momentanen PV-Erzeugung in W oder kW. Open HEMS summiert die Werte. |
+| Hausverbrauch im Netzbetrieb | Unter **Messungen → Energiefluss** zwischen der bisherigen Bilanz, **Wechselrichter AC + Netz** und einer direkten Hausmessung wählen. [Messpunkte und Vorzeichen](docs/KONFIGURATION.md#hausverbrauch-im-netzbetrieb) |
 | Netzleistung | Vorzeichenbehaftete Nettoleistung am Netzanschlusspunkt in W oder kW. Stelle das Vorzeichen so ein, dass positive Werte dem Netzbezug entsprechen. |
 | Batterieleistung | Bei Anlagen mit Batterie: vorzeichenbehaftete Batterieleistung in W oder kW. Positive Werte müssen nach der Vorzeichenkonfiguration der Entladung entsprechen. |
 | Batterieladezustand (SOC) | Ladezustand in Prozent für die Batteriesteuerung. |

@@ -40,6 +40,7 @@ from .load_management import (
 from .morning_reserve import MORNING_SOURCES
 from .readings import (
     BINARY_DOMAINS,
+    HOUSE_SOURCES,
     POWER_TO_WATTS,
     fresh,
     input_state,
@@ -584,6 +585,14 @@ _SCHEMA = vol.Schema(
         vol.Optional("forecasts", default=list): vol.All(
             [_FORECAST], vol.Length(max=12)
         ),
+        vol.Optional("energy_flow"): {
+            vol.Optional("method", default="dc"): vol.In(("dc", *HOUSE_SOURCES)),
+            vol.Optional("house_power"): _SENSOR,
+            vol.Optional("inverter_ac"): _SENSOR,
+            vol.Optional("inverter_dc"): _SENSOR,
+            vol.Optional("invert_house_power"): bool,
+            vol.Optional("invert_inverter_ac"): bool,
+        },
         vol.Optional("energy_costs"): _ENERGY_COSTS,
         vol.Optional("formulas", default=list): vol.All([_FORMULA], vol.Length(max=40)),
         vol.Optional("vse"): VSE_SETTINGS,
@@ -857,11 +866,42 @@ def validate_rule_sources(rules: list, core: dict) -> None:
         )
 
 
+def _validate_energy_flow(flow: dict, core: dict) -> None:
+    """Do not substitute another measurement when the selected source is absent."""
+    method = flow["method"]
+    grid = core.get(CONF_GRID_POWER)
+    if method == "ac" and not (grid and flow.get("inverter_ac")):
+        raise vol.Invalid(
+            "Energiefluss · AC-Leistung und Netzleistung zuordnen.",
+            error_type="energy_flow",
+        )
+    if method == "direct" and not flow.get("house_power"):
+        raise vol.Invalid(
+            "Energiefluss · Direkte Hausleistung zuordnen.", error_type="energy_flow"
+        )
+    meters = [
+        flow[key] for key in (*HOUSE_SOURCES.values(), "inverter_dc") if key in flow
+    ]
+    if (
+        len(set(meters)) != len(meters)
+        or set(meters).intersection(
+            {grid, core.get(CONF_BATTERY_POWER), core.get(CONF_BATTERY_SOC)}
+        )
+        or flow.get("inverter_dc") in pv_sources(core)
+    ):
+        raise vol.Invalid(
+            "Energiefluss · Unterschiedliche Messpunkte wählen. DC-Gesamtleistung separat von PV erfassen.",
+            error_type="energy_flow",
+        )
+
+
 def validate_workspace(
     raw: dict, options: dict, *, core=None, require_phase_confirmation: bool = True
 ) -> dict:
     """Check references, electrical mappings and the weekly time table."""
     config = split_battery_rules(_SCHEMA(raw))
+    if flow := config.get("energy_flow"):
+        _validate_energy_flow(flow, core or {})
     island = config.get("island", {})
     if island.get("mode", "off") != "off":
         grid = options.get(GRID_LIMITS, {})
