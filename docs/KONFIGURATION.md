@@ -29,13 +29,32 @@ Für die Entitätsauswahl suche nach dem Anzeigenamen oder der Entitäts-ID. Die
 
 Unter **Messungen**, **Eingänge** und **Ausgänge** kannst du eine bereits verwendete Entität direkt aus der Liste übernehmen und ihr einen Anzeigenamen und eine Gruppe geben. Verwendet eine Last oder Berechnung dieselbe Entität, erscheint sie mit ihrer Funktion in der Gruppe. Die Übersicht zeigt den letzten Befehl, den gemeldeten Zustand und den Grund für die Entscheidung. Die letzten Entscheidungen sind bis zum Neustart oder Neuladen in der Ansicht verfügbar.
 
-Die **Systemübersicht** zeigt zuerst die Auffälligkeiten. Mit **Details anzeigen** gelangst du direkt zur betroffenen Zeile. Darunter folgen die Stromreserve pro Aussenleiter unter **Hausanschluss**, der berechnete Hausverbrauch, die Batterie und der Netzfluss unter **Leistung jetzt**, dann **Aktive Regeln** und **Energiekosten**.
+Die **Systemübersicht** zeigt zuerst die Auffälligkeiten. Mit **Details anzeigen** gelangst du direkt zur betroffenen Zeile. Darunter folgen die Stromreserve pro Aussenleiter unter **Hausanschluss**, der Hausverbrauch, die Batterie und der Netzfluss unter **Leistung jetzt**, dann **Aktive Regeln** und **Energiekosten**.
 
 Über das **Info-Symbol** oben rechts auf einer Kachel öffnest du eine kurze Erklärung zu den angezeigten Werten.
 
 Unter **Geräte und Messungen** findest du **Messpunkte und Lastabwurf** sowie die einklappbare **PV-Anlage**. Die PV-Kategorie zeigt Gesamtleistung, gemessenen Tagesertrag und die addierten Prognosen für heute und morgen. Für den gemessenen Ertrag verwendet Open HEMS die PV-Zähler des Home-Assistant-Energie-Dashboards und deren Fünf-Minuten-Statistik seit Mitternacht. Ordne dort entweder den Gesamtzähler oder die einzelnen Zähler deiner PV-Anlage zu. Bei fehlenden oder veralteten Statistikwerten erscheint «Nicht verfügbar». Auffällige Kategorien starten aufgeklappt. Deine Auswahl bleibt beim Aktualisieren der Messwerte erhalten.
 
 Unter **Messungen → PV-Erzeugung** kannst du mehrere Leistungssensoren hinzufügen, zum Beispiel die DC-Leistung von MPPT 1 und MPPT 2. Wähle je Messpfad entweder den Gesamtwert oder seine einzelnen Eingänge, damit deren Leistung einmal gezählt wird. Open HEMS zeigt die Summe in der Übersicht und nutzt sie für die Energiebilanz und die PV-Freigabe der Batterie. Bei Auffälligkeiten führt die Übersicht zur betroffenen Quelle. Die Summe ist verfügbar, sobald alle ausgewählten Quellen gültige aktuelle Werte melden. Eine bestehende Einzelquelle steht bereits in der Liste.
+
+### Hausverbrauch im Netzbetrieb
+
+Unter **Konfiguration → Messungen → Energiefluss** wählst du die Quelle für den Hausverbrauch. Die Kachel **Leistung jetzt → Hausverbrauch** zeigt die gewählte Methode an. Verwende für alle Eingänge momentane Wirkleistungen in W oder kW.
+
+| Methode | Erforderliche Messwerte |
+| --- | --- |
+| PV + Batterie + Netz | Bisherige Berechnung und Voreinstellung. PV-Erzeugung plus Entladung minus Ladung plus Netzbezug minus Einspeisung. Bei Anlagen ohne Batterie entfällt der Batterieterm. DC-Messungen können Umwandlungsverluste im Hausverbrauch enthalten. |
+| Wechselrichter AC + Netz | Gesamte AC-Wirkleistung des Wechselrichters plus Netzbezug minus Einspeisung. Geeignet, wenn der AC-Sensor die gesamte Erzeugung und den Batteriefluss erfasst. |
+| Direkte Hausmessung | Ein separater Sensor misst den gesamten Hausverbrauch. Netz-, PV- und Batteriewerte werden für diesen Wert nicht benötigt. |
+
+Beispiel für einen Hybridwechselrichter mit zwei PV-Eingängen und DC-Speicher
+
+1. Ordne **PV 1** und **PV 2** unter **PV-Erzeugung** zu. Für die PV-Anzeige, die Überschussberechnung und die Batteriesteuerung bleiben die jeweiligen Messungen erforderlich.
+2. Ordne unter **Energiemessung** die Netz-Wirkleistung am Hausanschluss zu. Prüfe die Vorzeichen für Bezug und Batterieentladung.
+3. Wähle **Wechselrichter AC + Netz**. Ordne die AC-Wirkleistung über alle Phasen zu. Aktiviere **AC-Abgabe ist negativ** nur bei negativ gemeldeter Abgabe. Bei 850 W AC-Abgabe und 100 W Netzbezug verbraucht das Haus 950 W. Bei 100 W Einspeisung sind es 750 W.
+4. Optional kannst du die **DC-Gesamtleistung** unter **Energiefluss** zur Diagnose erfassen. Sie kann bereits die Batterieleistung enthalten. Open HEMS zeigt sie separat unter **Geräte und Messungen** an. Sie wird weder zur PV-Erzeugung noch zur Hausleistung addiert.
+
+Ist ein benötigter Messwert veraltet, ungültig oder fehlt er, bleibt die Hausleistung unbekannt. Das gilt auch für einen negativen Gesamtverbrauch. Eine gemessene Null bleibt gültig. Die gewählte Methode liefert die Grundlage für Grundlast, Restlaufzeit und die Kostenschätzung ohne Hausenergiezähler. Im aktiven Inselbetrieb gelten weiterhin die [Ersatzmessungen](INSELBETRIEB.md).
 
 ## Betriebsprotokoll exportieren
 
@@ -138,7 +157,7 @@ Die **Fronius Netzladefreigabe** bleibt unter **Batterie → Fronius-Anbindung**
 
 Öffne eine Regel, wähle **Bedingung hinzufügen** und dann **Quelle → Grundlast**. Für eine Bedingung wie «Grundlast kleiner als 450 W» wählst du den Vergleich **Kleiner (<)** und trägst bei Anzeige in Watt **450** ein. Die Auswahl verwendet den registrierten Sensor dieser Installation, auch wenn du ihn umbenannt hast. Die Bedingung zeigt den aktuellen Wert und die Einheit. Für Berechnungen mit weiteren Messwerten kannst du dieselbe Entität über die Entitätssuche auswählen.
 
-Die **Systemübersicht → Leistung jetzt** zeigt die Grundlast auch im Netzbetrieb. Dazu braucht es aktuelle PV- und Netzleistung und bei einer Anlage mit Speicher auch die Batterieleistung. Die Grundlast wird bereits ohne Kapazitätsangabe oder Inselerkennung berechnet. Bei fehlenden Messungen ist die Bedingung nicht auswertbar.
+Die **Systemübersicht → Leistung jetzt** zeigt die Grundlast auch im Netzbetrieb. Dazu braucht es aktuelle Messwerte für die [gewählte Hausverbrauchsmethode](#hausverbrauch-im-netzbetrieb). Die Grundlast wird bereits ohne Kapazitätsangabe oder Inselerkennung berechnet. Bei fehlenden Messungen ist die Bedingung nicht auswertbar.
 
 Mit **Batterie → Akkurestlaufzeit** kannst du zusätzlich die Schätzungen bei Grundlast und aktueller Last für Regeln nutzen. Trage die Kapazität und die Reserve für die Berechnung ein. Ordne unter **Messungen** den Ladezustand zu. Die Schätzung rechnet mit PV und Batterie ohne weiteren Netzbezug. Sie verändert die Batteriegrenzen nicht. Siehe [Grundlast und Restlaufzeit](INSELBETRIEB.md#grundlast-und-restlaufzeit).
 

@@ -30,6 +30,7 @@
       }
     },
     "error": {
+      "energy_flow": "Prüfe die Messpunkte für den Hausverbrauch unter Open HEMS → Konfiguration → Messungen → Energiefluss.",
       "workspace": "Prüfe die Zuordnung der Netz- und Ersatzmessungen unter Open HEMS → Konfiguration.",
       "morning_reserve": "Ordne für die Morgenreserve die PV-, Netz- und Batterieleistung sowie den Ladezustand zu.",
       "battery_soc": "Aktive Batterieregeln benötigen einen Sensor für den Ladezustand.",

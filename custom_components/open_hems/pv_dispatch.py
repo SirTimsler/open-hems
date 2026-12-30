@@ -20,7 +20,14 @@ from .managed_loads import SAMPLE_SKEW
 from .morning_reserve import peak_start
 from .outputs import dispatch_loads
 from .pv_planning import Allocation, ChargePlan, allocate, charge_plan
-from .readings import POWER_TO_WATTS, energy_readings, number, pv_sources, reading
+from .readings import (
+    POWER_TO_WATTS,
+    energy_readings,
+    house_measurement,
+    number,
+    pv_sources,
+    reading,
+)
 from .solar_forecast import rule_age
 from .workspace import decide
 
@@ -301,11 +308,21 @@ class PVDispatch:
         pv, net, battery, soc = energy_readings(self.hass, core, now, _AGE)
         if None in (pv, net, battery, soc):
             return DispatchPlan("missing_measurement")
+        house = house_measurement(self.hass, config, now, _AGE)
+        demand_w = house.demand(pv, net, battery)
+        if demand_w is None:
+            if house.method != "dc":
+                return DispatchPlan("missing_measurement")
+            # Preserve the legacy dispatch floor for a negative DC balance
+            # during a load change. All three meters were checked above.
+            demand_w = 0
         active = next((row for row in self.loads if row["id"] == self.running), None)
         own = self._power(active, now) if active else 0
         if own is None:
             return DispatchPlan("missing_measurement")
         sources = [core[CONF_GRID_POWER], core[CONF_BATTERY_POWER], *pv_sources(core)]
+        if house.entity:
+            sources.append(house.entity)
         if active:
             sources.append(active["power"])
         samples = [self.hass.states.get(entity).last_reported for entity in sources]
@@ -335,7 +352,7 @@ class PVDispatch:
         # Compute the household demand without the load that we ourselves
         # turned on. Never count private generation from battery discharge.
         free = max(0, min(pv, own - net - battery))
-        base = max(0, pv + net + battery - own, (self.base or 0) - own)
+        base = max(0, demand_w - own, (self.base or 0) - own)
         minimum = min((row["min_power_w"] for row in rows), default=0)
         charge = (
             self._forecast(cycle, now, soc, pv, base, minimum)

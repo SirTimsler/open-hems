@@ -30,6 +30,7 @@
       }
     },
     "error": {
+      "energy_flow": "Check the home consumption sources in Open HEMS → Configuration → Measurements → Energy flow.",
       "workspace": "Check grid and backup measurements in Open HEMS → Configuration.",
       "morning_reserve": "Assign solar, grid and battery power and state of charge for the morning reserve.",
       "battery_soc": "Active battery rules require a state of charge sensor.",

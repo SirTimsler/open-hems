@@ -18,7 +18,9 @@ from .const import (
     CONF_PV_POWER,
     MAX_SAMPLE_AGE,
 )
+from .energy import HouseMeasurement
 
+HOUSE_SOURCES = {"ac": "inverter_ac", "direct": "house_power"}
 POWER_TO_WATTS = {None: 1.0, "W": 1.0, "kW": 1000.0, "MW": 1_000_000.0}
 ENERGY_TO_KWH = {None: 1.0, "Wh": 0.001, "kWh": 1.0, "MWh": 1000.0}
 PERCENT = {None: 1.0, "%": 1.0}
@@ -86,6 +88,25 @@ def number(
     if maximum is not None and value > maximum:
         return None
     return value
+
+
+def house_measurement(
+    hass: HomeAssistant,
+    workspace: dict,
+    now: datetime,
+    max_age: timedelta = MAX_SAMPLE_AGE,
+) -> HouseMeasurement:
+    """Read the selected source. Inverter DC total is diagnostic only."""
+    flow = workspace.get("energy_flow", {})
+    method = flow.get("method", "dc")
+    key = HOUSE_SOURCES.get(method)
+    if not key:
+        return HouseMeasurement(method)
+    entity = flow.get(key)
+    power = number(reading(hass, entity, now, max_age), POWER_TO_WATTS)
+    if power is not None and flow.get(f"invert_{key}"):
+        power = -power
+    return HouseMeasurement(method, power, entity)
 
 
 def pv_sources(config) -> tuple[str, ...]:

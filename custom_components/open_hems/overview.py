@@ -35,6 +35,7 @@ from .load_management import price_slots
 from .readings import (
     PERCENT,
     POWER_TO_WATTS,
+    house_measurement,
     input_state,
     number,
     pv_sources,
@@ -90,7 +91,7 @@ async def async_show_overview(hass: HomeAssistant, version: str) -> None:
         hass,
         frontend_url_path=_PANEL_PATH,
         webcomponent_name="open-hems-overview",
-        module_url=f"{_MODULE_PATH}?v={version}-forecast-age1",
+        module_url=f"{_MODULE_PATH}?v={version}-energy-flow1",
         sidebar_title="Open HEMS",
         sidebar_icon="mdi:home-lightning-bolt-outline",
         require_admin=True,
@@ -366,6 +367,7 @@ def overview_snapshot(
         )
         return numeric if status in {"ok", "phase_overload"} else None
 
+    house = house_measurement(coordinator.hass, workspace, now)
     sources = pv_sources(config)
     pv, grid, battery, soc = supply.readings(now)
     if len(sources) > 1:
@@ -391,6 +393,9 @@ def overview_snapshot(
             )
     else:
         point("energy", "grid_power", config.get(CONF_GRID_POWER), units=POWER_TO_WATTS)
+        flow = workspace.get("energy_flow", {})
+        for role in ("inverter_ac", "inverter_dc", "house_power"):
+            point("energy", role, flow.get(role), units=POWER_TO_WATTS)
     point(
         "battery_cycle",
         "battery_power",
@@ -801,6 +806,7 @@ def overview_snapshot(
         )
 
     house_load = energy_balance(
+        house=house,
         pv=pv,
         grid=grid,
         battery=battery,
@@ -888,6 +894,7 @@ def overview_snapshot(
             "pv_power": pv,
             "pv_yield_today": data.get("pv_yield_today"),
             "pv_source_count": len(sources),
+            "house_method": None if supply.paused else house.method,
             "house_load": house_load
             if house_load is not None and house_load >= 0
             else None,

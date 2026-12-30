@@ -33,6 +33,7 @@ from .energy_costs import EnergyCosts
 from .formula import FormulaError, compile_formula, evaluate_formula
 from .formula_measurements import FormulaMeasurements
 from .load_controller import LoadController
+from .readings import house_measurement
 from .solar_forecast import SolarForecast, rule_age
 from .solar_yield import SolarYield
 from .vse_tariffs import ZONE
@@ -181,6 +182,7 @@ class OpenHemsCoordinator(
         self.load.log.system(now, self.load, load_data, pv, grid, battery, soc)
 
         balance = energy_balance(
+            house=house_measurement(self.hass, self.load.workspace, now),
             pv=pv,
             grid=grid,
             battery=battery,
