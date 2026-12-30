@@ -822,6 +822,80 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             await button("Erneut laden").click()
             await expect(button("Konfiguration")).to_be_enabled()
 
+    async def test_runtime_efficiency_sources_save_and_reload(self):
+        self.set_measurements(grid=0)
+        self.hass.states.async_set("sensor.ac", 930, {"unit_of_measurement": "W"})
+        self.hass.states.async_set("sensor.dc", 1, {"unit_of_measurement": "kW"})
+        self.hass.states.async_set("sensor.soc", 60, {"unit_of_measurement": "%"})
+        entry = await self.add_open_hems()
+        draft = _snapshot(entry)
+        draft["data"]["battery_soc_entity"] = "sensor.soc"
+        draft["options"]["workspace"] = {
+            "energy_flow": {
+                "method": "ac",
+                "inverter_ac": "sensor.ac",
+                "inverter_dc": "sensor.dc",
+            },
+            "formulas": [
+                {
+                    "id": "cycle",
+                    "name": "DC-Zyklus",
+                    "unit": "%",
+                    "tokens": [{"kind": "entity", "entity": "sensor.cycle"}],
+                }
+            ],
+        }
+        core, options = _validated(entry, draft, [], self.hass)
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        async with self.panel() as (page, button, _):
+            label = page.get_by_label
+            await button("Konfiguration").click()
+            await button("Batterie").click()
+            await label("Kapazität bei 100 % (kWh)").fill("10")
+            battery = label("Batteriewirkungsgrad", exact=True)
+            wr = label("Wechselrichterwirkungsgrad", exact=True)
+            await expect(battery).to_have_value("static")
+            await battery.select_option("cycle")
+            source = label("Messformel Batterie (%)", exact=True)
+            await source.select_option("cycle")
+            await label("Ersatzwert je Richtung (%)").fill("88")
+            await wr.select_option("ac_dc")
+            await label("Ersatzwert DC → AC (%)").fill("92")
+            await label("Bezugsseite der PV-Prognose").select_option("dc")
+            await button("«Batterie» speichern").click()
+            await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            for width in (360, 1280):
+                await page.set_viewport_size({"width": width, "height": 820})
+                await page.reload()
+                await page.get_by_text("Akkurestlaufzeit bis 10 %", exact=True).click()
+                await expect(
+                    page.get_by_text(
+                        "Batterie je Richtung · 88 % · Ersatzwert · Messwert fehlt"
+                    )
+                ).to_be_visible()
+                await expect(
+                    page.get_by_text("Wechselrichter · 93 % · AC/DC")
+                ).to_be_visible()
+                await button("Konfiguration").click()
+                await button("Batterie").click()
+                await expect(battery).to_have_value("cycle")
+                await expect(source).to_have_value("cycle")
+                await expect(wr).to_have_value("ac_dc")
+                await expect(label("Bezugsseite der PV-Prognose")).to_have_value("dc")
+                self.assertTrue(
+                    await source.evaluate(
+                        "el => el.getBoundingClientRect().right <= innerWidth"
+                    )
+                )
+            await battery.select_option("static")
+            await expect(source).to_have_count(0)
+            await button("«Batterie» speichern").click()
+            await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            self.assertNotIn(
+                "battery_efficiency_formula", entry.options["workspace"]["island"]
+            )
+
     async def test_battery_cycle_settings_and_baseload_rule_on_grid(self):
         self.set_measurements()
         entry = await self.add_open_hems()

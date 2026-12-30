@@ -94,10 +94,17 @@ def solar_intervals(
     hourly: dict[datetime, float],
     updated: datetime | None,
     max_age: timedelta = MAX_FORECAST_AGE,
+    *,
+    live_divisor: float = 1,
+    forecast_divisor: float = 1,
 ) -> tuple[list[tuple[float, float]], str]:
     """Build ordered (hours, W) segments. Never move future energy into the night."""
     if not updated or not timedelta() <= now - updated <= max_age:
         hourly = {}
+    # Put live production and the remaining forecast budget on the same DC
+    # side before subtracting the first five minutes from today's energy.
+    if pv is not None:
+        pv /= live_divisor
     local = dt_util.as_local(now)
     result: list[tuple[float, float]] = []
     methods = set()
@@ -111,11 +118,17 @@ def solar_intervals(
         end = datetime.combine(
             day + timedelta(days=1), datetime.min.time(), local.tzinfo
         ).astimezone(UTC)
-        profile = {s: v for s, v in hourly.items() if start < s + _HOUR and s < end}
+        profile = {
+            s: v / forecast_divisor
+            for s, v in hourly.items()
+            if start < s + _HOUR and s < end
+        }
         total = forecast.get(key)
         full_day = not offset and total is None and not profile
         if full_day:
             total = forecast.get("today")
+        if total is not None:
+            total /= forecast_divisor
         edges = {start, end, min(end, max(start, live_end))}
         dawn = dusk = None
         if profile:
@@ -178,6 +191,9 @@ def autonomy(
     soc: float | None,
     cfg: dict,
     intervals: list[tuple[float, float]],
+    *,
+    inverter: float = 1,
+    battery: float | None = None,
 ) -> float | None:
     """Hours to reserve at constant demand. After the horizon assume no further PV."""
     if soc is None or not cfg.get("capacity_kwh") or watts is None or watts <= 0:
@@ -186,7 +202,10 @@ def autonomy(
     minimum = cfg.get("reserve_soc", 10)
     energy = max(0, soc - minimum) * factor
     capacity = (100 - minimum) * factor
-    efficiency = cfg.get("efficiency", 90) / 100
+    efficiency = battery if battery is not None else cfg.get("efficiency", 90) / 100
+    # DC-coupled surplus charges the battery before the inverter. Only the
+    # power supplied to household AC loads crosses the inverter.
+    watts /= inverter
     elapsed = 0.0
     for duration, pv in intervals:
         if energy <= 0:

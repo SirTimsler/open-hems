@@ -355,6 +355,8 @@ Die Messpunkte und Ausgänge des bestehenden Wallbox-Reglers stehen unter **Last
 
 ## Tarif und Wirkungsgrad
 
+Unter **Batterie → Akkurestlaufzeit** kannst du für Batterie und Wechselrichter unabhängig zwischen statischen Werten und Messungen wechseln. Für eine DC-seitig gemessene Batterie wählst du **Dynamisch · Batteriezyklus** und die gespeicherte Zyklusformel. [Wirkungsgrade für die Akkurestlaufzeit](WIRKUNGSGRAD.md#wirkungsgrade-für-die-akkurestlaufzeit) erklärt die Auswahl der Messseiten und die Ersatzwerte.
+
 Ein Wochentarif kann beispielsweise montags von 00:00 bis 06:00, 06:00 bis 21:00 und 21:00 bis 24:00 unterschiedliche Preise haben. Die Intervalle eines Tages dürfen sich nicht überschneiden. Preisregeln werten das aktuelle Intervall aus. Für die Planung des günstigsten zusammenhängenden Fensters braucht der betreffende Tag eine vollständige Abdeckung. Bei einer API zeigt **API prüfen** die Zahl der eingelesenen Intervalle und den Preis für den aktuellen Zeitpunkt. Das JSON-Format beschreibt die [Lastmanagement-Anleitung](LASTMANAGEMENT.md#preisquelle-anbinden).
 
 Unter **Wirkungsgrad** kannst du frei zusammengesetzte Formeln speichern. Die Bausteine lassen sich per Ziehen oder mit den Pfeilen verschieben. Wähle für eine Messung die Dauer, die SOC-Differenz oder die festen SOC-Grenzen und pro Entität die Auswertung. Bei **Batteriezyklus** zählen Laden und Entladen getrennt bis zur eingestellten SOC-Differenz. Die Vorlage verwendet standardmässig 10 Prozentpunkte je Richtung. Im Editor siehst du den Status und das letzte Ergebnis. Die [Anleitung für freie Formeln](WIRKUNGSGRAD.md) erklärt Einheiten, Rechenbeispiele und die Migration ab 0.12.0.

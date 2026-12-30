@@ -30,6 +30,40 @@ In der Systemübersicht siehst du vor dem ersten Ergebnis die beiden Zählerstä
 - Bei gleichbleibender SOC-Anzeige sammelt Open HEMS die gemessene Energie bis zum nächsten SOC-Schritt der jeweiligen Richtung. Bei einem Sprung über mehrere Prozentpunkte teilt es die Energie anteilig auf. Ein SOC-Schritt ohne passende Energie trägt keine Punkte bei.
 - Der Wert ist eine **Schätzung**. Gleich viele SOC-Punkte können aus verschiedenen Ladezuständen, Leistungen und Temperaturen stammen. Für den Vergleich eines bestimmten Ladebereichs wählst du **Fester SOC-Bereich** mit festen Grenzen. Mit **Vollständiger Zyklus bis zurück zum Start-SOC** erfasst du beide Richtungen.
 
+## Wirkungsgrade für die Akkurestlaufzeit
+
+Öffne **Konfiguration → Batterie → Akkurestlaufzeit**. Die Einstellungen gelten für die beiden Schätzungen bei Grundlast und aktueller Last. Die Berechnung sendet keine Gerätebefehle. Regeln, die eine Laufzeit als Bedingung verwenden, können durch eine geänderte Schätzung früher oder später zutreffen.
+
+### Batterie
+
+| Auswahl | Bedeutung |
+| --- | --- |
+| Statisch | Der eingetragene Wert gilt je einmal beim Laden und beim Entladen. Bestehende Installationen behalten ihren bisherigen Wert. |
+| Dynamisch · Batteriezyklus | Wähle die gespeicherte Prozentformel für Entladeenergie geteilt durch Ladeenergie. Open HEMS nimmt gleiche Wirkungsgrade für beide Richtungen an und berechnet die Quadratwurzel des Zykluswirkungsgrads. 81 % für den Zyklus ergeben 90 % je Richtung. |
+| Dynamisch · je Richtung | Die gewählte Formel liefert bereits den Wirkungsgrad einer Richtung in Prozent. Open HEMS verwendet diesen Wert für beide Richtungen. |
+
+Bei DC-seitiger Batteriemessung fehlen die Wandlungsverluste des Wechselrichters im Zykluswert. Dafür kannst du den Wechselrichter separat berücksichtigen. Verwende bei einer Messung, die bereits den gesamten Weg bis AC umfasst, 100 % für den zusätzlichen Wechselrichterfaktor. Sinkende Wirkungsgrade können die Schätzung verkürzen. Ein Kapazitätsverlust durch Alterung lässt sich daraus allein nicht bestimmen. Die Kapazität bei 100 % bleibt eine eigene Eingabe.
+
+### Wechselrichter
+
+- **Statisch** verwendet den eingetragenen Wirkungsgrad für DC → AC. Die Voreinstellung 100 % fügt keine weiteren Verluste hinzu.
+- **Dynamisch · AC / DC gesamt** verwendet die momentane AC-Abgabe geteilt durch die DC-Gesamtleistung desselben Wechselrichters. Ordne beide unter **Messungen → Energiefluss** zu. Die DC-Gesamtleistung muss den tatsächlichen Eingang der Wandlung einschliesslich der Batterieflüsse abbilden. Die PV-Eingänge bleiben separat. Die Messung setzt mindestens 100 W positiven DC-Eingang und positive AC-Abgabe voraus. Beide Werte müssen höchstens zwei Minuten alt sein und dürfen höchstens fünf Sekunden auseinanderliegen. Der aktuelle Quotient ist eine Schätzung für die weitere Last.
+- **Dynamisch · Messformel** verwendet eine separate Prozentformel, beispielsweise das Verhältnis der über denselben Zeitraum gemessenen AC- und DC-Energie.
+
+Für die Bilanz **PV + Batterie + Netz** sind Wandlungsverluste bei DC-Messung bereits im ermittelten Verbrauch enthalten. Open HEMS lässt den zusätzlichen Wechselrichterfaktor bei dieser Methode im Netzbetrieb aus. Bei **Wechselrichter AC + Netz**, **Direkte Hausmessung** und im aktiven Inselbetrieb verwendet die Schätzung den gewählten Faktor.
+
+### Messseiten und Ersatzwerte
+
+Unter **Messseiten und Umwandlungsverluste** wählst du getrennt, ob die Live-PV-Leistung und die Prognose DC- oder AC-Werte liefern. Voreingestellt sind DC für die PV-Eingänge und AC für die Prognose. Prüfe die Bezugsseite deines Prognoseanbieters. Die Schätzung für einen DC-gekoppelten Speicher rechnet die AC-Hauslast und AC-Erzeugungswerte durch Division durch den Wechselrichterwirkungsgrad auf die DC-Seite um. Die PV-Nachladegrenze gilt dort vor den Ladeverlusten des Akkus.
+
+Beispiel mit 800 W Hausverbrauch, 80 % Wechselrichterwirkungsgrad und 90 % Batteriewirkungsgrad je Richtung
+
+- Der Wechselrichter benötigt 1’000 W DC für das Haus.
+- Bei 1’500 W PV auf der DC-Seite und mindestens 500 W erlaubter Nachladung fliessen in einer Stunde 450 Wh zusätzlich in den Speicher.
+- Ohne PV reicht 1 kWh gespeicherte Energie oberhalb der Reserve für 54 Minuten.
+
+Dynamische Formeln benötigen die Einheit **%** und mindestens einen Messwert. Open HEMS rechnet vor der Anzeigerundung. Für Live-Formeln gelten zwei Minuten, für abgeschlossene Messfenster 30 Tage ab der letzten gültigen Messung. Werte ausserhalb von 1 bis 100 %, fehlende oder zu alte Ergebnisse führen zum jeweiligen statischen Ersatzwert. Die Übersicht unter **Leistung jetzt → Akkurestlaufzeit** und die Attribute beider Laufzeitsensoren zeigen, welcher Wert verwendet wurde. Wechsle vor dem Löschen einer verwendeten Formel auf eine andere Quelle oder auf **Statisch**. Beim Verwerfen der Quelle im portablen Import wird der betroffene Modus auf statisch gesetzt.
+
 ## Eigene Formel erstellen
 
 Gib der Formel einen Namen und wähle bei Bedarf eine Gerätegruppe. Die **Messart** gilt für alle Entitäten einer Formel.

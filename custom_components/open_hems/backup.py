@@ -295,6 +295,18 @@ def _omit_dependencies(configuration: dict) -> list[dict]:
         del workspace["energy_flow"]
         omit("energy_flow")
 
+    runtime = workspace.get("island", {})
+    retained = {row["id"] for row in workspace.get("formulas", [])}
+    for part in ("battery", "inverter"):
+        key = f"{part}_efficiency_formula"
+        mode = f"{part}_efficiency_mode"
+        if (key in runtime and runtime[key] not in retained) or (
+            runtime.get(mode) == "ac_dc" and not workspace.get("energy_flow")
+        ):
+            runtime.pop(key, None)
+            runtime[mode] = "static"
+            omit(mode)
+
     costs = workspace.get("energy_costs", {})
     if (
         costs.get("enabled")
