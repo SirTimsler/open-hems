@@ -190,7 +190,7 @@ async def async_setup_entry(
                 device_class=SensorDeviceClass.DURATION,
                 native_unit_of_measurement=UnitOfTime.HOURS,
             )
-            for k in ("runtime_base", "runtime_now")
+            for k in ("runtime_base", "runtime_now", "runtime_profile")
         )
     if load.phases:
         descriptions.extend(_GRID_SENSORS)
@@ -255,11 +255,18 @@ class OpenHemsSensor(CoordinatorEntity[OpenHemsCoordinator], SensorEntity):
                 "provisional": self.coordinator.baseload.peak is not None
                 or self.coordinator.data.get("house_load") is None
             }
-        if key in ("runtime_base", "runtime_now"):
-            return {
+        if key in ("runtime_base", "runtime_now", "runtime_profile"):
+            attributes = {
                 "pv_source": self.coordinator.pv_method,
                 "runtime_efficiency": self.coordinator.runtime_efficiency,
             }
+            if key == "runtime_profile":
+                result = self.coordinator.profile_runtime
+                attributes.update(
+                    learned_blocks=result.learned,
+                    used_baseload=result.used_baseload,
+                )
+            return attributes
         if self.entity_description.key == "forecast_tomorrow":
             forecast = self.coordinator.forecast
             return {

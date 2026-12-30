@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections import deque
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta, tzinfo
 from itertools import pairwise
-from math import cos, isfinite, pi
+from math import cos, inf, isfinite, pi
 from statistics import median
 
 from homeassistant.core import HomeAssistant
@@ -13,6 +14,7 @@ from homeassistant.helpers.sun import get_astral_event_date
 from homeassistant.util import dt as dt_util
 
 from .const import MAX_FORECAST_AGE
+from .load_profile import BLOCKS, DAYS, Week
 
 _HOUR = timedelta(hours=1)
 
@@ -186,6 +188,45 @@ def solar_intervals(
     return result, method
 
 
+class _Runtime:
+    """Integrate one constant AC demand and DC generation segment at a time."""
+
+    def __init__(
+        self, soc: float, cfg: dict, inverter: float, battery: float | None
+    ) -> None:
+        factor = cfg["capacity_kwh"] * 10
+        minimum = cfg.get("reserve_soc", 10)
+        self.energy = max(0, soc - minimum) * factor
+        self.capacity = (100 - minimum) * factor
+        self.efficiency = (
+            battery if battery is not None else cfg.get("efficiency", 90) / 100
+        )
+        self.inverter = inverter
+        self.charge_w = cfg.get("charge_w", 0)
+        self.elapsed = 0.0
+
+    def advance(self, duration: float, watts: float, pv: float) -> bool:
+        """Stop at the first reserve crossing, even if PV would return later."""
+        if self.energy <= 0:
+            return True
+        # DC surplus can charge the battery without crossing the inverter.
+        deficit = watts / self.inverter - pv
+        if deficit > 0:
+            hours = self.energy * self.efficiency / deficit
+            # Ignore nanosecond rounding at a boundary before the next PV segment.
+            if hours <= duration + 1e-12:
+                self.elapsed += min(hours, duration)
+                return True
+            self.energy -= duration * deficit / self.efficiency
+        elif self.charge_w > 0:
+            self.energy = min(
+                self.capacity,
+                self.energy + min(-deficit, self.charge_w) * self.efficiency * duration,
+            )
+        self.elapsed += duration
+        return False
+
+
 def autonomy(
     watts: float | None,
     soc: float | None,
@@ -198,28 +239,75 @@ def autonomy(
     """Hours to reserve at constant demand. After the horizon assume no further PV."""
     if soc is None or not cfg.get("capacity_kwh") or watts is None or watts <= 0:
         return None
-    factor = cfg["capacity_kwh"] * 10
-    minimum = cfg.get("reserve_soc", 10)
-    energy = max(0, soc - minimum) * factor
-    capacity = (100 - minimum) * factor
-    efficiency = battery if battery is not None else cfg.get("efficiency", 90) / 100
-    # DC-coupled surplus charges the battery before the inverter. Only the
-    # power supplied to household AC loads crosses the inverter.
-    watts /= inverter
-    elapsed = 0.0
+    runtime = _Runtime(soc, cfg, inverter, battery)
     for duration, pv in intervals:
-        if energy <= 0:
-            return elapsed
-        deficit = watts - pv
-        if deficit > 0:
-            hours = energy * efficiency / deficit
-            if hours <= duration:
-                return elapsed + hours
-            energy -= duration * deficit / efficiency
-        elif cfg.get("charge_w", 0) > 0:
-            energy = min(
-                capacity,
-                energy + min(-deficit, cfg["charge_w"]) * efficiency * duration,
+        if runtime.advance(duration, watts, pv):
+            return runtime.elapsed
+    runtime.advance(inf, watts, 0)
+    return runtime.elapsed
+
+
+@dataclass(frozen=True)
+class ProfileRuntime:
+    """Only publish hours when the profile yields a finite time to reserve."""
+
+    hours: float | None = None
+    status: str = "unavailable"
+    learned: int = 0
+    used_baseload: bool = False
+
+
+def profile_autonomy(
+    now: datetime,
+    zone: tzinfo,
+    week: Week,
+    base: float,
+    soc: float,
+    cfg: dict,
+    intervals: list[tuple[float, float]],
+    *,
+    inverter: float = 1,
+    battery: float | None = None,
+) -> ProfileRuntime:
+    """Intersect solar intervals with local load blocks, measuring elapsed time in UTC."""
+    blocks = [week.mean(i).watts for i in range(BLOCKS)]
+    learned = sum(w is not None for w in blocks)
+    if not learned:
+        return ProfileRuntime(status="learning")
+    runtime = _Runtime(soc, cfg, inverter, battery)
+    if runtime.energy <= 0:
+        return ProfileRuntime(0, "profile", learned)
+    cursor = now.astimezone(UTC)
+    # A zero-load profile may never reach reserve. Bound the simulation and
+    # never turn that lower bound into a numeric rule input.
+    horizon = timedelta(days=DAYS)
+    end = cursor + horizon
+    used_profile = used_baseload = False
+    for duration, pv in [*intervals, (horizon / _HOUR, 0.0)]:
+        stop = min(end, cursor + timedelta(hours=duration))
+        while cursor < stop:
+            local = cursor.astimezone(zone)
+            index = local.hour // 2
+            boundary = (
+                local.replace(hour=index * 2, minute=0, second=0, microsecond=0, fold=0)
+                + 2 * _HOUR
             )
-        elapsed += duration
-    return elapsed + energy * efficiency / watts
+            until = min(stop, boundary.astimezone(UTC))
+            if until <= cursor:
+                return ProfileRuntime(learned=learned)
+            watts = blocks[index]
+            if watts is None:
+                watts = base
+                used_baseload = True
+            else:
+                used_profile = True
+            if runtime.advance((until - cursor) / _HOUR, watts, pv):
+                if not used_profile:
+                    return ProfileRuntime(status="learning", learned=learned)
+                return ProfileRuntime(
+                    runtime.elapsed, "profile", learned, used_baseload
+                )
+            cursor = until
+        if cursor >= end:
+            break
+    return ProfileRuntime(None, "beyond", learned, used_baseload)

@@ -1332,8 +1332,8 @@ export class OpenHemsSettings extends HTMLElement {
   profileSettings() {
     const t = (de, en) => this.german ? de : en;
     const group = this.advanced(t("7-Tage-Verbrauchsprofil", "7-day consumption profile"),
-      el("p", t("Open HEMS erfasst den Hausverbrauch im Netzbetrieb automatisch. Hier kannst du einzelne Verbraucher wie die Wallbox nur für das Profil abziehen.",
-        "Open HEMS automatically records grid-connected home consumption. Subtract individual loads such as an EV charger from the profile only.")),
+      el("p", t("Open HEMS erfasst den Hausverbrauch im Netzbetrieb automatisch. Abzüge wie die Wallbox gelten für das Profil und die daraus berechnete Restlaufzeit.",
+        "Open HEMS automatically records grid-connected home consumption. Subtracting loads such as an EV charger affects the profile and its runtime estimate.")),
       el("p", t("Wähle je Verbraucher eine positive Leistung in W oder kW. Vermeide überlappende Messungen. Bei fehlenden Werten pausiert die Erfassung. Eine andere Hausmessung oder Auswahl startet das Profil neu.",
         "Select positive power in W or kW for each load. Avoid overlapping meters. Missing readings pause recording. Changing the home meter or exclusions restarts the profile.")),
       this.entityList(this.work, "profile_exclusions", {
@@ -1949,8 +1949,8 @@ export class OpenHemsSettings extends HTMLElement {
     // Keep existing conditions and portable backups in the same entity format.
     const estimates = this.config.rule_estimate_entities || {};
     const names = this.german
-      ? {base_load: "Grundlast", runtime_base: "Restlaufzeit bei Grundlast", runtime_now: "Restlaufzeit bei aktueller Last"}
-      : {base_load: "Baseload", runtime_base: "Runtime at baseload", runtime_now: "Runtime at current load"};
+      ? {base_load: "Grundlast", runtime_base: "Restlaufzeit bei Grundlast", runtime_now: "Restlaufzeit bei aktueller Last", runtime_profile: "Restlaufzeit nach 7-Tage-Profil"}
+      : {base_load: "Baseload", runtime_base: "Runtime at baseload", runtime_now: "Runtime at current load", runtime_profile: "Runtime by 7-day profile"};
     const shortcuts = Object.keys(estimates).map(key => [key, names[key]]);
     if (rule.morning_start !== undefined || ["morning_kwh", "morning_peak_kw"].includes(source)) {
       shortcuts.push(

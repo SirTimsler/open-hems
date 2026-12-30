@@ -64,13 +64,21 @@ Open HEMS lernt bei gültiger Hausmessung automatisch ab der Installation dieser
 
 Eine Stunde mit 600 W und eine halbe Stunde mit 300 W im gleichen Zeitblock ergeben 500 W. Für die Gewichtung zählt die tatsächliche Messdauer. Das gilt auch bei den Zeitumstellungen. Zwischen zwei gültigen Aktualisierungen rechnet Open HEMS mit der zuletzt gemessenen Leistung. Unterbrechungen über 15 Sekunden, ungültige Messwerte und Neustarts werden nicht überbrückt. Im erkannten Inselbetrieb und während der Umschaltprüfung pausiert die Erfassung. Bei ausgeschalteter Inselerkennung geht Open HEMS von Netzbetrieb aus.
 
+**Restlaufzeit nach 7-Tage-Profil**
+
+Im Netzbetrieb zeigt die **Akkurestlaufzeit** an, wie lange der Akku beim üblichen Verbrauch der jeweiligen Tageszeit reichen würde. Um 17.30 Uhr zählt noch eine halbe Stunde des Blocks von 16 bis 18 Uhr. Danach gilt das Mittel von 18 bis 20 Uhr. Bei 500 W im ersten und 1000 W im zweiten Block reichen 1,25 kWh ohne weitere PV und Verluste bis 19 Uhr. An Tagen mit Zeitumstellung zählt die tatsächliche Dauer.
+
+Die Anzeige **teils Grundlast** bedeutet, dass Open HEMS für mindestens einen noch offenen Block die aktuelle 15-Minuten-Grundlast einsetzt. Gemessene 0 W bleiben erhalten. Wenn bis zur Reserve kein erlernter Block zum Einsatz kommt, zeigt die Karte **Lernt noch**. Die Zahl der erfassten Blöcke bezieht sich auf das gesamte Tagesprofil.
+
+Nach 168 Stunden endet die Berechnung. Ist die Reserve dann noch nicht erreicht, zeigt die Karte **≥ 7 Tage**. In diesem Fall, während der Lernphase ohne nutzbaren Block sowie im erkannten Inselbetrieb und während der Umschaltung bleibt der Sensor **Restlaufzeit nach 7-Tage-Profil** für Regeln nicht verfügbar.
+
 **Verbraucher aus dem Profil herausrechnen**
 
 1. Öffne **Konfiguration → Messungen → 7-Tage-Verbrauchsprofil**.
 2. Wähle **Verbraucher abziehen** und ordne die momentane Leistung des Geräts in W oder kW zu. Ein Beispiel ist die Wallbox. Der Sensor muss beim Laden positive Werte und bei Stillstand 0 W melden.
 3. Wähle jeden Verbraucher einmal. Verwende getrennte Messungen ohne Überschneidung, etwa für Wallbox und Boiler. Speichere **Messungen**.
 
-Wenn ein Abzug fehlt, veraltet oder negativ ist oder die Summe der Abzüge die Hausleistung übersteigt, bleibt das Intervall offen. Bereits erfasste Mittelwerte bleiben sichtbar. Die Abzüge gelten ausschliesslich für das Profil. Die aktuelle Hausleistung, die Energiekosten und die bisherige 15-Minuten-Grundlast für Regeln und Akkurestlaufzeit bleiben unverändert. Ohne Abzüge enthält das Profil auch die Verbrauchsspitzen.
+Wenn ein Abzug fehlt, veraltet oder negativ ist oder die Summe der Abzüge die Hausleistung übersteigt, bleibt das Intervall offen. Bereits erfasste Mittelwerte bleiben sichtbar. Die Abzüge gelten für das Profil und die darauf beruhende Restlaufzeit. Bei ungültigen Abzügen pausiert die Profilschätzung. Die aktuelle Hausleistung, die Energiekosten und die bisherige 15-Minuten-Grundlast für Regeln und Akkurestlaufzeit bleiben unverändert. Ohne Abzüge enthält das Profil auch die Verbrauchsspitzen.
 
 Open HEMS speichert höchstens 84 Zeitblöcke mit Leistungsintegral und Messdauer lokal in Home Assistant. Der Zwischenstand wird bei laufender Erfassung etwa alle 15 Minuten und beim regulären Entladen gesichert. Bei einem abrupten Stromausfall können die jüngsten Minuten fehlen. Ein Wechsel der relevanten Messquellen, ihrer Vorzeichen, der abgezogenen Verbraucher oder der Zeitzone startet das Profil neu. Die Konfigurationssicherung enthält die Zuordnungen der Verbraucher. Die Messhistorie bleibt bei der jeweiligen Installation.
 
@@ -177,7 +185,7 @@ Die **Fronius Netzladefreigabe** bleibt unter **Batterie → Fronius-Anbindung**
 
 Die **Systemübersicht → Leistung jetzt** zeigt die Grundlast auch im Netzbetrieb. Dazu braucht es aktuelle Messwerte für die [gewählte Hausverbrauchsmethode](#hausverbrauch-im-netzbetrieb). Die Grundlast wird bereits ohne Kapazitätsangabe oder Inselerkennung berechnet. Bei fehlenden Messungen ist die Bedingung nicht auswertbar.
 
-Mit **Batterie → Akkurestlaufzeit** kannst du zusätzlich die Schätzungen bei Grundlast und aktueller Last für Regeln nutzen. Trage die Kapazität und die Reserve für die Berechnung ein. Ordne unter **Messungen** den Ladezustand zu. Die Schätzung rechnet mit PV und Batterie ohne weiteren Netzbezug. Sie verändert die Batteriegrenzen nicht. Siehe [Grundlast und Restlaufzeit](INSELBETRIEB.md#grundlast-und-restlaufzeit).
+Mit **Batterie → Akkurestlaufzeit** kannst du zusätzlich die Schätzungen bei Grundlast, bei aktueller Last und nach 7-Tage-Profil für Regeln nutzen. Wähle unter **Bedingung → Quelle** die gewünschte Restlaufzeit in Stunden. Bestehende Regeln behalten ihre Quelle. Trage die Kapazität und die Reserve für die Berechnung ein. Ordne unter **Messungen** den Ladezustand zu. Die Schätzung rechnet mit PV und Batterie ohne weiteren Netzbezug. Sie verändert die Batteriegrenzen nicht. Siehe [Grundlast und Restlaufzeit](INSELBETRIEB.md#grundlast-und-restlaufzeit).
 
 ### Bedingungen aufbauen
 

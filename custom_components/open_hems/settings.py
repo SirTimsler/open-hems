@@ -207,7 +207,7 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
         # renamed sensors. Conditions keep the standard entity format.
         "rule_estimate_entities": {
             key: entity_id
-            for key in ("base_load", "runtime_base", "runtime_now")
+            for key in ("base_load", "runtime_base", "runtime_now", "runtime_profile")
             if hass
             and (
                 entity_id := er.async_get(hass).async_get_entity_id(
