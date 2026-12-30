@@ -126,6 +126,7 @@
     "sensor": {
       "load_profile": {"name": "7-day consumption profile current block"},
       "base_load": {"name": "House baseload"},
+      "runtime_profile": {"name": "Runtime by 7-day profile", "state_attributes": {"runtime_efficiency": {"name": "Applied efficiencies"}, "learned_blocks": {"name": "Learned time blocks"}, "used_baseload": {"name": "Baseload fallback used"}}},
       "runtime_base": {"name": "Baseload autonomy", "state_attributes": {"runtime_efficiency": {"name": "Applied efficiencies"}}},
       "runtime_now": {"name": "Current load autonomy", "state_attributes": {"runtime_efficiency": {"name": "Applied efficiencies"}}},
       "supply_mode": {"name": "Supply mode", "state": {"grid": "Grid", "island": "Island", "uncertain": "Uncertain", "confirming": "Checking island", "returning": "Checking grid"}},

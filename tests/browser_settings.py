@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from homeassistant.components import frontend
 from playwright.async_api import async_playwright, expect
 
+from custom_components.open_hems.load_profile import Block
 from custom_components.open_hems.overview import websocket_overview
 from custom_components.open_hems.settings import (
     _snapshot,
@@ -822,6 +823,49 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             await button("Erneut laden").click()
             await expect(button("Konfiguration")).to_be_enabled()
 
+    async def test_profile_runtime_card(self):
+        self.set_measurements(grid=-0.4)
+        for name in ("test_pv", "test_battery"):
+            self.hass.states.async_set(
+                "sensor." + name, 0, {"unit_of_measurement": "W"}
+            )
+        self.hass.states.async_set("sensor.soc", 50, {"unit_of_measurement": "%"})
+        entry = await self.add_open_hems()
+        draft = _snapshot(entry)
+        draft["data"]["battery_soc_entity"] = "sensor.soc"
+        draft["options"]["workspace"] = {
+            "island": {"capacity_kwh": 10, "reserve_soc": 10, "efficiency": 100}
+        }
+        core, options = _validated(entry, draft, [], self.hass)
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        coordinator = self.hass.data["open_hems"][entry.entry_id]
+        profile = coordinator.profile
+        yesterday = datetime.now(profile.zone).date() - timedelta(days=1)
+        profile.week.days[yesterday] = [Block(500 * 300, 300) for _ in range(12)]
+        await coordinator.async_refresh()
+        async with self.panel() as (page, button, _):
+            for width in (360, 1280):
+                await page.set_viewport_size({"width": width, "height": 820})
+                await page.reload()
+                await expect(
+                    page.get_by_text("7-Tage-Profil · 8 h 00 min")
+                ).to_be_visible()
+                await page.get_by_text("Akkurestlaufzeit bis 10 %").click()
+                cards = page.locator(".duration-grid .metric")
+                await expect(cards).to_have_count(3)
+                await expect(cards.first).to_contain_text("12/12 Blöcke")
+                self.assertTrue(
+                    await cards.evaluate_all(
+                        "nodes => nodes.every(el => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth)"
+                    )
+                )
+                await button("Info zu 7-Tage-Profil").click()
+                await expect(page.get_by_role("dialog")).to_contain_text(
+                    "fünf gemessene Minuten"
+                )
+                await page.keyboard.press("Escape")
+
     async def test_runtime_efficiency_sources_save_and_reload(self):
         self.set_measurements(grid=0)
         self.hass.states.async_set("sensor.ac", 930, {"unit_of_measurement": "W"})
@@ -1006,6 +1050,8 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             await expect(label("Quelle", exact=True)).to_have_value("base_load")
             await label("Quelle", exact=True).select_option("runtime_base")
             await expect(label("Quelle", exact=True)).to_have_value("runtime_base")
+            await label("Quelle", exact=True).select_option("runtime_profile")
+            await expect(label("Quelle", exact=True)).to_have_value("runtime_profile")
 
     async def test_tab_drafts_and_profile_validation(self):
         self.set_measurements()

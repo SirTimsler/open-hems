@@ -1,9 +1,10 @@
 const de = {
   island_approved:"Inselfreigabe aktiv", island_measurement:"Inselmessung oder Grenze fehlt", island_paused:"Inselbetrieb · Freigabe gesperrt",
-  overview: "Systemübersicht", runtimeBase: "Grundlast", runtimeNow: "Aktuelle Last",
+  overview: "Systemübersicht", runtimeProfile: "7-Tage-Profil", runtimeBase: "Grundlast", runtimeNow: "Aktuelle Last",
   health: "Systemstatus", infoLabel: "Info zu", infoClose: "Schliessen",
   help: {
     baseLoad: "Zeitgewichteter Hausverbrauch der letzten bis zu 15 Minuten ohne kurze Lastspitzen. Während einer Spitze bleibt der Wert vorläufig. Unter «Regeln» kannst du die Grundlast als Quelle auswählen.",
+    runtimeProfile: "Im Netzbetrieb rechnet Open HEMS bis zur Reserve mit dem jeweiligen Zweistundenmittel aus den letzten sieben Kalendertagen und der erwarteten PV-Erzeugung. Pro Block genügen fünf gemessene Minuten. Für fehlende Blöcke gilt die aktuelle Grundlast. Ohne nutzbaren Profilwert bis zur Reserve bleibt die Schätzung offen. Nach sieben Tagen endet die Berechnung.",
     runtimeBase: "Die geschätzte Akkurestlaufzeit basiert auf der berechneten Grundlast des Hauses. Open HEMS berücksichtigt die aktuelle PV-Leistung und die erwartete PV-Erzeugung bis zum Ende der verfügbaren Prognose. Kurzzeitige Verbrauchsspitzen werden aus der Grundlast herausgerechnet.",
     runtimeNow: "So lange reicht der Akku bis zur Reserve, wenn der momentane Hausverbrauch gleich bleibt. Die Schätzung berücksichtigt die aktuelle PV-Leistung und die erwartete PV-Erzeugung.",
     health: "Hier siehst du fehlende oder veraltete Messwerte, Probleme bei der Steuerung und weitere Auffälligkeiten. Über «Details anzeigen» gelangst du zum betroffenen Punkt.",
@@ -209,10 +210,11 @@ const de = {
 
 const en = {
   island_approved:"Approved for island operation", island_measurement:"Island readings or limits missing", island_paused:"Island mode · blocked",
-  overview: "System overview", runtimeBase: "Baseload", runtimeNow: "Current load",
+  overview: "System overview", runtimeProfile: "7-day profile", runtimeBase: "Baseload", runtimeNow: "Current load",
   health: "System status", infoLabel: "Info about", infoClose: "Close",
   help: {
     baseLoad: "Time-weighted household consumption over the last 15 minutes or less, excluding short peaks. The value is provisional during a peak. Choose Baseload as a source in Rules.",
+    runtimeProfile: "On grid, Open HEMS combines each two-hour average over the last seven calendar days with expected solar generation until reserve. Each block needs five measured minutes. Missing blocks use current baseload. No estimate is shown if no learned block applies before reserve. The calculation stops after seven days.",
     runtimeBase: "Estimated battery runtime is based on the calculated household baseload. It includes current solar power and expected generation through the available forecast. Short consumption peaks are excluded from the baseload.",
     runtimeNow: "Estimated time until the battery reaches its reserve if current household consumption stays constant. Includes current solar power and expected solar generation.",
     health: "Shows missing or stale measurements, control problems and other issues. Choose Show details to jump to the affected point.",
@@ -486,6 +488,12 @@ template.innerHTML = `
     .supply-card h3 { margin:4px 0 0; font-size:1.1em; }
     .supply-head, .decision { display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:space-between; }
     .duration-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+    @media (min-width:700px) {
+      .duration-grid:has(> :nth-child(3)) { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    }
+    @media (max-width:699px) {
+      .duration-grid > :first-child:nth-last-child(3) { grid-column:1 / -1; }
+    }
     .group > .duration-grid { margin: 8px 12px; }
     .load-profile { padding: 0 12px 12px; font-variant-numeric: tabular-nums; }
     .load-profile p { margin: 6px 0; }
@@ -1208,8 +1216,8 @@ class OpenHemsOverview extends HTMLElement {
     const card = this.groupDisclosure(JSON.stringify([entry, "profile"]),
       t("7-Tage-Verbrauchsprofil", "7-day consumption profile"), detail);
     const body = element("div", null, "load-profile");
-    body.append(element("p", t("Heute und sechs Vortage im Netzbetrieb. Jeder Mittelwert erscheint ab fünf gemessenen Minuten. Die Grundlast für Regeln und Laufzeit bleibt unverändert.",
-      "Today and the previous six days on grid. Each average appears after five measured minutes. Baseload for rules and runtime stays unchanged.")));
+    body.append(element("p", t("Heute und sechs Vortage im Netzbetrieb. Jeder Mittelwert erscheint ab fünf gemessenen Minuten. Diese Mittelwerte bestimmen die Restlaufzeit nach Profil.",
+      "Today and the previous six days on grid. Each average appears after five measured minutes. These averages determine the profile runtime estimate.")));
     if (exclusions) body.append(element("p", t("Abgezogene Verbraucher", "Subtracted loads") + " · " + exclusions));
     const reason = {
       paused: t("Erfassung bis zum bestätigten Netzbetrieb pausiert.", "Recording paused until grid operation is confirmed."),

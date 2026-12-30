@@ -10,7 +10,12 @@ from homeassistant.util import dt as dt_util
 
 from custom_components.open_hems.backup import portable_configuration, resolve_portable
 from custom_components.open_hems.const import DOMAIN
-from custom_components.open_hems.load_profile import LoadProfile, Week, profile_store
+from custom_components.open_hems.load_profile import (
+    Block,
+    LoadProfile,
+    Week,
+    profile_store,
+)
 from custom_components.open_hems.overview import overview_snapshot
 from custom_components.open_hems.settings import _snapshot, _validated
 from tests.test_open_hems import HomeAssistantTestCase
@@ -116,6 +121,42 @@ class WeekTest(unittest.TestCase):
 
 
 class ProfileIntegrationTest(HomeAssistantTestCase):
+    async def test_runtime_sensor_uses_saved_profile_and_rejects_invalid_exclusion(self):
+        self.set_measurements(grid=-0.4)
+        states = self.hass.states
+        for name in ("test_pv", "test_battery", "ev"):
+            states.async_set("sensor." + name, 0, {"unit_of_measurement": "W"})
+        states.async_set("sensor.soc", 50, {"unit_of_measurement": "%"})
+        entry = await self.add_open_hems()
+        draft = _snapshot(entry)
+        draft["data"]["battery_soc_entity"] = "sensor.soc"
+        draft["options"]["workspace"] = {
+            "island": {"capacity_kwh": 10, "reserve_soc": 10, "efficiency": 100},
+            "profile_exclusions": ["sensor.ev"],
+        }
+        core, options = _validated(entry, draft, [], self.hass)
+        entries = self.hass.config_entries
+        entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await entries.async_reload(entry.entry_id))
+        profile = self.hass.data[DOMAIN][entry.entry_id].profile
+        yesterday = dt_util.now().date() - timedelta(days=1)
+        profile.week.days[yesterday] = [Block(500 * 300, 300) for _ in range(12)]
+        self.assertTrue(await entries.async_reload(entry.entry_id))
+        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        entity = _snapshot(entry, self.hass)["rule_estimate_entities"]["runtime_profile"]
+        self.assertAlmostEqual(float(states.get(entity).state), 8)
+        self.assertEqual(states.get(entity).attributes["learned_blocks"], 12)
+        self.assertFalse(states.get(entity).attributes["used_baseload"])
+        view = overview_snapshot(coordinator, dt_util.utcnow())["supply"]
+        self.assertAlmostEqual(view["runtime_profile"], 8)
+        self.assertAlmostEqual(view["runtime_base"], 10)
+        self.assertAlmostEqual(view["runtime_now"], 10)
+        states.async_set("sensor.ev", "unavailable")
+        await coordinator.async_refresh()
+        self.assertEqual(states.get(entity).state, "unavailable")
+        self.assertIsNone(coordinator.data["runtime_profile"])
+        self.assertAlmostEqual(coordinator.data["runtime_base"], 10)
+
     async def test_missing_exclusions_and_island_are_not_learned(self):
         now = dt_util.utcnow()
         profile = LoadProfile(

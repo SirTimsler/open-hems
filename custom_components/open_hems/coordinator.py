@@ -12,7 +12,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
-from .autonomy import BaseLoad, autonomy, solar_intervals
+from .autonomy import (
+    BaseLoad,
+    ProfileRuntime,
+    autonomy,
+    profile_autonomy,
+    solar_intervals,
+)
 from .const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SIGN,
@@ -62,6 +68,7 @@ class OpenHemsCoordinator(
         self.baseload = BaseLoad(self.load.supply.cfg)
         self.profile = LoadProfile(hass, entry.entry_id, entry.data, self.load.workspace)
         self.runtime_efficiency: dict = {}
+        self.profile_runtime = ProfileRuntime()
         self.runtime_config = dict(self.load.supply.cfg)
         dispatch = self.load.workspace.get("battery_cycle", {})
         if dispatch.get("capacity_kwh"):
@@ -264,6 +271,7 @@ class OpenHemsCoordinator(
         dispatch.base = base
         dispatch.base_updated = now if base is not None else None
         runtime = runtime_now = None
+        self.profile_runtime = ProfileRuntime()
         efficiency = resolve_efficiency(
             self.hass,
             now,
@@ -314,11 +322,24 @@ class OpenHemsCoordinator(
                 inverter=inverter,
                 battery=efficiency.battery.factor,
             )
+            if self.profile.status == "recording":
+                self.profile_runtime = profile_autonomy(
+                    now,
+                    self.profile.zone,
+                    self.profile.week,
+                    base,
+                    soc,
+                    self.runtime_config,
+                    intervals,
+                    inverter=inverter,
+                    battery=efficiency.battery.factor,
+                )
         return {
             **balance,
             "base_load": base,
             "load_profile": profile_w,
             "supply_mode": supply.state,
+            "runtime_profile": self.profile_runtime.hours,
             "runtime_base": runtime,
             "runtime_now": runtime_now,
             **load_data,

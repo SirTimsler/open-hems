@@ -31,6 +31,7 @@ from custom_components.open_hems.battery_cycle import CycleState, pv_surplus
 from custom_components.open_hems.const import DOMAIN, EVENT_ADVISORY
 from custom_components.open_hems.energy import SustainedCondition, energy_balance
 from custom_components.open_hems.load_management import WALLBOX_RULE_TARGET
+from custom_components.open_hems.load_profile import Block
 from custom_components.open_hems.managed_loads import asymmetric_targets
 from custom_components.open_hems.overview import (
     overview_snapshot,
@@ -900,7 +901,10 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         self.assertFalse(coordinator.load.supply.enabled)
         entities = _snapshot(entry, self.hass)["rule_estimate_entities"]
         self.assertEqual(entities["base_load"], "sensor.home_base")
-        self.assertEqual(set(entities), {"base_load", "runtime_base", "runtime_now"})
+        self.assertEqual(
+            set(entities), {"base_load", "runtime_base", "runtime_now", "runtime_profile"}
+        )
+        self.assertEqual(states.get(entities["runtime_profile"]).state, "unavailable")
         for key, value in (
             ("base_load", 400),
             ("runtime_base", 10),
@@ -3997,6 +4001,12 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         c = coordinator.load
         start = dt_util.utcnow()
 
+        # An established grid profile must not drive the island estimate.
+        yesterday = dt_util.as_local(start).date() - timedelta(days=1)
+        coordinator.profile.week.days[yesterday] = [
+            Block(750 * 300, 300) for _ in range(12)
+        ]
+
         async def step(seconds, hz=51, amps=2, house=450):
             nonlocal at
             at = start + timedelta(seconds=seconds)
@@ -4046,6 +4056,7 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
             self.assertEqual(coordinator.data["pv_power"], 900)
             # 4.5 kWh above reserve, 90% discharge efficiency and 450 W load
             # would give 9 hours before counting the actual solar generation.
+            self.assertIsNone(coordinator.data["runtime_profile"])
             self.assertGreater(coordinator.data["runtime_base"], 9)
             self.assertEqual(
                 coordinator.data["runtime_now"], coordinator.data["runtime_base"]

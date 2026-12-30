@@ -32,7 +32,7 @@ In der Systemübersicht siehst du vor dem ersten Ergebnis die beiden Zählerstä
 
 ## Wirkungsgrade für die Akkurestlaufzeit
 
-Öffne **Konfiguration → Batterie → Akkurestlaufzeit**. Die Einstellungen gelten für die beiden Schätzungen bei Grundlast und aktueller Last. Die Berechnung sendet keine Gerätebefehle. Regeln, die eine Laufzeit als Bedingung verwenden, können durch eine geänderte Schätzung früher oder später zutreffen.
+Öffne **Konfiguration → Batterie → Akkurestlaufzeit**. Die Einstellungen gelten für die Schätzungen bei Grundlast, bei aktueller Last und nach 7-Tage-Profil. Die Berechnung sendet keine Gerätebefehle. Regeln, die eine Laufzeit als Bedingung verwenden, können durch eine geänderte Schätzung früher oder später zutreffen.
 
 ### Batterie
 
