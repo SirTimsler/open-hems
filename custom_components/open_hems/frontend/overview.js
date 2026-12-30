@@ -97,6 +97,7 @@ const de = {
   pv_power: "PV-Leistung",
   pv_power_total: "PV-Leistung gesamt",
   backup_power: "Hausleistung im Inselbetrieb", backup_reading: "Hausmessung", backup_ac: "AC-Schätzung",
+  profile_exclusion: "Abzug im Verbrauchsprofil",
   house_dc: "PV + Batterie + Netz", house_ac: "Wechselrichter AC + Netz", house_direct: "Direkte Hausmessung",
   inverter_ac: "Wechselrichter AC", inverter_dc: "Wechselrichter DC gesamt", house_power: "Direkte Hausleistung",
   grid_power: "Netzleistung",
@@ -305,6 +306,7 @@ const en = {
   pv_power: "PV power",
   pv_power_total: "Total PV power",
   backup_power: "House power in island mode", backup_reading: "House meter", backup_ac: "AC estimate",
+  profile_exclusion: "Profile deduction",
   house_dc: "PV + battery + grid", house_ac: "Inverter AC + grid", house_direct: "Direct home meter",
   inverter_ac: "Inverter AC", inverter_dc: "Total inverter DC", house_power: "Direct home power",
   grid_power: "Grid power",
@@ -485,6 +487,16 @@ template.innerHTML = `
     .supply-head, .decision { display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:space-between; }
     .duration-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
     .group > .duration-grid { margin: 8px 12px; }
+    .load-profile { padding: 0 12px 12px; font-variant-numeric: tabular-nums; }
+    .load-profile p { margin: 6px 0; }
+    .load-profile table { width: 100%; border-collapse: collapse; }
+    .load-profile :is(th,td) { padding: 5px 3px; text-align: end; font-size: .93em; }
+    .load-profile th:first-child { text-align: start; }
+    .load-profile tbody tr { border-top: 1px solid var(--hems-line); }
+    .load-profile [aria-current] { background: color-mix(in srgb, var(--hems-primary) 12%, transparent); }
+    .load-profile .bar { width: 32%; }
+    .load-profile .bar span { display: block; background: var(--hems-primary); height: 7px; border-radius: 3px; }
+    @media (max-width: 530px) { .load-profile .bar { display: none; } }
     .group:has(> .duration-grid) > :is(p,small) { display:block; margin: 8px 12px; }
     .duration-grid .metric > strong { font-size:1.2em; }
     @media (max-width:350px) { .duration-grid { grid-template-columns:1fr; } }
@@ -1177,10 +1189,54 @@ class OpenHemsOverview extends HTMLElement {
       this.metric(entry, "grid", this.power(typeof grid_power === "number" ? Math.abs(grid_power) : null), this.gridDirection(grid_power)),
     );
     const section = this.section(t.livePower, metrics);
+    if (supply?.profile) section.append(this.renderProfile(entry, supply.profile));
     if (supply?.runtime_reserve != null && ["disabled", "grid"].includes(supply.mode)) {
       section.append(runtimeCard(this, entry, supply, house_load));
     }
     return section;
+  }
+
+  renderProfile(entry, profile) {
+    const t = (deText, enText) => this.strings === de ? deText : enText;
+    const {blocks, current, status, exclusions} = profile;
+    const hour = n => String(n * 2).padStart(2, "0");
+    const period = n => hour(n) + "–" + hour(n + 1);
+    const waiting = t("Lernt", "Learning");
+    const currentValue = blocks[current].watts;
+    const detail = status === "paused" ? t("Pausiert", "Paused")
+      : period(current) + t(" Uhr · ", " h · ") + (currentValue == null ? waiting : this.power(currentValue));
+    const card = this.groupDisclosure(JSON.stringify([entry, "profile"]),
+      t("7-Tage-Verbrauchsprofil", "7-day consumption profile"), detail);
+    const body = element("div", null, "load-profile");
+    body.append(element("p", t("Heute und sechs Vortage im Netzbetrieb. Jeder Mittelwert erscheint ab fünf gemessenen Minuten. Die Grundlast für Regeln und Laufzeit bleibt unverändert.",
+      "Today and the previous six days on grid. Each average appears after five measured minutes. Baseload for rules and runtime stays unchanged.")));
+    if (exclusions) body.append(element("p", t("Abgezogene Verbraucher", "Subtracted loads") + " · " + exclusions));
+    const reason = {
+      paused: t("Erfassung bis zum bestätigten Netzbetrieb pausiert.", "Recording paused until grid operation is confirmed."),
+      missing: t("Hausleistung fehlt. Diese Zeit bleibt offen.", "Missing home power. This interval is skipped."),
+      excluded_load_invalid: t("Abzug fehlt oder passt nicht zur Hausleistung. Diese Zeit bleibt offen.", "Missing or inconsistent load deduction. This interval is skipped."),
+    }[status];
+    if (reason) body.append(element("p", reason, "warning"));
+    const table = element("table");
+    const head = table.createTHead().insertRow();
+    head.append(element("th", t("Uhr", "Hours")), element("th", "", "bar"),
+      element("th", t("Mittel", "Mean")), element("th", t("Tage", "Days")), element("th", t("Erfasst", "Recorded")));
+    const rows = table.createTBody();
+    const peak = Math.max(1, ...blocks.map(item => item.watts ?? 0));
+    blocks.forEach(({watts, days, minutes}, i) => {
+      const row = rows.insertRow();
+      if (i === current) row.setAttribute("aria-current", "time");
+      const bar = element("td", null, "bar");
+      const fill = element("span");
+      fill.style.width = (watts ?? 0) / peak * 100 + "%";
+      bar.append(fill);
+      const time = Math.floor(minutes / 60) + ":" + String(minutes % 60).padStart(2, "0") + " h";
+      row.append(element("th", period(i)), bar, element("td", watts == null ? "–" : this.power(watts)),
+        element("td", days + "/7"), element("td", time));
+    });
+    body.append(table);
+    card.append(body);
+    return card;
   }
 
   renderPv(entry, power, todayYield, forecast) {

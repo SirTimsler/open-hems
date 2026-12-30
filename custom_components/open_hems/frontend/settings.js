@@ -82,6 +82,7 @@ const backupMessages = {
       pv_power_entity:"PV-Leistung", grid_power_entity:"Netzleistung", battery_power_entity:"Batterieleistung",
       battery_soc_entity:"Ladezustand", forecast_power_entity:"PV-Prognoseleistung", forecast_remaining_entity:"PV-Restertrag",
       grid_limits:"Zuleitung", wallbox:"Ladestation", price_source:"Tarifsensor", voltage:"Netzspannungen",
+      profile_exclusions:"Vom Verbrauchsprofil abziehen",
       energy_flow:"Energiefluss", inverter_ac:"AC-Leistung des Wechselrichters", inverter_dc:"DC-Gesamtleistung des Wechselrichters",
       island:"Inselbetrieb", notifications:"Benachrichtigungen", recipients:"Empfänger", contact:"Stellungssignal", house_power:"Hausleistung",
       frequency:"Netzfrequenz", battery_cycle:"Batteriesteuerung", energy_costs:"Energiekosten",
@@ -132,6 +133,7 @@ const backupMessages = {
       pv_power_entity:"PV power", grid_power_entity:"Grid power", battery_power_entity:"Battery power",
       battery_soc_entity:"State of charge", forecast_power_entity:"Forecast PV power", forecast_remaining_entity:"Remaining PV forecast",
       grid_limits:"Service entrance", wallbox:"EV charger", price_source:"Tariff sensor", voltage:"Grid voltages",
+      profile_exclusions:"Subtract from consumption profile",
       energy_flow:"Energy flow", inverter_ac:"Inverter AC power", inverter_dc:"Total inverter DC power",
       island:"Island operation", notifications:"Notifications", recipients:"Recipients", contact:"Position", house_power:"House power",
       frequency:"Grid frequency", battery_cycle:"Battery control", energy_costs:"Energy costs",
@@ -697,6 +699,7 @@ export class OpenHemsSettings extends HTMLElement {
 
   payload() {
     const options = {...this.config.options, workspace: {...this.work}};
+    if (!options.workspace.profile_exclusions?.length) delete options.workspace.profile_exclusions;
     if (!options.workspace.battery_rules.length) delete options.workspace.battery_rules;
     return {entry: this.entry, configuration: {data: this.config.data, options}, confirmations: [...this.confirmations]};
   }
@@ -1324,6 +1327,22 @@ export class OpenHemsSettings extends HTMLElement {
     );
   }
 
+  profileSettings() {
+    const t = (de, en) => this.german ? de : en;
+    const group = this.advanced(t("7-Tage-Verbrauchsprofil", "7-day consumption profile"),
+      el("p", t("Open HEMS erfasst den Hausverbrauch im Netzbetrieb automatisch. Hier kannst du einzelne Verbraucher wie die Wallbox nur für das Profil abziehen.",
+        "Open HEMS automatically records grid-connected home consumption. Subtract individual loads such as an EV charger from the profile only.")),
+      el("p", t("Wähle je Verbraucher eine positive Leistung in W oder kW. Vermeide überlappende Messungen. Bei fehlenden Werten pausiert die Erfassung. Eine andere Hausmessung oder Auswahl startet das Profil neu.",
+        "Select positive power in W or kW for each load. Avoid overlapping meters. Missing readings pause recording. Changing the home meter or exclusions restarts the profile.")),
+      this.entityList(this.work, "profile_exclusions", {
+        domain: "sensor", label: t("Leistung des Verbrauchers", "Load power"),
+        add: t("Verbraucher abziehen", "Subtract load"), remove: t("Entfernen", "Remove"),
+      }),
+    );
+    group.open = this.work.profile_exclusions.length > 0;
+    return group;
+  }
+
   points(kind) {
     const core = this.config.data;
     const legacyWasherFields = ["washer_power_w", "washer_min_window_min", "notify_enabled"];
@@ -1336,7 +1355,7 @@ export class OpenHemsSettings extends HTMLElement {
       ...["grid_positive_is_import", "battery_positive_is_discharge"].map(key => this.field(labels[key], core, key, "checkbox", {default: true})),
       this.field(labels.export_limit_w, core, "export_limit_w", "number"),
     ))] : kind === "input" ? [el("p", "Ordne Eingänge zu und wähle bei binären Signalen die Kontaktart.")] : [el("p", "Ordne Schaltern, Sollwerten, Betriebsarten und Tasten Namen und Gerätegruppen zu. Unter Regeln kannst du diese Entitäten direkt ansteuern.")];
-    if (kind === "measurement") existing.push(this.energyFlow());
+    if (kind === "measurement") existing.push(this.energyFlow(), this.profileSettings());
     if (kind === "measurement" && legacyWasherFields.some(key => Object.hasOwn(core, key))) {
       existing.push(this.advanced("Bestehende Waschmaschinen-Empfehlung", this.fields(
         this.field(labels.washer_power_w, core, "washer_power_w", "number", {default: 2000}),
@@ -1373,7 +1392,7 @@ export class OpenHemsSettings extends HTMLElement {
     const {grid_limits: grid, wallbox, tariff} = options;
     if (kind === "measurement") return [...new Set([
       ...data.pv_power_entity, ...energyKeys.map(key => data[key]),
-      ...Object.values(this.work.energy_flow || {}),
+      ...Object.values(this.work.energy_flow || {}), ...(this.work.profile_exclusions || []),
       data.forecast_power_entity, data.forecast_remaining_entity,
       ...this.work.forecasts.flatMap(row => [row.power, row.today, row.remaining, row.tomorrow]), ...phases.map(phase => grid[phase]),
       ...Object.values(this.work.voltage), this.work.frequency, tariff.price_source,

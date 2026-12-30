@@ -137,6 +137,8 @@ Unter **Open HEMS → Konfiguration** lassen sich Zuleitung, Regeln, Lasten, Mes
 
 Unter **Zuleitung → Backup / Inselbetrieb** kannst du die Versorgung anhand einer frei wählbaren Hausfrequenz beobachten. Im aktiven Modus pausieren Tarifregeln und reguläre Schaltungen ausserhalb des bestätigten Netzbetriebs. Die Grundlast ist auch mit ausgeschalteter Inselerkennung in der Übersicht und unter **Regeln → Bedingung → Quelle** verfügbar. Bei hinterlegter Kapazität und gültigen Messungen schätzt die Übersicht die Akkurestlaufzeit bei Grundlast und bei aktueller Last. Beide Werte berücksichtigen die PV-Prognose. Im bestätigten Inselbetrieb zählt der gesamte versorgte Hausverbrauch zum gültigen Bezugspreis als Ersparnis durch PV und Batterie. Im Reiter **Benachrichtigungen** legst du Empfänger und Meldungen fest. Die [Anleitung zum Inselbetrieb](docs/INSELBETRIEB.md) beschreibt Ersatzmessungen, Grundlast und die Freigabe einzelner Verbraucher.
 
+Unter **Leistung jetzt → 7-Tage-Verbrauchsprofil** siehst du die mittlere Hausleistung für zwölf Zwei-Stunden-Blöcke und die erfasste Messdauer. Über **Messungen** kannst du einzelne Verbraucher nur für dieses Profil abziehen. Die [Anleitung zum Verbrauchsprofil](docs/KONFIGURATION.md#7-tage-verbrauchsprofil) erklärt die Messung und Speicherung.
+
 ## Eingänge konfigurieren
 
 | Eingang | Auswahl |

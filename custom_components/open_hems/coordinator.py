@@ -33,6 +33,7 @@ from .energy_costs import EnergyCosts
 from .formula import FormulaError, compile_formula, evaluate_formula
 from .formula_measurements import FormulaMeasurements
 from .load_controller import LoadController
+from .load_profile import LoadProfile
 from .readings import house_measurement
 from .solar_forecast import SolarForecast, rule_age
 from .solar_yield import SolarYield
@@ -58,6 +59,7 @@ class OpenHemsCoordinator(
         self._control_started = False
         self.load = LoadController(hass, entry)
         self.baseload = BaseLoad(self.load.supply.cfg)
+        self.profile = LoadProfile(hass, entry.entry_id, entry.data, self.load.workspace)
         self.runtime_config = dict(self.load.supply.cfg)
         dispatch = self.load.workspace.get("battery_cycle", {})
         if dispatch.get("capacity_kwh"):
@@ -100,6 +102,7 @@ class OpenHemsCoordinator(
         await self.load.battery_cycle.async_setup()
         await self.energy_costs.async_setup()
         await self.measurements.async_setup()
+        await self.profile.async_setup()
         if self.load.vse:
             await self.load.vse.async_setup()
 
@@ -117,6 +120,7 @@ class OpenHemsCoordinator(
             await self.load.vse.async_close()
         await self.energy_costs.async_close()
         await self.measurements.async_close()
+        await self.profile.async_close()
         self.dismiss_notification()
 
     def dismiss_notification(self) -> None:
@@ -247,6 +251,9 @@ class OpenHemsCoordinator(
                 island=supply.island,
                 house_reported=island_sample[0] if island_sample else None,
             )
+        profile_w = self.profile.update(
+            now, measured_house, grid=supply.state in ("disabled", "grid")
+        )
         base = self.baseload.sample(now, measured_house)
         # Keep the filter history over short gaps without publishing a held
         # sample as a fresh rule input when the power balance is unavailable.
@@ -276,6 +283,7 @@ class OpenHemsCoordinator(
         return {
             **balance,
             "base_load": base,
+            "load_profile": profile_w,
             "supply_mode": supply.state,
             "runtime_base": runtime,
             "runtime_now": runtime_now,

@@ -30,6 +30,7 @@
       }
     },
     "error": {
+      "profile_exclusions": "Prüfe die ausgeschlossenen Verbraucher unter Open HEMS → Konfiguration → Messungen.",
       "energy_flow": "Prüfe die Messpunkte für den Hausverbrauch unter Open HEMS → Konfiguration → Messungen → Energiefluss.",
       "workspace": "Prüfe die Zuordnung der Netz- und Ersatzmessungen unter Open HEMS → Konfiguration.",
       "morning_reserve": "Ordne für die Morgenreserve die PV-, Netz- und Batterieleistung sowie den Ladezustand zu.",
@@ -123,6 +124,7 @@
   },
   "entity": {
     "sensor": {
+      "load_profile": {"name": "7-Tage-Verbrauchsprofil aktueller Block"},
       "base_load": {"name": "Grundlast"},
       "runtime_base": {"name": "Restlaufzeit bei Grundlast"},
       "runtime_now": {"name": "Restlaufzeit bei aktueller Last"},

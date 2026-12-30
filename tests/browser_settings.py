@@ -112,6 +112,52 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             self.assertFalse(errors)
             await browser.close()
 
+    async def test_consumption_profile_and_exclusion_reload(self):
+        self.set_measurements()
+        self.hass.states.async_set("sensor.ev", 400, {"unit_of_measurement": "W"})
+        entry = await self.add_open_hems()
+        async with self.panel() as (page, button, _):
+            title = "7-Tage-Verbrauchsprofil"
+            await button("Konfiguration").click()
+            await button("Messungen").click()
+            await page.get_by_text(title, exact=True).click()
+            await button("Verbraucher abziehen").click()
+            await page.locator("open-hems-overview").evaluate("""panel => {
+                panel.hass = {...panel._hass, states:{"sensor.ev":{state:"400",attributes:{unit_of_measurement:"W"}}}};
+            }""")
+            meter = page.get_by_label("Leistung des Verbrauchers", exact=True)
+            await meter.fill("sensor.ev")
+            await page.keyboard.press("Enter")
+            await button("«Messungen» speichern").click()
+            await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            self.assertEqual(
+                entry.options["workspace"]["profile_exclusions"], ["sensor.ev"]
+            )
+            profile = self.hass.data["open_hems"][entry.entry_id].profile
+            start = datetime.now(profile.zone).replace(hour=10, minute=5) - timedelta(
+                days=1
+            )
+            for second in range(0, 301, 5):
+                profile.week.sample(
+                    start + timedelta(seconds=second), 470, profile.zone
+                )
+            for width in (360, 1280):
+                await page.set_viewport_size({"width": width, "height": 820})
+                await page.reload()
+                await page.get_by_text(title, exact=True).click()
+                table = page.locator(".load-profile table")
+                await expect(table.locator("tbody tr")).to_have_count(12)
+                await expect(table.locator("tbody tr").nth(5)).to_contain_text("470 W")
+                await expect(table.locator('[aria-current="time"]')).to_have_count(1)
+                self.assertTrue(
+                    await table.evaluate(
+                        "el => el.getBoundingClientRect().right <= innerWidth"
+                    )
+                )
+                await button("Konfiguration").click()
+                await button("Messungen").click()
+                await expect(meter).to_have_value("sensor.ev")
+
     async def test_energy_flow_selection_and_reload(self):
         self.set_measurements(grid=-0.1)
         self.hass.states.async_set("sensor.ac", -750, {"unit_of_measurement": "W"})

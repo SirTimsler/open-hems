@@ -45,6 +45,8 @@ Die Berechnung beginnt mit aktuellen Messwerten im bestätigten Inselbetrieb. Vo
 
 ## Grundlast und Restlaufzeit
 
+Das [7-Tage-Verbrauchsprofil](KONFIGURATION.md#7-tage-verbrauchsprofil) erfasst den üblichen Verbrauch im Netzbetrieb separat. Während der Umschaltung und im erkannten Inselbetrieb pausiert die Erfassung. Für die folgenden Berechnungen gilt weiterhin die kurzfristige Grundlast.
+
 Der Home-Assistant-Sensor für die Grundlast steht auch im Netzbetrieb zur Verfügung. Die Berechnung verwendet bis zu 15 Minuten der Hausleistung und gewichtet nach Zeit. Ein Anstieg von mindestens 450 W über den Median der letzten bis zu zwölf bereinigten Werte beginnt standardmässig eine Spitze. Währenddessen bleibt die Schätzung vorläufig. Nach drei Messungen unterhalb der halben Anstiegsschwelle über dem Vergleichswert verbindet Open HEMS den letzten Wert davor linear mit dem ersten Wert danach. Eine anhaltende Änderung zählt nach standardmässig 60 Minuten wieder zur Grundlast. Beide Schwellen sind einstellbar. Der Algorithmus erkennt Leistungsänderungen, keine einzelnen Geräte. Nach einem Neustart oder einer Messlücke von mehr als drei Minuten beginnt die Berechnung neu.
 
 Unter **Batterie → Akkurestlaufzeit** stehen die Einstellungen unabhängig von der Inselerkennung zur Verfügung. Bestehende Angaben bleiben erhalten. Ist das Kapazitätsfeld leer, verwendet Open HEMS die Kapazität aus der PV-Verteilung, sofern dort eine hinterlegt ist. Die Reserve ist eine Rechengrösse. Sie setzt keine Lade- oder Entladegrenze am Wechselrichter.

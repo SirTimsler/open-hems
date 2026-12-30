@@ -233,6 +233,7 @@ class OpenHemsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     if (
                         workspace.get("battery_rules")
                         or workspace.get("energy_flow")
+                        or workspace.get("profile_exclusions")
                         or cycle.get("dispatch")
                         or workspace.get("island", {}).get("mode", "off") != "off"
                     ):
