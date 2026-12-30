@@ -529,6 +529,17 @@ _ISLAND = vol.Schema(
         vol.Optional("capacity_kwh"): bounded(0.1, 10000),
         vol.Optional("reserve_soc", default=10): bounded(0, 99.9),
         vol.Optional("efficiency", default=90): bounded(1, 100),
+        vol.Optional("battery_efficiency_mode"): vol.In(
+            ("static", "cycle", "direction")
+        ),
+        vol.Optional("battery_efficiency_formula"): _ID,
+        vol.Optional("inverter_efficiency"): bounded(1, 100),
+        vol.Optional("inverter_efficiency_mode"): vol.In(
+            ("static", "ac_dc", "formula")
+        ),
+        vol.Optional("inverter_efficiency_formula"): _ID,
+        vol.Optional("live_pv_side"): vol.In(("ac", "dc")),
+        vol.Optional("forecast_pv_side"): vol.In(("ac", "dc")),
         vol.Optional("charge_w"): bounded(0, 1000000),
         vol.Optional("peak_w", default=450): bounded(10, 100000),
         vol.Optional("peak_minutes", default=60): bounded(1, 240),
@@ -896,11 +907,46 @@ def _validate_energy_flow(flow: dict, core: dict) -> None:
         )
 
 
+def _validate_runtime_efficiency(config: dict) -> None:
+    """Keep saved runtime sources tied to actual percentage measurements."""
+    cfg = config.get("island", {})
+    flow = config.get("energy_flow", {})
+    valid = {
+        row["id"]
+        for row in config["formulas"]
+        if row.get("unit") == "%"
+        and any(t["kind"] == "entity" and not t.get("reference") for t in row["tokens"])
+    }
+    used = set()
+    for part in ("battery", "inverter"):
+        mode = cfg.get(f"{part}_efficiency_mode", "static")
+        key = f"{part}_efficiency_formula"
+        if mode in ("static", "ac_dc"):
+            cfg.pop(key, None)
+            if mode == "ac_dc" and not (
+                flow.get("inverter_ac") and flow.get("inverter_dc")
+            ):
+                raise vol.Invalid(
+                    "Akkurestlaufzeit · Unter Messungen → Energiefluss AC-Leistung und DC-Gesamtleistung zuordnen."
+                )
+            continue
+        if cfg.get(key) not in valid:
+            raise vol.Invalid(
+                "Akkurestlaufzeit · Unter Batterie eine gespeicherte Messformel mit Einheit % wählen oder auf statisch umstellen."
+            )
+        if cfg[key] in used:
+            raise vol.Invalid(
+                "Akkurestlaufzeit · Batterie und Wechselrichter benötigen getrennte Messformeln."
+            )
+        used.add(cfg[key])
+
+
 def validate_workspace(
     raw: dict, options: dict, *, core=None, require_phase_confirmation: bool = True
 ) -> dict:
     """Check references, electrical mappings and the weekly time table."""
     config = split_battery_rules(_SCHEMA(raw))
+    _validate_runtime_efficiency(config)
     if flow := config.get("energy_flow"):
         _validate_energy_flow(flow, core or {})
     if excluded := config.get("profile_exclusions"):

@@ -256,7 +256,10 @@ class OpenHemsSensor(CoordinatorEntity[OpenHemsCoordinator], SensorEntity):
                 or self.coordinator.data.get("house_load") is None
             }
         if key in ("runtime_base", "runtime_now"):
-            return {"pv_source": self.coordinator.pv_method}
+            return {
+                "pv_source": self.coordinator.pv_method,
+                "runtime_efficiency": self.coordinator.runtime_efficiency,
+            }
         if self.entity_description.key == "forecast_tomorrow":
             forecast = self.coordinator.forecast
             return {

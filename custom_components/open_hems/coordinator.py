@@ -35,6 +35,7 @@ from .formula_measurements import FormulaMeasurements
 from .load_controller import LoadController
 from .load_profile import LoadProfile
 from .readings import house_measurement
+from .runtime_efficiency import resolve_efficiency
 from .solar_forecast import SolarForecast, rule_age
 from .solar_yield import SolarYield
 from .vse_tariffs import ZONE
@@ -60,6 +61,7 @@ class OpenHemsCoordinator(
         self.load = LoadController(hass, entry)
         self.baseload = BaseLoad(self.load.supply.cfg)
         self.profile = LoadProfile(hass, entry.entry_id, entry.data, self.load.workspace)
+        self.runtime_efficiency: dict = {}
         self.runtime_config = dict(self.load.supply.cfg)
         dispatch = self.load.workspace.get("battery_cycle", {})
         if dispatch.get("capacity_kwh"):
@@ -262,6 +264,17 @@ class OpenHemsCoordinator(
         dispatch.base = base
         dispatch.base_updated = now if base is not None else None
         runtime = runtime_now = None
+        efficiency = resolve_efficiency(
+            self.hass,
+            now,
+            self.runtime_config,
+            self.load.workspace.get("energy_flow", {}),
+            island=supply.island,
+            values=formula_values,
+            reports=self.formula_sources,
+            windows=set(self.measurements.windows),
+        )
+        self.runtime_efficiency = efficiency.summary()
         self.pv_method = "none"
         if (
             (supply.island or supply.state in ("disabled", "grid"))
@@ -269,6 +282,7 @@ class OpenHemsCoordinator(
             and soc is not None
             and base is not None
         ):
+            inverter = efficiency.inverter.factor
             intervals, self.pv_method = solar_intervals(
                 self.hass,
                 now,
@@ -277,9 +291,29 @@ class OpenHemsCoordinator(
                 self.forecast.hourly,
                 self.forecast.hourly_updated_at,
                 self.forecast.max_age,
+                live_divisor=inverter
+                if self.runtime_config.get("live_pv_side", "dc") == "ac"
+                else 1,
+                forecast_divisor=inverter
+                if self.runtime_config.get("forecast_pv_side", "ac") == "ac"
+                else 1,
             )
-            runtime = autonomy(base, soc, self.runtime_config, intervals)
-            runtime_now = autonomy(measured_house, soc, self.runtime_config, intervals)
+            runtime = autonomy(
+                base,
+                soc,
+                self.runtime_config,
+                intervals,
+                inverter=inverter,
+                battery=efficiency.battery.factor,
+            )
+            runtime_now = autonomy(
+                measured_house,
+                soc,
+                self.runtime_config,
+                intervals,
+                inverter=inverter,
+                battery=efficiency.battery.factor,
+            )
         return {
             **balance,
             "base_load": base,

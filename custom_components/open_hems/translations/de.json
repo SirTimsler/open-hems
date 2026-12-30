@@ -126,8 +126,8 @@
     "sensor": {
       "load_profile": {"name": "7-Tage-Verbrauchsprofil aktueller Block"},
       "base_load": {"name": "Grundlast"},
-      "runtime_base": {"name": "Restlaufzeit bei Grundlast"},
-      "runtime_now": {"name": "Restlaufzeit bei aktueller Last"},
+      "runtime_base": {"name": "Restlaufzeit bei Grundlast", "state_attributes": {"runtime_efficiency": {"name": "Verwendete Wirkungsgrade"}}},
+      "runtime_now": {"name": "Restlaufzeit bei aktueller Last", "state_attributes": {"runtime_efficiency": {"name": "Verwendete Wirkungsgrade"}}},
       "supply_mode": {"name": "Versorgungsart", "state": {"grid": "Netzbetrieb", "island": "Inselbetrieb", "uncertain": "Messung unklar", "confirming": "Inselprüfung", "returning": "Netzprüfung"}},
       "forecast_tomorrow": { "name": "PV-Ertrag morgen" },
       "lifetime_price_coverage": {"name": "Anteil bewerteter Netzenergie"},

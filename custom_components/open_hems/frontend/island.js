@@ -62,6 +62,65 @@ export function islandSettings(panel, invalidate) {
       number(t("Maximale Spitzendauer (min)","Maximum peak duration (min)"),"peak_minutes",60,1,240)))];
 }
 
+function efficiencyFields(panel, cfg) {
+  const t = translate(panel.hass.language);
+  const battery = cfg.battery_efficiency_mode || "static";
+  const inverter = cfg.inverter_efficiency_mode || "static";
+  const formulas = (panel.work.formulas || []).filter(row =>
+    row.unit === "%" && row.tokens.some(token => token.kind === "entity" && !token.reference));
+  const choices = [["", t("Messformel wählen", "Select measurement")], ...formulas.map(row => [row.id, row.name])];
+  const mode = (title, part, options) => panel.field(title, cfg, part + "_efficiency_mode",
+    [["static", t("Statisch", "Static")], ...options], {default:"static", render:true, after:value => {
+      if (value === "static" || value === "ac_dc") delete cfg[part + "_efficiency_formula"];
+    }});
+  const percent = (label, key, fallback) => panel.field(label, cfg, key, "number",
+    {default:fallback, min:1, max:100, step:"any"});
+  const sides = [["dc","DC"], ["ac","AC"]];
+  const fields = [
+    mode(t("Batteriewirkungsgrad", "Battery efficiency"), "battery", [
+      ["cycle", t("Dynamisch · Batteriezyklus", "Dynamic · battery cycle")],
+      ["direction", t("Dynamisch · je Richtung", "Dynamic · per direction")],
+    ]),
+    percent(battery === "static" ? t("Wirkungsgrad je Richtung (%)", "Efficiency each way (%)")
+      : t("Ersatzwert je Richtung (%)", "Fallback per direction (%)"), "efficiency", 90),
+  ];
+  if (battery !== "static") fields.push(panel.field(t("Messformel Batterie (%)", "Battery measurement (%)"),
+    cfg, "battery_efficiency_formula", choices));
+  const wr = [
+    mode(t("Wechselrichterwirkungsgrad", "Inverter efficiency"), "inverter", [
+      ["ac_dc", t("Dynamisch · AC / DC gesamt", "Dynamic · AC / total DC")],
+      ["formula", t("Dynamisch · Messformel", "Dynamic · measurement")],
+    ]),
+    percent(inverter === "static" ? "DC → AC (%)" : t("Ersatzwert DC → AC (%)", "DC → AC fallback (%)"), "inverter_efficiency", 100),
+  ];
+  if (inverter === "formula") wr.push(panel.field(t("Messformel Wechselrichter (%)", "Inverter measurement (%)"),
+    cfg, "inverter_efficiency_formula", choices));
+  const nodes = [panel.fields(...fields)];
+  if (battery === "cycle") nodes.push(node("small", t(
+    "Die Batterie wird DC-seitig gemessen. Für Laden und Entladen gilt je die Quadratwurzel des Zykluswirkungsgrads. Aus 81 % werden 90 % je Richtung.",
+    "Use the DC battery measurement. Charging and discharging each use the square root of the cycle efficiency. A cycle of 81% gives 90% each way.")));
+  nodes.push(panel.fields(...wr));
+  if ((inverter !== "static" || (cfg.inverter_efficiency ?? 100) < 100) &&
+      (panel.work.energy_flow?.method ?? "dc") === "dc") nodes.push(node("small", t(
+    "Bei der gewählten Hausbilanz gilt der Wechselrichterwert nur im Inselbetrieb. Für den Netzbetrieb unter Messungen eine AC-Bilanz oder direkte Hausmessung wählen.",
+    "The selected home balance uses inverter efficiency only in island mode. For grid operation choose AC or direct metering under Measurements.")));
+  if (inverter === "ac_dc") nodes.push(node("small", t(
+    "Ordne unter Messungen → Energiefluss die AC-Abgabe und die DC-Gesamtleistung desselben Wechselrichters zu. Die Berechnung benötigt mindestens 100 W DC und höchstens 5 Sekunden Zeitversatz.",
+    "Assign AC output and total DC input of the same inverter under Measurements → Energy flow. At least 100 W DC is required, with readings at most 5 seconds apart.")));
+  if (battery !== "static" || inverter === "formula") nodes.push(node("small", t(
+    "Wähle unter Wirkungsgrad gespeicherte Formeln mit Einheit %. Live-Werte gelten bis 2 Minuten, abgeschlossene Messungen bis 30 Tage. Bei fehlenden oder ungültigen Werten gilt der jeweilige Ersatzwert.",
+    "Select formulas saved under Efficiency with unit %. Live readings expire after 2 minutes, completed measurements after 30 days. Missing or invalid values use the corresponding fallback.")));
+  const details = panel.advanced(t("Messseiten und Umwandlungsverluste", "Measurement sides and conversion losses"), node("small", t(
+    "100 % beim Wechselrichter bedeutet keine zusätzlichen Verluste. Bei PV + Batterie + Netz enthält der Hausverbrauch bereits die Wandlungsverluste. Eine separate Korrektur gilt bei AC-Bilanz, direkter Hausmessung und im Inselbetrieb.",
+    "100% inverter efficiency adds no losses. PV + battery + grid already includes conversion losses. Separate correction applies with AC or direct metering and in island mode.")), panel.fields(
+    panel.field(t("Messseite der PV-Leistung", "Live PV basis"), cfg, "live_pv_side", sides, {default:"dc"}),
+    panel.field(t("Bezugsseite der PV-Prognose", "PV forecast basis"), cfg, "forecast_pv_side", sides, {default:"ac"}),
+  ));
+  details.open = inverter !== "static" || (cfg.inverter_efficiency ?? 100) < 100;
+  nodes.push(details);
+  return nodes;
+}
+
 export function autonomySettings(panel) {
   const t = translate(panel.hass.language);
   // Keep existing island settings and backups usable with detection off.
@@ -74,8 +133,8 @@ export function autonomySettings(panel) {
     panel.fields(
       number(t("Kapazität bei 100 % (kWh)", "Capacity at 100% (kWh)"), "capacity_kwh", null, 0.1, 10000),
       number(t("Reserve für die Schätzung (%)", "Reserve for the estimate (%)"), "reserve_soc", 10, 0, 99.9),
-      number(t("Wirkungsgrad je Richtung (%)", "Efficiency each way (%)"), "efficiency", 90, 1, 100),
       number(t("Max. PV-Nachladung (W)", "Maximum PV recharge (W)"), "charge_w", 0, 0, 1000000)),
+    ...efficiencyFields(panel, cfg),
     node("small", t("Ohne Ladeleistung wird keine Nachladung angenommen. Die Grundlast ist auch ohne Kapazitätsangabe als Regelquelle verfügbar.",
       "No recharging is assumed without a charge limit. Baseload is available in rules even without a capacity.")),
     ...(capacity ? [node("small", t(
@@ -135,6 +194,27 @@ function duration(hours) {
   return Math.floor(minutes / 60) + " h " + String(minutes % 60).padStart(2, "0") + " min";
 }
 
+function efficiencySummary(language, values) {
+  const t = translate(language);
+  const labels = {
+    static:t("statisch", "static"), cycle:t("aus Zyklus", "from cycle"),
+    direction:t("je Richtung gemessen", "measured each way"), formula:t("Messformel", "measurement"),
+    ac_dc:"AC/DC", included:t("in Hausbilanz enthalten", "included in home balance"),
+    missing:t("Messwert fehlt", "missing reading"), stale:t("veraltet", "stale"),
+    skew:t("Zeitversatz", "time skew"), low_power:t("zu wenig Abgabe", "low output"),
+    invalid:t("ungültig", "invalid"),
+  };
+  const number = new Intl.NumberFormat(language, {maximumFractionDigits:2});
+  const line = (title, {percent, source}) => {
+    const fallback = ["missing", "stale", "skew", "low_power", "invalid"].includes(source);
+    const result = source === "included" ? labels.included :
+      number.format(percent) + " % · " + (fallback ? t("Ersatzwert · ", "fallback · ") : "") + labels[source];
+    return node("small", title + " · " + result, fallback ? "warning" : null);
+  };
+  return [line(t("Batterie je Richtung", "Battery each way"), values.battery),
+    line(t("Wechselrichter", "Inverter"), values.inverter)];
+}
+
 export function runtimeCard(panel, entry, supply, housePower) {
   const t = translate(panel.language);
   const runtime = node("div",null,"duration-grid");
@@ -161,6 +241,7 @@ export function runtimeCard(panel, entry, supply, housePower) {
   else card.append(node("p", t("Geschätzt bei Versorgung durch Batterie und PV ohne Netzbezug.",
     "Estimated assuming battery and solar supply without grid imports.")));
   card.append(runtime, node("small", (method[supply.pv_method] || method.none) + horizon));
+  if (supply.runtime_efficiency?.battery) card.append(...efficiencySummary(panel.language, supply.runtime_efficiency));
   if (island && supply.house_entity) card.append(node("small",(supply.estimated?t("AC-Schätzung","AC estimate"):t("Hausmessung","House meter"))+" · "+supply.house_entity));
   if (supply.runtime_base==null) card.append(node("p",t("Für die Schätzung Kapazität, Ladezustand und Hausleistung prüfen.","Check capacity, charge and house power for the estimate.")));
   return card;
