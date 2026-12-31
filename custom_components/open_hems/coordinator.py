@@ -38,6 +38,7 @@ from .energy import SustainedCondition, energy_balance
 from .energy_costs import EnergyCosts
 from .formula import FormulaError, compile_formula, evaluate_formula
 from .formula_measurements import FormulaMeasurements
+from .island_runtime import IslandDemand
 from .load_controller import LoadController
 from .load_profile import LoadProfile
 from .readings import house_measurement
@@ -66,6 +67,7 @@ class OpenHemsCoordinator(
         self._control_started = False
         self.load = LoadController(hass, entry)
         self.baseload = BaseLoad(self.load.supply.cfg)
+        self.island_demand = IslandDemand()
         self.profile = LoadProfile(hass, entry.entry_id, entry.data, self.load.workspace)
         self.runtime_efficiency: dict = {}
         self.profile_runtime = ProfileRuntime()
@@ -263,6 +265,12 @@ class OpenHemsCoordinator(
         profile_w = self.profile.update(
             now, measured_house, grid=supply.state in ("disabled", "grid")
         )
+        demand = self.island_demand
+        if supply.island != (demand.started is not None):
+            self.baseload = BaseLoad(supply.cfg)
+            self.island_demand = demand = IslandDemand()
+        if supply.island:
+            demand.update(now, supply, self.load.workspace.get("energy_flow", {}))
         base = self.baseload.sample(now, measured_house)
         # Keep the filter history over short gaps without publishing a held
         # sample as a fresh rule input when the power balance is unavailable.
@@ -270,7 +278,7 @@ class OpenHemsCoordinator(
             base = None
         dispatch.base = base
         dispatch.base_updated = now if base is not None else None
-        runtime = runtime_now = None
+        runtime = runtime_now = runtime_island = None
         self.profile_runtime = ProfileRuntime()
         efficiency = resolve_efficiency(
             self.hass,
@@ -285,10 +293,12 @@ class OpenHemsCoordinator(
         self.runtime_efficiency = efficiency.summary()
         self.pv_method = "none"
         if (
-            (supply.island or supply.state in ("disabled", "grid"))
+            (
+                (supply.island and demand.average is not None)
+                or (supply.state in ("disabled", "grid") and base is not None)
+            )
             and self.runtime_config.get("capacity_kwh")
             and soc is not None
-            and base is not None
         ):
             inverter = efficiency.inverter.factor
             intervals, self.pv_method = solar_intervals(
@@ -322,7 +332,16 @@ class OpenHemsCoordinator(
                 inverter=inverter,
                 battery=efficiency.battery.factor,
             )
-            if self.profile.status == "recording":
+            if supply.island:
+                runtime_island = autonomy(
+                    demand.average,
+                    soc,
+                    self.runtime_config,
+                    intervals,
+                    inverter=inverter,
+                    battery=efficiency.battery.factor,
+                )
+            elif self.profile.status == "recording" and base is not None:
                 self.profile_runtime = profile_autonomy(
                     now,
                     self.profile.zone,
@@ -339,6 +358,7 @@ class OpenHemsCoordinator(
             "base_load": base,
             "load_profile": profile_w,
             "supply_mode": supply.state,
+            "runtime_island": runtime_island,
             "runtime_profile": self.profile_runtime.hours,
             "runtime_base": runtime,
             "runtime_now": runtime_now,

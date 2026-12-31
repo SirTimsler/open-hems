@@ -823,6 +823,80 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             await button("Erneut laden").click()
             await expect(button("Konfiguration")).to_be_enabled()
 
+    async def test_island_runtime_countdown_and_average(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        draft = _snapshot(entry)
+        draft["options"]["workspace"] = {
+            "island": {
+                "mode": "active",
+                "frequency": "sensor.hz",
+                "battery_soc_entity": "sensor.soc",
+                "capacity_kwh": 10,
+                "efficiency": 100,
+            },
+            "energy_flow": {"method": "ac", "inverter_ac": "sensor.ac"},
+        }
+        core, options = _validated(entry, draft, [], self.hass)
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        coordinator = self.hass.data["open_hems"][entry.entry_id]
+        self.hass.states.async_set("sensor.test_grid", "unavailable")
+        start = datetime.now(UTC)
+
+        async def step(second):
+            at = start + timedelta(seconds=second)
+            for entity, value, unit in (
+                ("hz", 51, "Hz"),
+                ("ac", 500, "W"),
+                ("soc", 50, "%"),
+                ("test_pv", 0, "W"),
+            ):
+                self.hass.states.async_set(
+                    "sensor." + entity,
+                    value,
+                    {"unit_of_measurement": unit},
+                    timestamp=at.timestamp(),
+                )
+            with patch("homeassistant.util.dt.utcnow", return_value=at):
+                await coordinator.async_refresh()
+
+        for second in (0, 5, 10, 15):
+            await step(second)
+        async with self.panel() as (page, button, _):
+            for ready in (False, True):
+                if ready:
+                    for second in range(20, 311, 10):
+                        await step(second)
+                for width in (360, 1280):
+                    await page.set_viewport_size({"width": width, "height": 820})
+                    await page.reload()
+                    cards = page.locator(".supply-card .duration-grid .metric")
+                    await expect(cards).to_have_count(2)
+                    await expect(cards.first).to_contain_text(
+                        "8 h 00 min" if ready else "4:55"
+                    )
+                    await expect(cards.last).to_contain_text("500 W")
+                    await expect(
+                        page.get_by_text("AC-Schätzung · sensor.ac")
+                    ).to_be_visible()
+                    if ready:
+                        await expect(cards.first).to_contain_text("Ø 500 W")
+                    else:
+                        await expect(
+                            page.get_by_text("Akkurestlaufzeit wird ermittelt")
+                        ).to_be_visible()
+                    self.assertTrue(
+                        await cards.evaluate_all(
+                            "nodes => nodes.every(el => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth)"
+                        )
+                    )
+                    await button("Info zu Notstrom").click()
+                    await expect(page.get_by_role("dialog")).to_contain_text(
+                        "60 Minuten"
+                    )
+                    await page.keyboard.press("Escape")
+
     async def test_profile_runtime_card(self):
         self.set_measurements(grid=-0.4)
         for name in ("test_pv", "test_battery"):

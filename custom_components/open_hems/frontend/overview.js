@@ -1,9 +1,11 @@
 const de = {
   island_approved:"Inselfreigabe aktiv", island_measurement:"Inselmessung oder Grenze fehlt", island_paused:"Inselbetrieb · Freigabe gesperrt",
-  overview: "Systemübersicht", runtimeProfile: "7-Tage-Profil", runtimeBase: "Grundlast", runtimeNow: "Aktuelle Last",
+  overview: "Systemübersicht", runtimeIsland: "Notstrom", islandCurrent: "Aktuelle Last", runtimeProfile: "7-Tage-Profil", runtimeBase: "Grundlast", runtimeNow: "Aktuelle Last",
   health: "Systemstatus", infoLabel: "Info zu", infoClose: "Schliessen",
   help: {
     baseLoad: "Zeitgewichteter Hausverbrauch der letzten bis zu 15 Minuten ohne kurze Lastspitzen. Während einer Spitze bleibt der Wert vorläufig. Unter «Regeln» kannst du die Grundlast als Quelle auswählen.",
+    islandCurrent: "Die aktuelle Hausleistung im Inselbetrieb enthält auch Spitzen. Fehlt die Hausmessung, kann die AC-Abgabe eines einzelnen Wechselrichters den Verbrauch für diese Schätzung liefern.",
+    runtimeIsland: "Nach fünf gültigen Messminuten zählt der mittlere Verbrauch seit Inselbeginn, ab einer Stunde der Mittelwert der letzten 60 Minuten. Spitzen zählen mit. Aktuelle PV-Leistung, PV-Prognose sowie Batterie- und Wechselrichterverluste fliessen in die Schätzung bis zur Reserve ein.",
     runtimeProfile: "Im Netzbetrieb rechnet Open HEMS bis zur Reserve mit dem jeweiligen Zweistundenmittel aus den letzten sieben Kalendertagen und der erwarteten PV-Erzeugung. Pro Block genügen fünf gemessene Minuten. Für fehlende Blöcke gilt die aktuelle Grundlast. Ohne nutzbaren Profilwert bis zur Reserve bleibt die Schätzung offen. Nach sieben Tagen endet die Berechnung.",
     runtimeBase: "Die geschätzte Akkurestlaufzeit basiert auf der berechneten Grundlast des Hauses. Open HEMS berücksichtigt die aktuelle PV-Leistung und die erwartete PV-Erzeugung bis zum Ende der verfügbaren Prognose. Kurzzeitige Verbrauchsspitzen werden aus der Grundlast herausgerechnet.",
     runtimeNow: "So lange reicht der Akku bis zur Reserve, wenn der momentane Hausverbrauch gleich bleibt. Die Schätzung berücksichtigt die aktuelle PV-Leistung und die erwartete PV-Erzeugung.",
@@ -210,10 +212,12 @@ const de = {
 
 const en = {
   island_approved:"Approved for island operation", island_measurement:"Island readings or limits missing", island_paused:"Island mode · blocked",
-  overview: "System overview", runtimeProfile: "7-day profile", runtimeBase: "Baseload", runtimeNow: "Current load",
+  overview: "System overview", runtimeIsland: "Backup power", islandCurrent: "Current load", runtimeProfile: "7-day profile", runtimeBase: "Baseload", runtimeNow: "Current load",
   health: "System status", infoLabel: "Info about", infoClose: "Close",
   help: {
     baseLoad: "Time-weighted household consumption over the last 15 minutes or less, excluding short peaks. The value is provisional during a peak. Choose Baseload as a source in Rules.",
+    islandCurrent: "Current backup demand includes peaks. If home metering is unavailable, AC output from a sole inverter can provide an estimate for runtime.",
+    runtimeIsland: "After five valid minutes, demand is averaged since backup began, then over the last 60 minutes. Peaks count. The estimate to reserve includes live solar power, the solar forecast and separate battery and inverter losses.",
     runtimeProfile: "On grid, Open HEMS combines each two-hour average over the last seven calendar days with expected solar generation until reserve. Each block needs five measured minutes. Missing blocks use current baseload. No estimate is shown if no learned block applies before reserve. The calculation stops after seven days.",
     runtimeBase: "Estimated battery runtime is based on the calculated household baseload. It includes current solar power and expected generation through the available forecast. Short consumption peaks are excluded from the baseload.",
     runtimeNow: "Estimated time until the battery reaches its reserve if current household consumption stays constant. Includes current solar power and expected solar generation.",
