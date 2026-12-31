@@ -27,34 +27,43 @@ class Efficiency:
 
 
 @dataclass(frozen=True)
+class InverterSample:
+    ac: float
+    dc: float
+    ac_time: float
+    dc_time: float
+
+
+@dataclass(frozen=True)
 class RuntimeEfficiency:
     battery: Efficiency
     inverter: Efficiency
+    sample: InverterSample | None = None
 
     def summary(self) -> dict:
         return {"battery": self.battery.summary(), "inverter": self.inverter.summary()}
 
 
 def _inverter_pair(
-    hass: HomeAssistant, flow: dict, now: datetime, fallback: float
-) -> Efficiency:
+    hass: HomeAssistant, flow: dict, now: datetime
+) -> InverterSample | str:
     """Only compare synchronised, forward-flow readings above standby power."""
     ac = reading(hass, flow.get("inverter_ac"), now)
     dc = reading(hass, flow.get("inverter_dc"), now)
     output = number(ac, POWER_TO_WATTS)
     incoming = number(dc, POWER_TO_WATTS)
     if ac is None or dc is None or output is None or incoming is None:
-        return Efficiency(fallback, "missing")
+        return "missing"
     ac_time, dc_time = oldest_report(ac, now), oldest_report(dc, now)
     if not ac_time or not dc_time or abs(ac_time - dc_time) > SAMPLE_SKEW:
-        return Efficiency(fallback, "skew")
+        return "skew"
     if flow.get("invert_inverter_ac"):
         output = -output
     if incoming < 100 or output <= 0:
-        return Efficiency(fallback, "low_power")
+        return "low_power"
     if not 0.01 <= output / incoming <= 1:
-        return Efficiency(fallback, "invalid")
-    return Efficiency(output / incoming, "ac_dc")
+        return "invalid"
+    return InverterSample(output, incoming, ac_time.timestamp(), dc_time.timestamp())
 
 
 def resolve_efficiency(
@@ -94,11 +103,18 @@ def resolve_efficiency(
     )
     mode = config.get("inverter_efficiency_mode", "static")
     fallback = config.get("inverter_efficiency", 100) / 100
+    pair = _inverter_pair(hass, flow, now) if flow.get("inverter_dc") else "missing"
     if not island and flow.get("method", "dc") == "dc":
         # The legacy house balance already counts conversion losses as demand.
         inverter = Efficiency(1, "included")
     elif mode == "ac_dc":
-        inverter = _inverter_pair(hass, flow, now, fallback)
+        inverter = (
+            Efficiency(fallback, pair)
+            if isinstance(pair, str)
+            else Efficiency(pair.ac / pair.dc, "ac_dc")
+        )
     else:
         inverter = formula("inverter_efficiency_formula", mode, fallback)
-    return RuntimeEfficiency(battery, inverter)
+    return RuntimeEfficiency(
+        battery, inverter, pair if isinstance(pair, InverterSample) else None
+    )

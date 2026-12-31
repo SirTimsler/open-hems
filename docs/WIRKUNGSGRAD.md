@@ -122,3 +122,21 @@ Bei abgeschlossenen Messungen zählt der frühere Zeitpunkt aus Messende und äl
 Bestehende Batterieformeln mit SOC-Differenz und den beiden Richtungen der Leistung oder zwei Energiezählern verwenden die getrennten Zähler automatisch. Die eingestellte Differenz und das letzte vollständige Ergebnis bleiben erhalten. Die neuen Zähler starten bei null, da aus einem früheren, noch offenen Zyklus die kWh je Richtung und Punkt nicht zuverlässig hervorgehen.
 
 Beim ersten Start ab **0.12.0** entfernt Open HEMS die bisherigen Wirkungsgradprofile, die zugehörigen Sensoren und die gespeicherten Messdaten des bisherigen Wirkungsgradmoduls. Lade- und Entladeregeln sowie Entladeprofile der Batteriesteuerung bleiben erhalten. Automationen und Dashboards, die einen entfernten Wirkungsgrad-Sensor verwendeten, kannst du auf den entsprechenden neuen Formelsensor umstellen.
+
+## Messverläufe in der Systemübersicht
+
+Öffne die **Akkurestlaufzeit** und tippe auf **i** neben dem jeweiligen Wirkungsgrad. Die Diagramme dienen der Auswertung. Sie ändern weder die gewählten Wirkungsgrade noch die Batteriekapazität oder die Schaltregeln.
+
+### Batteriekapazität
+
+Für jede SOC-Differenzmessung mit getrennten Lade- und Entladezählern erscheint ein eigener Verlauf. Die Anzeige nennt den Fortschritt beider Zähler. Sobald beide die gewählte Distanz erreicht haben, rechnet Open HEMS die gemessene Entladeenergie auf 100 SOC-Prozentpunkte hoch. Bei 1,4 kWh über 10 Punkte ergibt das 14 kWh am Messpunkt. Die Reserve für die Laufzeit wird hier nicht abgezogen.
+
+Die letzten 30 abgeschlossenen Messungen erscheinen in ihrer Reihenfolge. **Messwerte** zeigt Datum und Uhrzeit je Abschluss. Beim Update lässt sich das letzte gespeicherte Ergebnis übernehmen, sofern die getrennten Entladeschritte vorliegen. Ein Wechsel der Messeingänge oder der SOC-Differenz beginnt eine neue Reihe. Kleine SOC-Fenster, gerundete Ladestände und die Verluste bis zum Messpunkt beeinflussen die Hochrechnung. Aus einem einzelnen Rückgang lässt sich keine Batteriealterung ableiten.
+
+### Wirkungsgradkurve
+
+Ordne unter **Messungen → Energiefluss** die AC-Abgabe und die gesamte DC-Eingangsleistung desselben Wechselrichters zu. Open HEMS sammelt gültige Messpaare auch bei statischer Laufzeiteinstellung. Es gelten die oben beschriebenen Grenzen für Alter, Leistung und Zeitversatz. Beide Quellen müssen seit dem letzten gezählten Paar neu gemeldet haben. Statische Ersatzwerte gehen nie in die Kurve ein.
+
+Für Netz und Insel gibt es je sieben Leistungsklassen mit den AC-Untergrenzen 0, 0,5, 1, 2, 4, 6 und 8 kW. Bei ausgeschalteter Erkennung zählt die Anlage als Netzbetrieb. Unklare Zustände und Umschaltzeiten bleiben ausgenommen. Pro Klasse zeigt die Kurve die Summe der AC-Leistungen geteilt durch die Summe der DC-Leistungen. Die Zahlen in Klammern nennen die Anzahl Messpaare. Lücken bleiben offen.
+
+Home Assistant speichert je Eintrag nur die Summen und Anzahlen sowie die letzten Meldezeiten für den Abgleich. Geänderte Quellen oder ein geändertes AC-Vorzeichen starten die Kurve neu. Beim Entfernen des Integrationseintrags werden beide Verläufe gelöscht.

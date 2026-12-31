@@ -16,8 +16,10 @@ from .autonomy import (
     BaseLoad,
     ProfileRuntime,
     autonomy,
+    estimate_details,
     profile_autonomy,
     solar_intervals,
+    usable_energy_wh,
 )
 from .const import (
     CONF_BATTERY_POWER,
@@ -38,6 +40,7 @@ from .energy import SustainedCondition, energy_balance
 from .energy_costs import EnergyCosts
 from .formula import FormulaError, compile_formula, evaluate_formula
 from .formula_measurements import FormulaMeasurements
+from .inverter_curve import InverterCurve
 from .island_runtime import IslandBudget, IslandDemand, island_budget
 from .load_controller import LoadController
 from .load_profile import LoadProfile
@@ -68,8 +71,14 @@ class OpenHemsCoordinator(
         self.load = LoadController(hass, entry)
         self.baseload = BaseLoad(self.load.supply.cfg)
         self.island_demand = IslandDemand()
-        self.profile = LoadProfile(hass, entry.entry_id, entry.data, self.load.workspace)
+        self.profile = LoadProfile(
+            hass, entry.entry_id, entry.data, self.load.workspace
+        )
         self.runtime_efficiency: dict = {}
+        self.runtime_details: dict = {}
+        self.curve = InverterCurve(
+            hass, entry.entry_id, self.load.workspace.get("energy_flow", {})
+        )
         self.profile_runtime = ProfileRuntime()
         self.runtime_config = dict(self.load.supply.cfg)
         dispatch = self.load.workspace.get("battery_cycle", {})
@@ -114,6 +123,7 @@ class OpenHemsCoordinator(
         await self.energy_costs.async_setup()
         await self.measurements.async_setup()
         await self.profile.async_setup()
+        await self.curve.async_setup()
         if self.load.vse:
             await self.load.vse.async_setup()
 
@@ -132,6 +142,7 @@ class OpenHemsCoordinator(
         await self.energy_costs.async_close()
         await self.measurements.async_close()
         await self.profile.async_close()
+        await self.curve.async_close()
         self.dismiss_notification()
 
     def dismiss_notification(self) -> None:
@@ -292,6 +303,17 @@ class OpenHemsCoordinator(
             windows=set(self.measurements.windows),
         )
         self.runtime_efficiency = efficiency.summary()
+        self.curve.update(now, supply.state, efficiency.sample)
+        cfg = self.runtime_config
+        self.runtime_details = {
+            "at": now.isoformat(),
+            "capacity_kwh": cfg.get("capacity_kwh"),
+            "soc": soc,
+            "charge_w": cfg.get("charge_w", 0),
+            "energy_kwh": usable_energy_wh(soc, cfg) / 1000
+            if soc is not None and cfg.get("capacity_kwh")
+            else None,
+        }
         self.pv_method = "none"
         if (
             (
@@ -317,22 +339,26 @@ class OpenHemsCoordinator(
                 if self.runtime_config.get("forecast_pv_side", "ac") == "ac"
                 else 1,
             )
-            runtime = autonomy(
-                base,
-                soc,
-                self.runtime_config,
-                intervals,
-                inverter=inverter,
-                battery=efficiency.battery.factor,
-            )
-            runtime_now = autonomy(
-                measured_house,
-                soc,
-                self.runtime_config,
-                intervals,
-                inverter=inverter,
-                battery=efficiency.battery.factor,
-            )
+
+            def constant(key: str, watts: float | None) -> float | None:
+                def simulate(solar: list[tuple[float, float]]) -> float | None:
+                    return autonomy(
+                        watts,
+                        soc,
+                        cfg,
+                        solar,
+                        inverter=inverter,
+                        battery=efficiency.battery.factor,
+                    )
+
+                hours = simulate(intervals)
+                self.runtime_details[key] = estimate_details(
+                    now, hours, simulate([]), intervals
+                )
+                return hours
+
+            runtime = constant("base", base)
+            runtime_now = constant("now", measured_house)
             if supply.island:
                 budget = island_budget(
                     now,
@@ -344,26 +370,36 @@ class OpenHemsCoordinator(
                     self.forecast.hourly_updated_at,
                     self.forecast.max_age,
                 )
-                runtime_island = autonomy(
-                    demand.average,
-                    soc,
-                    self.runtime_config,
-                    intervals,
-                    inverter=inverter,
-                    battery=efficiency.battery.factor,
-                )
+                runtime_island = constant("island", demand.average)
+                # The display can use AC fallback even without a configured
+                # house meter. Keep the existing runtime_now sensor unchanged.
+                constant("current", demand.current)
             elif self.profile.status == "recording" and base is not None:
-                self.profile_runtime = profile_autonomy(
-                    now,
-                    self.profile.zone,
-                    self.profile.week,
-                    base,
-                    soc,
-                    self.runtime_config,
-                    intervals,
-                    inverter=inverter,
-                    battery=efficiency.battery.factor,
-                )
+
+                def simulate_profile(
+                    solar: list[tuple[float, float]],
+                ) -> ProfileRuntime:
+                    return profile_autonomy(
+                        now,
+                        self.profile.zone,
+                        self.profile.week,
+                        base,
+                        soc,
+                        cfg,
+                        solar,
+                        inverter=inverter,
+                        battery=efficiency.battery.factor,
+                    )
+
+                self.profile_runtime = simulate_profile(intervals)
+                dry = simulate_profile([])
+                self.runtime_details["profile"] = {
+                    **estimate_details(
+                        now, self.profile_runtime.hours, dry.hours, intervals
+                    ),
+                    "without_pv_status": dry.status,
+                    "without_pv_baseload": dry.used_baseload,
+                }
         return {
             **balance,
             "base_load": base,

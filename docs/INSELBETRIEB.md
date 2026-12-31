@@ -117,3 +117,20 @@ Für jede Schätzung bis zur Reserve gibt es einen eigenen Laufzeitsensor. **Gru
 4. Sobald die Reserve erreicht ist, endet die Schätzung. Spätere Sonne verlängert die Laufzeit dann nicht mehr. Ohne aktuelle Prognose und nach dem Prognosezeitraum wird keine weitere PV angerechnet.
 
 Wetter, Abregelung und zusätzliche Verbraucher können die tatsächliche Laufzeit verändern. Fehlende Kapazität, fehlender Ladezustand oder eine unbekannte Last ergeben keine Laufzeitangabe.
+
+## Reservezeitpunkt und Info-Popups
+
+Klappe im Netzbetrieb **Leistung jetzt → Akkurestlaufzeit** auf. Die Zeile unter den Schätzungen nennt das verwendete Lastmodell. Sobald ein gelernter Block vor Erreichen der Reserve zum Einsatz kommt, gilt das **7-Tage-Profil**. Während der Lernphase gilt die **Grundlast**. Im aktiven Inselbetrieb erscheint die Karte direkt bei der Versorgung. Hier bestimmt der **mittlere Inselverbrauch** den Reservezeitpunkt. Die aktuelle Last zeigt daneben, wie lange die Batterie bei gleichbleibendem Momentanverbrauch reichen würde.
+
+| Anzeige | Bedeutung |
+| --- | --- |
+| Batterie über Reserve | Gespeicherte Energie vor Verlusten. Bei 10 kWh Kapazität, 50 % SOC und 10 % Reserve sind es 4 kWh. |
+| Reserve voraussichtlich | Zeitpunkt in der Zeitzone von Home Assistant. Bei bereits erreichter Reserve gilt der Zeitpunkt der Berechnung. Bei einer Profilreichweite von mindestens sieben Tagen ohne ermittelten Endzeitpunkt bleibt das Datum offen. |
+| PV bis Reserve (DC) | Bis zum Reservezeitpunkt erwartete Erzeugung auf der DC-Seite, einschliesslich allfälliger ungenutzter Überschüsse. Bei fehlenden PV-Daten steht ein Strich. Bei einer gemessenen oder prognostizierten Null steht 0 kWh. |
+| Prognosequelle | Stundenwerte, Tageswerte nach Sonnenstand, eine Kombination oder nur die ersten fünf Minuten mit aktueller PV-Leistung. Fehlen beide Quellen, rechnet Open HEMS ohne PV. |
+
+Tippe auf **i** bei einer Schätzung. Das Popup zeigt die Berechnungsgrundlagen und den Vergleich **Ohne PV**. Er verwendet dieselbe Reserve und dieselben Verluste, lässt aber aktuelle und erwartete PV-Erzeugung weg. Der Vergleich im Profil bleibt offen, falls ohne PV bis zur Reserve kein gelernter Block zum Einsatz kommt. Die Grundlast hat einen eigenen Vergleich.
+
+Im Popup **7-Tage-Profil** zeigt jeder Balken den Mittelwert für zwei Stunden. Der hinterlegte Block ist gerade aktiv. Der Lernstand zählt die Blöcke mit mindestens fünf erfassten Minuten. Unter **Messwerte** stehen Leistung, Tage und Messdauer je Block. Das Diagramm ist auch über das Info-Symbol im **7-Tage-Verbrauchsprofil** erreichbar.
+
+Die Info-Symbole bei den Wirkungsgraden öffnen die [Messverläufe für Batterie und Wechselrichter](WIRKUNGSGRAD.md#messverläufe-in-der-systemübersicht). Alle Popups zeigen den Stand beim Öffnen. Schliesse und öffne sie erneut, um den neuesten Stand zu sehen.

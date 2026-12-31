@@ -314,3 +314,29 @@ def profile_autonomy(
         if cursor >= end:
             break
     return ProfileRuntime(None, "beyond", learned, used_baseload)
+
+
+def estimate_details(
+    now: datetime,
+    hours: float | None,
+    without_pv: float | None,
+    intervals: list[tuple[float, float]],
+) -> dict:
+    """Integrate gross DC generation only until the simulated reserve crossing."""
+    result = {"hours": hours, "without_pv": without_pv, "until": None, "pv_kwh": None}
+    if hours is None or not isfinite(hours):
+        return result
+    remaining = hours
+    wh = 0.0
+    for duration, watts in intervals:
+        if remaining <= 0:
+            break
+        wh += min(remaining, duration) * watts
+        remaining -= duration
+    result["pv_kwh"] = wh / 1000
+    try:
+        result["until"] = (now.astimezone(UTC) + timedelta(hours=hours)).isoformat()
+    except OverflowError:
+        # A near-zero demand can put the crossing outside the calendar.
+        pass
+    return result
