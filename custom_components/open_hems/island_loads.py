@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from homeassistant.util import dt as dt_util
 
-from .load_management import WALLBOX_RULE_TARGET
-from .managed_loads import SAMPLE_SKEW, LoadPlan, ManagedLoads
-from .readings import number, reading
-from .workspace import VOLTAGE_UNITS, Decision, blocking_permissions, matches_conditions
+from .island_limits import measure_reserve
+from .load_management import PHASES, WALLBOX_RULE_TARGET
+from .managed_loads import LoadPlan, ManagedLoads
+from .workspace import Decision, blocking_permissions, matches_conditions
 
 if TYPE_CHECKING:
     from .load_controller import LoadController
@@ -93,28 +93,22 @@ class IslandLoads:
             return off
         if self._blocked(row, now):
             return LoadPlan("off", "input_permission")
-        house = c.supply.house(now)
-        amps = c.supply.currents(now)
-        phases = set(c.phases)
-        if (
-            not c.supply.permits(now, backup=True)
-            or house is None
-            or not self.cfg.get("limit_w")
-            or not self.cfg.get("limit_a")
-            or not phases
-            or amps.keys() != phases
-        ):
+        if not c.phases:
             return LoadPlan("off", "island_measurement")
-        if house > self.cfg["limit_w"] or max(amps.values()) > self.cfg["limit_a"]:
-            return LoadPlan("off", "phase_limit")
-        stamps = [c.hass.states.get(self.grid[p]).last_reported for p in phases]
-        stamps.append(c.hass.states.get(self.cfg["house_power"]).last_reported)
-        if max(stamps) - min(stamps) > SAMPLE_SKEW:
-            return LoadPlan("off", "measurement_skew")
-        increase = c._can_increase(now, min(stamps))
+        if key == WALLBOX_RULE_TARGET:
+            required = set(c.charging_phases)
+        elif row["mode"] == "asymmetric":
+            required = set(PHASES)
+        else:
+            required = {p["phase"] for p in row["phases"]}
+        reserve = measure_reserve(c.supply, now, required)
+        if reserve.reason:
+            return LoadPlan("off", reserve.reason)
+        amps = reserve.amps
+        increase = c._can_increase(now, reserve.oldest)
         decision = Decision("on", 0, "island_approved")
         if key == WALLBOX_RULE_TARGET:
-            plan = c._plan_wallbox(
+            return c._plan_wallbox(
                 now,
                 self.grid,
                 c.wallbox,
@@ -124,47 +118,15 @@ class IslandLoads:
                 -10002,
                 increase,
                 None,
+                reserve=reserve,
             )
-        else:
-            plan = self.manager.evaluate(row, decision, now, amps, increase)
-        if plan.increase or plan.writes:
-            # Bound the step even when the load has no power telemetry. For an
-            # adjustable load already running, count only the increase in current.
-            extra = 0.0
-            targets = plan.targets or {p["phase"]: p["maximum"] for p in row["phases"]}
-            for phase, current in targets.items():
-                voltage = reading(
-                    c.hass,
-                    self.cfg.get("voltage", {}).get(phase),
-                    now,
-                    timedelta(seconds=15),
-                )
-                volts = number(voltage, VOLTAGE_UNITS, minimum=1)
-                if (
-                    volts is None
-                    or abs(voltage.last_reported - min(stamps)) > SAMPLE_SKEW
-                ):
-                    return LoadPlan("off", "island_measurement")
-                if c._state(row["switch"]) == "on":
-                    entity = (
-                        c.wallbox.get("ev_" + phase)
-                        if key == WALLBOX_RULE_TARGET
-                        else next(
-                            p["current"] for p in row["phases"] if p["phase"] == phase
-                        )
-                    )
-                    actual = number(
-                        reading(c.hass, entity, now, timedelta(seconds=15)),
-                        {"A": 1, "mA": 0.001},
-                        minimum=0,
-                    )
-                    if actual is None:
-                        return LoadPlan("off", "island_measurement")
-                    current = max(0, current - actual)
-                extra += current * volts
-            if house + extra > self.cfg["limit_w"]:
-                return LoadPlan("off", "phase_limit")
-        return plan
+        if row["mode"] == "switch" and c._state(row["switch"]) != "on":
+            extra = sum(p["maximum"] * reserve.volts[p["phase"]] for p in row["phases"])
+            if reserve.remaining_w is None or extra > reserve.remaining_w:
+                return LoadPlan("off", "island_power_limit")
+        return self.manager.evaluate(
+            row, decision, now, amps, increase, reserve=reserve
+        )
 
     async def update(self, now: datetime) -> None:
         c = self.control

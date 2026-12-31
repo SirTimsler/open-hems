@@ -49,8 +49,17 @@ export function islandSettings(panel, invalidate) {
     box.append(panel.advanced(t("Lastfreigabe und Inselgrenzen","Load approval and island limits"),
       node("p",t("Nur für ausdrücklich angeforderte Lasten. Für eine Freigabe braucht es separate Inselgrenzen mit Reserve, eine aktuelle Hausleistung, Ströme aller verwendeten Phasen sowie Spannungen der Lastphasen. Ohne diese Angaben bleiben die Lasten aus.",
         "Explicit requests only. Set separate limits including headroom, house power, all phase currents and voltages for the load phases. Missing inputs keep loads off.")),
+      node("p",t("Verwende die Dauerleistung im Notstrombetrieb mit Reserve. Kurzzeitige Spitzen bleiben für Anlaufströme frei. Ordne die Ströme und die Spannungen gegen Neutralleiter am Wechselrichterausgang zu.",
+        "Use the continuous backup rating with headroom. Leave peak capacity for inrush. Assign inverter output currents and line-to-neutral voltages.")),
       panel.fields(number(t("Grenze pro Phase (A)","Per-phase limit (A)"),"limit_a",null,0.1,1000),
         number(t("Grenze gesamt (W)","Total limit (W)"),"limit_w",null,1,1000000)),
+      panel.advanced(t("Verfügbare Leistung aus PV und Batterie", "Available solar and battery power"),
+        node("p",t("Optional. Wähle die verfügbare Gesamtleistung oder einzelne Beiträge in W oder kW, etwa PV1, PV2 und die aktuell erlaubte maximale Batterieentladung. Der momentane Batteriefluss ist dafür ungeeignet. Fehlt eine gewählte Quelle, sperrt Open HEMS die Lasten.",
+          "Optional. Select total available power or separate contributions in W or kW, such as PV1, PV2 and the current maximum permitted battery discharge. Actual battery flow is unsuitable. Missing selected inputs block loads.")),
+        node("p",t("Alle Beiträge auf derselben Seite messen. Bei AC-Werten sind 100 % möglich. Bei DC-Werten Umwandlungsverluste und Reserve abziehen. Ohne Quellen gilt die feste Gesamtgrenze.",
+          "Use the same side for all inputs. For AC values you can use 100%. For DC inputs allow for conversion losses and headroom. With no sources the fixed total limit applies.")),
+        number(t("Nutzbarer Anteil der Summe (%)","Usable share of total (%)"), "source_percent", null, 1, 100),
+        panel.entityList(cfg, "available_power", {domain:"sensor", label:t("Verfügbare Leistung","Available power"),add:t("Leistungsquelle hinzufügen","Add power source"),remove:t("Entfernen","Remove")})),
       ...["l1","l2","l3"].map(p => panel.fields(
         panel.field(t("Inselstrom ","Island current ")+p.toUpperCase(),cfg.currents,p,"entity",{after:invalidate}),
         panel.field(t("Inselspannung ","Island voltage ")+p.toUpperCase(),cfg.voltage,p,"entity",{after:invalidate})))));
@@ -151,6 +160,7 @@ function status(t, key) {
     ended:t("Bedarf beendet","Request ended"),failed:t("Versand fehlgeschlagen","Delivery failed"),
     warning:t("Warnung","Warning"),info:t("Information","Information"),
     island_approved:t("Freigabe aktiv","Approval active"),island_paused:t("Gesperrt","Blocked"),
+    measurement_skew:t("Messwerte liegen mehr als 5 Sekunden auseinander", "Readings are more than 5 seconds apart"),
     island_measurement:t("Inselgrenze oder Messwert fehlt","Missing limits or readings"),
   })[key];
 }
@@ -299,6 +309,31 @@ export function runtimeCard(panel, entry, supply, housePower) {
   return card;
 }
 
+function inverterCard(panel, entry, reserve) {
+  const t = translate(panel.language);
+  const card = node("div", null, "metric inverter-reserve");
+  const amps = new Intl.NumberFormat(panel.language, {maximumFractionDigits:2});
+  const current = value => value == null ? "–" : amps.format(value) + " A";
+  card.append(node("small", panel.strings.inverterReserve));
+  if (reserve.remaining_w != null) {
+    const total = node("div", null, "reserve-label");
+    total.append(node("strong", panel.power(reserve.remaining_w) + t(" Reserve", " headroom"), reserve.remaining_w < 0 ? "warning" : null),
+      node("small", t("Gesamtgrenze ", "Total limit ") + panel.power(reserve.limit_w)));
+    card.append(total);
+  }
+  if (Object.keys(reserve.phase_a).length) {
+    const phases = node("div", null, "phase-reserves");
+    for (const [phase, margin] of Object.entries(reserve.phase_a)) {
+      const item = node("div");
+      item.append(node("small", phase.toUpperCase()), node("strong", current(margin), margin < 0 ? "warning" : null));
+      phases.append(item);
+    }
+    card.append(phases, node("p", t("Symmetrisch je Phase · ", "Balanced per phase · ") + current(reserve.symmetric_a)));
+  }
+  if (reserve.reason) card.append(node("p", status(t, reserve.reason) || panel.strings[reserve.reason], "warning"));
+  return panel.withInfo(card, entry, "inverterReserve");
+}
+
 export function supplyCard(panel, entry, supply, notifications, housePower) {
   const t = translate(panel.language);
   const card = node("section", null, "supply-card metric");
@@ -323,7 +358,10 @@ export function supplyCard(panel, entry, supply, notifications, housePower) {
     if (supply.battery_control) card.append(node("p",t("Batteriesteuerung pausiert. Vorherige Vorgaben am Wechselrichter prüfen.",
       "Battery control paused. Check earlier inverter settings.")));
   }
-  if (supply.active && supply.mode==="island") card.append(runtimeCard(panel, entry, supply, housePower));
+  if (supply.active && supply.mode==="island") {
+    if (supply.inverter_reserve) card.append(inverterCard(panel, entry, supply.inverter_reserve));
+    card.append(runtimeCard(panel, entry, supply, housePower));
+  }
   for (const id of supply.pending_off || []) card.append(node("p",t("Ausschalten unbestätigt · ","Switch-off unconfirmed · ")+id,"warning"));
   for (const item of notifications?.requests || []) {
     const row=node("div",null,"decision");

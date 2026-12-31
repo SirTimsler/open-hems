@@ -823,6 +823,97 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             await button("Erneut laden").click()
             await expect(button("Konfiguration")).to_be_enabled()
 
+    async def test_inverter_reserve_save_and_reload(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        draft = _snapshot(entry)
+        phases = ("l1", "l2", "l3")
+        draft["options"]["workspace"] = {
+            "island": {
+                "mode": "active",
+                "frequency": "sensor.hz",
+                "house_power": "sensor.house",
+                "limit_a": 16,
+                "limit_w": 8000,
+                "currents": {p: "sensor.i_" + p for p in phases},
+                "voltage": {p: "sensor.u_" + p for p in phases},
+            }
+        }
+        core, options = _validated(entry, draft, [], self.hass)
+        self.hass.config_entries.async_update_entry(entry, data=core, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        async with self.panel() as (page, button, _):
+
+            async def limits():
+                await button("Konfiguration").click()
+                await button("Zuleitung").click()
+                await open_details()
+
+            async def open_details():
+                for label in (
+                    "Lastfreigabe und Inselgrenzen",
+                    "Verfügbare Leistung aus PV und Batterie",
+                ):
+                    summary = page.get_by_text(label, exact=True)
+                    if not await summary.evaluate("e => e.parentElement.open"):
+                        await summary.click()
+
+            await limits()
+            await button("Leistungsquelle hinzufügen").click()
+            await open_details()
+            await page.locator("open-hems-overview").evaluate("""panel => {
+                panel.hass = {...panel._hass, states:{"sensor.available":{state:"5",attributes:{unit_of_measurement:"kW"}}}};
+            }""")
+            source = page.get_by_label("Verfügbare Leistung", exact=True)
+            percent = page.get_by_label("Nutzbarer Anteil der Summe (%)")
+            await source.fill("sensor.available")
+            await page.keyboard.press("Enter")
+            await percent.fill("90")
+            await button("«Zuleitung» speichern").click()
+            await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            coordinator = self.hass.data["open_hems"][entry.entry_id]
+            self.assertEqual(
+                coordinator.load.supply.cfg["available_power"], ["sensor.available"]
+            )
+            at = datetime.now(UTC) + timedelta(minutes=1)
+            readings = [("available", 5, "kW"), ("hz", 51, "Hz"), ("house", 1050, "W")]
+            for p, value in zip(phases, (2, 2, 1)):
+                readings.extend([("i_" + p, value, "A"), ("u_" + p, 230, "V")])
+            for seconds in (-10, -5, 0):
+                stamp = at + timedelta(seconds=seconds)
+                for key, value, unit in readings:
+                    self.hass.states.async_set(
+                        "sensor." + key,
+                        value,
+                        {"unit_of_measurement": unit},
+                        timestamp=stamp.timestamp(),
+                    )
+                with patch("homeassistant.util.dt.utcnow", return_value=stamp):
+                    await coordinator.async_refresh()
+            with patch("homeassistant.util.dt.utcnow", return_value=at):
+                for width in (360, 1280):
+                    await page.set_viewport_size({"width": width, "height": 820})
+                    await page.reload()
+                    card = page.locator(".inverter-reserve")
+                    await expect(card).to_contain_text("3.45 kW Reserve")
+                    await expect(card).to_contain_text("Symmetrisch je Phase · 5 A")
+                    await expect(card.locator(".phase-reserves strong")).to_have_text(
+                        ["14 A", "14 A", "15 A"]
+                    )
+                    self.assertTrue(
+                        await card.evaluate(
+                            "el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth"
+                        )
+                    )
+                    await button("Info zu Wechselrichterreserve").click()
+                    await expect(page.get_by_role("dialog")).to_contain_text(
+                        "Phasenspannungen"
+                    )
+                    await page.keyboard.press("Escape")
+                    await limits()
+                    await expect(source).to_have_value("sensor.available")
+                    await expect(percent).to_have_value("90")
+
     async def test_island_runtime_countdown_and_average(self):
         self.set_measurements()
         entry = await self.add_open_hems()

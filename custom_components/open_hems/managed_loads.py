@@ -10,10 +10,11 @@ from typing import TYPE_CHECKING
 from homeassistant.util import dt as dt_util
 
 from .load_management import DEFAULT_FUSE, DEFAULT_RESERVE, PHASES
-from .readings import number, reading
+from .readings import number, oldest_report, reading
 from .workspace import VOLTAGE_UNITS, Decision, decide
 
 if TYPE_CHECKING:
+    from .island_limits import InverterReserve
     from .load_controller import LoadController
 
 _SAMPLE_AGE = timedelta(seconds=15)
@@ -185,6 +186,7 @@ class ManagedLoads:
         amps: dict,
         can_increase: bool,
         on: bool,
+        reserve: InverterReserve | None = None,
     ) -> tuple[str, dict, dict]:
         controller = self.controller
         caps = {row["phase"]: row["maximum"] for row in load["phases"]}
@@ -202,6 +204,11 @@ class ManagedLoads:
                     or abs(state.last_reported - mains.last_reported) > SAMPLE_SKEW
                 ):
                     return "missing_measurement", {}, {}
+                if reserve and (
+                    value > amps[phase]
+                    or not reserve.include_sample(oldest_report(state, now))
+                ):
+                    return "island_measurement", {}, {}
                 actual[phase] = value
 
         asymmetric = load["mode"] == "asymmetric"
@@ -212,6 +219,8 @@ class ManagedLoads:
             if inputs is None:
                 return "imbalance_or_voltage", {}, {}
             limits, volts, base = inputs
+            if reserve:
+                limits = reserve.cap(limits, actual)
             desired = {}
             setpoints = {}
             for row in load["phases"]:
@@ -238,6 +247,11 @@ class ManagedLoads:
                 min(caps[phase], self.limit - max(0, amps[phase] - actual[phase]))
                 for phase in caps
             )
+            if reserve:
+                capped = min(reserve.cap(dict.fromkeys(caps, budget), actual).values())
+                if capped < budget and (capped <= 0 or capped < load["minimum"]):
+                    return "island_power_limit", {}, {}
+                budget = capped
             output = load["common_output"]
             target = controller._number_setpoint(output, budget, load["minimum"])
             if target is None or target[1] <= 0:
@@ -254,6 +268,8 @@ class ManagedLoads:
         now: datetime,
         amps: dict,
         can_increase: bool,
+        *,
+        reserve: InverterReserve | None = None,
     ) -> LoadPlan:
         """Apply the same interlocks in a draft and in the live controller."""
         state = self.hass.states.get(load["switch"])
@@ -283,7 +299,9 @@ class ManagedLoads:
             ):
                 return LoadPlan("off", "phase_limit")
         else:
-            status, targets, setpoints = self._adjust(load, now, amps, can_increase, on)
+            status, targets, setpoints = self._adjust(
+                load, now, amps, can_increase, on, reserve
+            )
             if status != "ready":
                 return LoadPlan("off", status, targets)
             for entity, (current, requested) in setpoints.items():

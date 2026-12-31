@@ -61,6 +61,7 @@ _REFERENCE_FIELDS = {
     "frequency",
     "contact",
     "house_power",
+    "available_power",
     "inverter_ac",
     "inverter_dc",
     "profile_exclusions",

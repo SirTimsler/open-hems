@@ -25,6 +25,7 @@ from .coordinator import OpenHemsCoordinator
 from .energy import energy_balance
 from .energy_costs import COST_ENERGY_UNITS
 from .formula import DEFAULT_FORMULA_DECIMALS
+from .island_limits import measure_reserve
 from .load_controller import (
     CURRENT_SOURCE_AGE,
     CURRENT_UNITS,
@@ -91,7 +92,7 @@ async def async_show_overview(hass: HomeAssistant, version: str) -> None:
         hass,
         frontend_url_path=_PANEL_PATH,
         webcomponent_name="open-hems-overview",
-        module_url=f"{_MODULE_PATH}?v={version}-island-budget1",
+        module_url=f"{_MODULE_PATH}?v={version}-island-limits1",
         sidebar_title="Open HEMS",
         sidebar_icon="mdi:home-lightning-bolt-outline",
         require_admin=True,
@@ -384,6 +385,15 @@ def overview_snapshot(
         point("pv", "pv_power", entity, units=POWER_TO_WATTS, minimum=0)
     if supply.paused:
         if supply.island:
+            for entity in supply.cfg.get("available_power", []):
+                point(
+                    "energy",
+                    "available_power",
+                    entity,
+                    age=min(CURRENT_SOURCE_AGE, supply.max_age),
+                    units=POWER_TO_WATTS,
+                    minimum=0,
+                )
             point(
                 "energy",
                 "backup_power",
@@ -836,6 +846,10 @@ def overview_snapshot(
             "count": supply.count,
             "house_entity": coordinator.island_demand.entity,
             "estimated": coordinator.island_demand.estimated,
+            "inverter_reserve": measure_reserve(supply, now).summary()
+            if supply.island
+            and (supply.cfg.get("currents") or supply.cfg.get("limit_a"))
+            else None,
             "island_current": coordinator.island_demand.current,
             "island_average": coordinator.island_demand.average,
             "island_remaining": coordinator.island_demand.remaining,

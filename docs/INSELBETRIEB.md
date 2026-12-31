@@ -43,6 +43,34 @@ Die Berechnung beginnt mit aktuellen Messwerten im bestätigten Inselbetrieb. Vo
 - Auch nach Zustimmung prüft Open HEMS Abschaltbestätigung, Eingangsfreigaben, aktive Aussperrungen, Mindestpause, Hausleistung, Phasenströme und Leistungsreserve. Strom- und Spannungsmessungen dürfen höchstens 15 Sekunden alt sein. Die Steuerung wartet nach einer Erhöhung auf neue Messwerte und mindestens 15 Sekunden. Bei fehlenden Voraussetzungen kann die Last trotz Freigabe aus bleiben. Liegen die Voraussetzungen wieder vor, darf sie beim selben genehmigten Bedarf erneut starten.
 - Unter **Benachrichtigungen** lassen sich zusätzlich Meldungen für eine Versorgungsart, eine sperrende Eingangsfreigabe oder die erfüllten Bedingungen einer aktivierten Last-, Geräte- oder Batterieregel anlegen. Der Auslöser bestätigt keine Schaltung. Wähle Titel, Text, Art und optional einen Wiederholungsabstand. Bei 0 Minuten erfolgt eine Meldung pro Eintritt. Der Verlauf enthält die letzten 30 Ereignisse seit dem Laden der Integration.
 
+## Wechselrichterreserve
+
+Unter **Zuleitung → Backup / Inselbetrieb → Lastfreigabe und Inselgrenzen** trägst du die **Dauerleistung** für den Notstrombetrieb in W und die Stromgrenze je Aussenleiter in A ein. Plane die erforderliche Reserve bereits bei diesen Werten ein. Kurzzeitige Spitzenleistungen bleiben für Anlaufvorgänge frei. Die Hauptsicherung am Netzanschluss bestimmt diese Grenzen im Inselbetrieb nicht.
+
+Ordne die gesamte versorgte AC-Hausleistung, die Ausgangsströme und die Spannungen gegen Neutralleiter zu. Wenn ein Wechselrichter allein das ganze Haus versorgt, kannst du seine AC-Abgabe ausdrücklich als Hausleistung auswählen. Die automatische Ersatzmessung der Laufzeitschätzung reicht für eine Lastfreigabe nicht aus. Überprüfe die Phasenzuordnung von Zuleitung, Wechselrichter und Verbrauchern.
+
+### Verfügbare Leistung aus PV und Batterie
+
+Ohne zusätzliche Quellen gilt die feste Gesamtgrenze. Wenn sich die verfügbare Leistung während des Betriebs ändert, kannst du unter **Verfügbare Leistung aus PV und Batterie** eine zusätzliche Grenze hinterlegen.
+
+- Wähle entweder eine Gesamtleistung oder getrennte Beiträge, zum Beispiel die aktuelle Leistung von PV1 und PV2 und die **aktuell maximal zulässige Entladeleistung** des Batteriemanagements. Verwende jede Quelle genau einmal. Die momentane Batterieentladung sagt nicht aus, wie viel die Batterie liefern könnte. Verwende weder Ladezustand noch Tagesprognose oder DC-Gesamtleistung mit bereits enthaltenem Batterieanteil als zusätzlichen Beitrag.
+- Alle Quellen müssen auf derselben Seite gemessen sein und nichtnegative Leistungswerte liefern. **Nutzbarer Anteil der Summe (%)** ist bei gewählten Quellen erforderlich. Bei bereits verfügbarer AC-Leistung sind 100 % möglich. Bei DC-Werten berücksichtige Umwandlungsverluste und eine geeignete Reserve. Der Faktor ist unabhängig von den für die Laufzeit geschätzten Wirkungsgraden.
+- Open HEMS multipliziert die Summe mit diesem Anteil und wählt den kleineren Wert aus Ergebnis und fester Gesamtgrenze. Bei 1 kW PV, 5 kW verfügbarer Batterieentladung und 90 % Anteil ergeben sich beispielsweise 5,4 kW. Ein Messwert von 0 W zählt. Fehlt ein gewählter Beitrag oder ist er veraltet, sperrt Open HEMS die Freigabe und fordert das Abschalten laufender verwalteter Lasten an.
+
+### Was die Übersicht anzeigt
+
+| Anzeige | Berechnung |
+| --- | --- |
+| Gesamtreserve | Wirksame Gesamtgrenze abzüglich versorgter Hausleistung |
+| L1, L2, L3 | Stromgrenze pro Phase abzüglich Betrag des jeweiligen Ausgangsstroms |
+| Symmetrisch je Phase | Kleinerer Wert aus knappster Phasenreserve und Gesamtreserve geteilt durch die Summe der gemessenen Phasenspannungen, mindestens 0 A |
+
+**Beispiel** · Bei 8’000 W Dauerleistung, 16 A je Phase, dreimal 230 V und noch keiner Last ergibt sich für gleichmässige Belastung rund 11,59 A je Phase. Mit 4’000 W Hausverbrauch und 14 A, 2 A, 2 A verbleiben 4’000 W und 2 A, 14 A, 14 A. Symmetrisch bleiben 2 A je Phase. Eine einzelne 13-A-Last an L2 beansprucht rechnerisch 2’990 W und passt noch in beide Grenzen. An L1 wäre sie gesperrt.
+
+Die Phasenreserven sind keine voneinander unabhängigen Leistungszusagen. Für eine Schaltlast rechnet Open HEMS beim Start mit ihrem Maximalstrom. Bei einstellbaren Verbrauchern und der Wallbox begrenzt es die Sollwerte vor dem Runden auf die Geräteschritte. Es berücksichtigt nur zusätzliche Ströme und rechnet eine vorgesehene Senkung auf einer anderen Phase erst nach der Messung an. Mindeststrom, bestätigte Phasenzuordnung und die Schieflastprüfung für asymmetrische Lasten bleiben wirksam.
+
+Die für eine Freigabe benötigten Messungen müssen aktuell sein und dürfen höchstens fünf Sekunden auseinanderliegen. Für Hausleistung, Quellen, Ströme und Spannungen gilt in der Freigabeprüfung eine Obergrenze von 15 Sekunden. Eine überschrittene Grenze kann eine bereits freigegebene Last abschalten. Die Zustimmung für den laufenden Bedarf ersetzt keine Prüfung. Die **Wechselrichterreserve** betrifft die momentan mögliche Leistung. Das **Verbrauchsbudget** weiter unten ist ein Richtwert für den Durchschnitt bis zur nächsten PV-Deckung.
+
 ## Restlaufzeit im Inselbetrieb
 
 Sobald Open HEMS im Modus **Aktiv** die Insel bestätigt, zeigt die Übersicht bei der Versorgung **Akkurestlaufzeit wird ermittelt**, die aktuelle Last und die noch fehlende Messzeit. Der Countdown startet bei 5:00. Die Zeit vor der Bestätigung zählt nicht. Im Modus **Beobachten** wird keine Inselprognose erstellt.

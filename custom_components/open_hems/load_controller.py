@@ -21,6 +21,7 @@ from .const import DOMAIN
 from .decision_log import DecisionLog
 from .device_rules import DeviceRules, device_targets, plan_device_rules
 from .island import Supply
+from .island_limits import InverterReserve
 from .island_loads import IslandLoads
 from .load_management import (
     DEFAULT_CHARGE_MAX,
@@ -43,7 +44,7 @@ from .managed_loads import SAMPLE_SKEW, LoadPlan, ManagedLoads
 from .notifications import Notifications
 from .outputs import claim_command_target
 from .pv_dispatch import PVDispatch
-from .readings import input_state, number, reading
+from .readings import input_state, number, oldest_report, reading
 from .tariff_source import TariffSource
 from .vse_source import VseSource
 from .vse_tariffs import ZONE
@@ -424,6 +425,8 @@ class LoadController:
         block_priority: int,
         can_increase: bool,
         guard: str | None,
+        *,
+        reserve: InverterReserve | None = None,
     ) -> LoadPlan:
         """Derive an effective enable state separately from the rule request."""
         if guard:
@@ -455,6 +458,11 @@ class LoadController:
                 return LoadPlan("off", "missing_measurement")
             if abs(ev.last_reported - mains.last_reported) > SAMPLE_SKEW:
                 return LoadPlan("off", "measurement_skew")
+            if reserve and (
+                not reserve.include_sample(oldest_report(ev, now))
+                or (switch == "on" and value > amps[phase])
+            ):
+                return LoadPlan("off", "island_measurement")
             charging[phase] = value if switch == "on" else 0.0
         if not charging or not charging.keys() <= amps.keys():
             return LoadPlan("off", "missing_measurement")
@@ -463,6 +471,13 @@ class LoadController:
         )
         budget = wallbox_budget(limit, amps, charging, maximum)
         minimum = wallbox.get("minimum_a", DEFAULT_CHARGE_MIN)
+        if reserve:
+            capped = min(
+                reserve.cap(dict.fromkeys(charging, budget), charging).values()
+            )
+            if capped < minimum <= budget:
+                return LoadPlan("off", "island_power_limit")
+            budget = capped
         output = wallbox["current_number"]
         target = self._number_setpoint(output, budget, minimum)
         if target is None:
