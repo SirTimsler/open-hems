@@ -86,6 +86,8 @@ Diese automatische Ersatzmessung gilt nur für die Inselprognose. Lastfreigaben 
 
 ## Verbrauchsbudget im Inselbetrieb
 
+Die [Beispiele mit 20 % und 30 % SOC](LAUFZEIT_PRUEFEN.md#zwei-morgen-mit-derselben-pv-prognose) vergleichen Laufzeit, Verbrauchsbudget und Wechselrichterreserve bei derselben Last.
+
 Nach fünf gültigen Messminuten zeigt die Übersicht neben der Restlaufzeit das **Verbrauchsbudget** und den **Spielraum**. Das Budget beantwortet die Frage, wie viel das Haus bis zur nächsten ausreichenden PV-Produktion im Mittel verbrauchen kann.
 
 1. Open HEMS sucht in der aktuellen Stundenprognose für heute und morgen die erste Stunde, in der die PV-Leistung den mittleren Notstromverbrauch deckt. Bei einer DC-Prognose berücksichtigt es den Wirkungsgrad des Wechselrichters. Der Beginn dieser Stunde ist der Zielzeitpunkt in der Zeitzone von Home Assistant.
