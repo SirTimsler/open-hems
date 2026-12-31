@@ -135,6 +135,8 @@ Unter **Open HEMS → Konfiguration** lassen sich Zuleitung, Regeln, Lasten, Mes
 
 ### Inselbetrieb und Restlaufzeit
 
+Die [Anleitung zur Laufzeitprüfung](docs/LAUFZEIT_PRUEFEN.md) zeigt an zwei Beispielen, wie sich dieselbe PV-Prognose bei 20 % und 30 % Ladezustand auswirkt. Dort findest du auch Hinweise zu fehlenden Messwerten.
+
 Unter **Zuleitung → Backup / Inselbetrieb** kannst du die Versorgung anhand einer frei wählbaren Hausfrequenz beobachten. Im aktiven Modus pausieren Tarifregeln und reguläre Schaltungen ausserhalb des bestätigten Netzbetriebs. Die Grundlast ist auch mit ausgeschalteter Inselerkennung in der Übersicht und unter **Regeln → Bedingung → Quelle** verfügbar. Bei hinterlegter Kapazität und gültigen Messungen schätzt die Übersicht die Akkurestlaufzeit bei Grundlast und bei aktueller Last. Im Netzbetrieb kommt eine dritte Schätzung nach dem 7-Tage-Verbrauchsprofil hinzu. Im aktiven Inselbetrieb erscheint die Restlaufzeit nach fünf gültigen Messminuten. Sie beruht auf dem tatsächlichen Notstromverbrauch der letzten maximal 60 Minuten einschliesslich Spitzen. Alle Schätzungen berücksichtigen die PV-Prognose. Mit aktueller Stundenprognose zeigt das [Verbrauchsbudget](docs/INSELBETRIEB.md#verbrauchsbudget-im-inselbetrieb), wie viel das Haus bis zur erwarteten PV-Deckung im Mittel verbrauchen kann und wie weit die aktuelle Last darüber oder darunter liegt.
 
 Die [Wechselrichterreserve](docs/INSELBETRIEB.md#wechselrichterreserve) zeigt die freie Gesamtleistung, den Spielraum je Phase und den noch möglichen symmetrischen Strom. Für freigegebene Lasten gelten Dauerleistung und Phasengrenzen gemeinsam. Optional begrenzt die verfügbare PV- und Batterieleistung die Freigabe zusätzlich.
