@@ -27,6 +27,7 @@ from .const import DOMAIN
 from .coordinator import OpenHemsCoordinator
 from .energy_costs import COVERAGE_KEYS, LIFETIME_COST_KEYS
 from .formula import DEFAULT_FORMULA_DECIMALS
+from .runtime_metrics import metric_units
 
 
 def _power_sensor(key: str, name: str) -> SensorEntityDescription:
@@ -158,6 +159,26 @@ async def async_setup_entry(
 ) -> None:
     coordinator = hass.data[DOMAIN][entry.entry_id]
     descriptions = list(SENSORS)
+    classes = {
+        "W": SensorDeviceClass.POWER,
+        "A": SensorDeviceClass.CURRENT,
+        "kWh": SensorDeviceClass.ENERGY,
+        "h": SensorDeviceClass.DURATION,
+        None: SensorDeviceClass.TIMESTAMP,
+    }
+    descriptions.extend(
+        SensorEntityDescription(
+            key=key,
+            translation_key=key,
+            native_unit_of_measurement=unit,
+            device_class=classes.get(unit),
+            suggested_display_precision=2 if unit else None,
+            state_class=SensorStateClass.MEASUREMENT
+            if unit in ("A", "W", "%")
+            else None,
+        )
+        for key, unit in metric_units(coordinator).items()
+    )
     if coordinator.energy_costs.enabled:
         descriptions.extend(_LIFETIME_COST_SENSORS)
         descriptions.extend(
@@ -263,6 +284,29 @@ class OpenHemsSensor(CoordinatorEntity[OpenHemsCoordinator], SensorEntity):
     @property
     def extra_state_attributes(self) -> dict | None:
         key = self.entity_description.key
+        if key in ("battery_efficiency", "inverter_efficiency"):
+            return {
+                "source": self.coordinator.runtime_efficiency[
+                    key.removesuffix("_efficiency")
+                ]["source"]
+            }
+        if key in (
+            "runtime_dynamic",
+            "runtime_until",
+            "runtime_pv_energy",
+            "runtime_current",
+        ):
+            details = self.coordinator.runtime_details
+            model = details.get("model")
+            if key == "runtime_current":
+                model = "current" if model == "island" else "now"
+            return {
+                "model": model,
+                "pv_source": self.coordinator.pv_method,
+                "reserve_soc": self.coordinator.data.get("runtime_reserve_soc"),
+            }
+        if key in ("island_current", "island_average"):
+            return {"estimated": self.coordinator.island_demand.estimated}
         if key in ("island_budget", "island_margin"):
             until = self.coordinator.data.get("island_budget_until")
             return {"budget_until": until.isoformat()} if until else None

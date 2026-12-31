@@ -30,6 +30,10 @@ class IslandDemand:
         self.remaining = _REQUIRED
         self.rolling = False
 
+    @property
+    def progress(self) -> float:
+        return (_REQUIRED - self.remaining) * 100 / _REQUIRED
+
     def update(self, now: datetime, supply: Supply, flow: dict) -> None:
         """Use inverter AC only for this estimate, never for load permissions."""
         house = supply.cfg.get("house_power")

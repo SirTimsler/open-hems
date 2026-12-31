@@ -80,7 +80,26 @@ Nach 168 Stunden endet die Berechnung. Ist die Reserve dann noch nicht erreicht,
 
 Wenn ein Abzug fehlt, veraltet oder negativ ist oder die Summe der Abzüge die Hausleistung übersteigt, bleibt das Intervall offen. Bereits erfasste Mittelwerte bleiben sichtbar. Die Abzüge gelten für das Profil und die darauf beruhende Restlaufzeit. Bei ungültigen Abzügen pausiert die Profilschätzung. Die aktuelle Hausleistung, die Energiekosten und die bisherige 15-Minuten-Grundlast für Regeln und Akkurestlaufzeit bleiben unverändert. Ohne Abzüge enthält das Profil auch die Verbrauchsspitzen.
 
-Open HEMS speichert höchstens 84 Zeitblöcke mit Leistungsintegral und Messdauer lokal in Home Assistant. Der Zwischenstand wird bei laufender Erfassung etwa alle 15 Minuten und beim regulären Entladen gesichert. Bei einem abrupten Stromausfall können die jüngsten Minuten fehlen. Ein Wechsel der relevanten Messquellen, ihrer Vorzeichen, der abgezogenen Verbraucher oder der Zeitzone startet das Profil neu. Die Konfigurationssicherung enthält die Zuordnungen der Verbraucher. Die Messhistorie bleibt bei der jeweiligen Installation.
+Open HEMS speichert höchstens 84 Zeitblöcke mit Leistungsintegral und Messdauer lokal in Home Assistant. Der Zwischenstand wird bei laufender Erfassung etwa alle 15 Minuten und beim regulären Entladen gesichert. Bei einem abrupten Stromausfall können die jüngsten Minuten fehlen. Ein Wechsel der relevanten Messquellen, ihrer Vorzeichen, der abgezogenen Verbraucher oder der Zeitzone startet das Profil neu. Die Konfigurationssicherung enthält die Zuordnungen der Verbraucher. Das Profil kannst du [optional mitsichern](#lerndaten-sichern).
+
+## Laufzeitwerte in Home Assistant und Regeln
+
+Unter **Regeln** kannst du die folgenden Werte als Bedingungen auswählen. Welche Sensoren erscheinen, hängt von der eingerichteten Anlage ab. Open HEMS verwendet die in Home Assistant registrierten Entitäten. Bestehende Regeln und Prioritäten bleiben erhalten.
+
+| Wert | Bedeutung |
+| --- | --- |
+| Dynamische Akkurestlaufzeit | Wie auf der Karte in der Systemübersicht gilt im Netzbetrieb das Verbrauchsprofil, während der Lernphase ersatzweise die Grundlast. Im bestätigten Inselbetrieb gilt der mittlere Notstromverbrauch nach fünf gültigen Messminuten. Bei der Anzeige **≥ 7 Tage** bleibt der Stundenwert offen. Den geschätzten Zeitpunkt der Reserve gibt es separat in Home Assistant. |
+| Restlaufzeit bei momentaner Last inkl. Notstrom | Rechnet mit der aktuellen Last. Im Inselbetrieb kann die AC-Leistung des Wechselrichters die Hausmessung für die Schätzung ersetzen. |
+| Batterieenergie über Reserve und PV-Erzeugung bis zur Reserve | Die gespeicherte Energie oberhalb des Reserve-SOC der Schätzung ist in kWh vor Verlusten angegeben. Die geschätzte PV-Energie auf der DC-Seite erscheint separat. |
+| Wirksamer Mindest-SOC und verfügbare Energie über Morgenreserve | Die aktive Batterieregel bestimmt die Entladegrenze. Bei aktiver Morgenreserve siehst du zusätzlich, wie viele kWh darüber noch zur Verfügung stehen. Der Reserve-SOC der Laufzeitschätzung bleibt ein eigener Wert. |
+| Wirkungsgrade und Verluste | Die Schätzung zeigt den Batteriewirkungsgrad je Richtung und den angerechneten Wechselrichterwirkungsgrad. Sind die Verluste bereits berücksichtigt, entfällt der zweite Wert. Der gemessene Wirkungsgrad und die Verluste in W benötigen ein gültiges AC/DC-Messpaar. |
+| Hochgerechnete Batteriekapazität | Der letzte abgeschlossene Messpunkt der gewählten Batterieformel gilt für höchstens 30 Tage. Ohne Auswahl muss genau eine passende SOC-Zählung eingerichtet sein. Die Hochrechnung ersetzt die konfigurierte Kapazität nicht automatisch. |
+| Lernfortschritt | Beim Verbrauchsprofil zählt der Anteil der zwölf verwendbaren Zeitblöcke. Bei der Kapazität zählt der weniger weit fortgeschrittene Lade- oder Entladezähler. Beim Notstromverbrauch zählen die ersten fünf gültigen Messminuten. |
+| Inselbetrieb | Vergleiche den aktuellen und den mittleren Notstromverbrauch mit dem Verbrauchsbudget. Die Wechselrichterreserve zeigt die verbleibende Leistung in W, die Stromreserve je Aussenleiter und den symmetrisch verfügbaren Strom. Negative Einzelreserven zeigen eine Überschreitung. |
+
+Für **Schöne Zukunft** kannst du die bestehende Prognosebedingung um eine Mindestlaufzeit ergänzen. Für die PV-Ladeplanung kannst du die Batterieenergie über Reserve abfragen. Soll eine Last nur bei genügender Morgenreserve bevorzugt werden, verwende die verfügbare Energie darüber als zusätzliche Bedingung der Lastregel. Die Schutzgrenzen des Lastmanagements gelten weiterhin.
+
+Regeln lesen den zuletzt in Home Assistant veröffentlichten Wert. Dieser kann aus dem vorherigen Aktualisierungszyklus stammen. Vermeide Rückkopplungen, etwa wenn eine Regel ihren eigenen Mindest-SOC als Einschaltbedingung verwendet. Fehlende Messwerte gelten nicht als gemessene Null.
 
 ## Betriebsprotokoll exportieren
 
@@ -91,6 +110,8 @@ Für eine unerwartete Entladung um 00:01 Uhr empfiehlt sich das Zeitfenster von 
 | Ereignis | Worauf du achten kannst |
 | --- | --- |
 | `system` | `tariff` ist `low` für NT und `high` für HT. `battery_w` ist beim Entladen positiv und beim Laden negativ. `null` bedeutet, dass ein Wert fehlt. Die Einträge enthalten auch SOC, PV- und Netzleistung, Versorgungsart, Überlaststatus und Entscheidungen zu gesteuerten Lasten. |
+| `runtime` | Prüfe das Laufzeitmodell, die Messquellen, fehlende Werte, Wirkungsgrade, das Alter der Stundenprognose in Sekunden und die Reserven. Unter `cycles` findest du je Messung den letzten Kapazitätswert und mögliche Unterbrechungsgründe. |
+| `learning_restored` | Zeigt die Anzahl übernommener Profiltage und Kapazitätsreihen beim Wiederherstellen. |
 | `battery` | Vergleiche die angeforderte Betriebsart `mode_requested` mit der Rückmeldung `mode_reported`. `mode_source` benennt den Ursprung, etwa `mode_rule` für eine Betriebsartregel, `charge_limit` für eine Ladegrenze oder `default` für die Standardautomatik. Prüfe auch Sperren unter `block` und die Morgenreserve unter `morning`. |
 | `battery.rules` | Die Liste im Batterieeintrag zeigt aktivierte Regeln. Die Position zählt alle Batterieregeln von oben, einschliesslich deaktivierter Regeln. `selected` kennzeichnet die Auswahl je Funktion, `device_rule_priority` eine überstimmte Regel. `checks` enthält die geprüften Bedingungen in ihrer Reihenfolge. Eine Gruppe hat ein gemeinsames Ergebnis. |
 | `command` | `sending` bezeichnet den Versuch, `accepted` die Annahme durch Home Assistant und `failed` einen Fehlschlag. `confirmed` zeigt, ob die Entität den Sollwert gemeldet hat. `output: mode` bezeichnet die Batteriebetriebsart. Die Ausgangsnummer gilt bis zum Neuladen. |
@@ -117,6 +138,14 @@ Mit **Entwurf prüfen** öffnest du den Import im Reiter **Start**. Über **Bere
 Aktiviere **Kostenhistorie mitsichern**, um die Tageswerte, Datenabdeckung, abgeschlossenen Lastvergleiche und kumulierten Beträge zusätzlich zu exportieren. Aktiviere beim Einlesen **Bisherige Kostenhistorie durch die Sicherung ersetzen**, wenn du die Beträge aus der Datei übernehmen willst. Die Historie wird beim Speichern ersetzt. Die Recorder-Messhistorie wird separat über Home Assistant gesichert.
 
 Open HEMS hält den laufenden und bis zu 400 frühere Kalendertage als Tageswerte vor. Die Beträge älterer Tage bleiben in den kumulierten Werten enthalten. Das gilt auch beim Import einer älteren Sicherung mit 402 Tageswerten.
+
+### Lerndaten sichern
+
+1. Aktiviere **Lerndaten mitsichern** vor dem Export. Diese Auswahl ist unabhängig von der Kostenhistorie. Auch eine Vorlage ohne Entitätszuordnungen enthält dann Verbrauchswerte und Zeitangaben.
+2. Aktiviere **Bisherige Lerndaten durch die Sicherung ersetzen** vor dem Einlesen. Prüfe bei einer Neuzuordnung, dass alle Messpunkte noch dieselbe Anlage und dieselben Verbraucher erfassen.
+3. Prüfe den Entwurf. Erst **Import speichern** ersetzt das 7-Tage-Verbrauchsprofil, die Wechselrichterkurven für Netz- und Inselbetrieb und bis zu 30 abgeschlossene Kapazitätsmessungen je Formel. Die Werte erscheinen mit der nächsten regulären Aktualisierung. Abgelaufene Profiltage entfallen.
+
+Open HEMS prüft unter anderem Zeitzone, Messmethode, Anzahl der abgezogenen Verbraucher und Zielwerte der SOC-Zähler. Wenn du eine zugehörige Formel verwirfst, importiere die Datei erneut ohne Lerndaten. Laufende Messintervalle, Schaltfreigaben und das Betriebsprotokoll sind in den Lerndaten nicht enthalten.
 
 ## Kontaktart der Eingänge
 

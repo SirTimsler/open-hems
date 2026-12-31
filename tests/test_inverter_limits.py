@@ -126,6 +126,21 @@ class InverterTest(HomeAssistantTestCase):
     def reserve(self):
         return measure_reserve(self.control.supply, self.now).summary()
 
+    async def test_published_reserve_matches_limits_and_expires(self):
+        self.reading("i_l1", 17, "A")
+        with patch.object(dt_util, "utcnow", return_value=self.now):
+            await self.coordinator.async_refresh()
+        data = self.coordinator.data
+        self.assertEqual(data["island_remaining_l1"], -1)
+        self.assertEqual(data["island_remaining_w"], 6900)
+        self.assertEqual(data["island_symmetric_a"], 0)
+        with patch.object(
+            dt_util, "utcnow", return_value=self.now + timedelta(seconds=90)
+        ):
+            await self.coordinator.async_refresh()
+        for key in ("island_remaining_l1", "island_remaining_w", "island_symmetric_a"):
+            self.assertIsNone(self.coordinator.data[key])
+
     async def test_independent_limits_and_unbalanced_load(self):
         self.assertEqual(self.reserve()["symmetric_a"], 10)
         self.reading("i_l1", -14000, "mA")

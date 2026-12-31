@@ -19,9 +19,11 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
+from .runtime_metrics import RULE_KEYS
 
 if TYPE_CHECKING:
     from .battery_cycle import BatteryCycle
+    from .coordinator import OpenHemsCoordinator
     from .load_controller import LoadCommand, LoadController
 
 _LOGGER = logging.getLogger(__name__)
@@ -262,6 +264,73 @@ class DecisionLog:
             grid_w=grid,
             battery_w=battery,
             soc=soc,
+        )
+
+    def runtime(
+        self,
+        now: datetime,
+        coordinator: OpenHemsCoordinator,
+        data: dict,
+        pair_status: str,
+    ) -> None:
+        """Record changes of source and validity without IDs or free text."""
+        details = coordinator.runtime_details
+        demand = coordinator.island_demand
+        sources = coordinator.runtime_efficiency
+        source = coordinator.load.workspace.get("energy_flow", {}).get("method", "dc")
+        if coordinator.load.supply.paused:
+            source = None
+            if demand.entity:
+                source = "inverter_ac" if demand.estimated else "house"
+        learning = []
+        for index, window in enumerate(coordinator.measurements.windows.values(), 1):
+            if window.counters:
+                learning.append(
+                    {
+                        "position": index,
+                        "issue": window.issue or window.counters.interruption,
+                        "last": window.capacity[-1][0] if window.capacity else None,
+                        "capacity_kwh": window.capacity[-1][1]
+                        if window.capacity
+                        else None,
+                    }
+                )
+        end = data["runtime_until"]
+        updated = coordinator.forecast.hourly_updated_at
+        self._sample(
+            now,
+            "runtime",
+            {
+                "supply": data["supply_mode"],
+                "model": details.get("model"),
+                "profile": coordinator.profile.status,
+                "profile_estimate": coordinator.profile_runtime.status,
+                "profile_fallback": coordinator.profile_runtime.used_baseload,
+                "learned_percent": data["profile_progress"],
+                "pv_source": coordinator.pv_method,
+                "battery_source": sources["battery"]["source"],
+                "inverter_source": sources["inverter"]["source"],
+                "inverter_pair": pair_status
+                if all(coordinator.curve.sources[:2])
+                else "not_configured",
+                "house_source": source,
+                "missing": [
+                    key
+                    for key in (
+                        "battery_soc",
+                        "battery_energy",
+                        "runtime_dynamic",
+                        "runtime_current",
+                    )
+                    if data[key] is None
+                ],
+                "budget_status": data["island_budget_status"],
+                "reserve_reason": details.get("reserve_reason"),
+                "cycles": learning,
+            },
+            reserve_at=end.isoformat() if end else None,
+            hourly_age_s=int((now - updated).total_seconds()) if updated else None,
+            **{key: data[key] for key in RULE_KEYS if key != "profile_progress"},
         )
 
     def battery(self, now: datetime, cycle: BatteryCycle) -> None:

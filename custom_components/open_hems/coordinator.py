@@ -46,6 +46,7 @@ from .load_controller import LoadController
 from .load_profile import LoadProfile
 from .readings import house_measurement
 from .runtime_efficiency import resolve_efficiency
+from .runtime_metrics import runtime_metrics
 from .solar_forecast import SolarForecast, rule_age
 from .solar_yield import SolarYield
 from .vse_tariffs import ZONE
@@ -400,8 +401,9 @@ class OpenHemsCoordinator(
                     "without_pv_status": dry.status,
                     "without_pv_baseload": dry.used_baseload,
                 }
-        return {
+        data = {
             **balance,
+            **runtime_metrics(self, now, efficiency),
             "base_load": base,
             "load_profile": profile_w,
             "supply_mode": supply.state,
@@ -428,3 +430,5 @@ class OpenHemsCoordinator(
             "washing_machine_recommended": recommended,
             "washing_machine_window_progress": washer_progress,
         }
+        self.load.log.runtime(now, self, data, efficiency.sample_status)
+        return data

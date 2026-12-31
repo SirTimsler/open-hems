@@ -331,8 +331,8 @@ export function runtimeCard(panel, entry, supply, housePower) {
     "Estimated assuming battery and solar supply without grid imports.")));
   if (island && supply.island_remaining) card.append(node("p", t("Akkurestlaufzeit wird ermittelt", "Measuring battery runtime")));
   card.append(runtime);
-  const profile = ["profile", "beyond"].includes(supply.profile_runtime_status);
-  const model = island ? "island" : profile ? "profile" : "base";
+  const profile = data.model === "profile";
+  const model = data.model;
   const primary = data[model];
   const basis = island ? t("Ø Inselverbrauch", "Mean backup demand")
     : profile ? panel.strings.runtimeProfile : panel.strings.runtimeBase;

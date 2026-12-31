@@ -17,6 +17,7 @@ from custom_components.open_hems.overview import websocket_overview
 from custom_components.open_hems.settings import (
     _snapshot,
     _validated,
+    websocket_export,
     websocket_get,
     websocket_import,
     websocket_log,
@@ -46,6 +47,7 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                 "open_hems/savings": websocket_savings,
                 "open_hems/settings": websocket_get,
                 "open_hems/settings/import": websocket_import,
+                "open_hems/settings/export": websocket_export,
                 "open_hems/settings/log": websocket_log,
                 "open_hems/settings/save": websocket_save,
                 "open_hems/settings/vse_status": websocket_vse_status,
@@ -202,6 +204,48 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                         "el => el.getBoundingClientRect().right <= innerWidth"
                     )
                 )
+
+    async def test_learning_export_draft_and_restore(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        async with self.panel() as (page, button, calls):
+            for width in (360, 1280):
+                await page.set_viewport_size({"width": width, "height": 820})
+                await page.reload()
+                await button("Konfiguration").click()
+                export = page.get_by_label("Lerndaten mitsichern")
+                restore = page.get_by_label(
+                    "Bisherige Lerndaten durch die Sicherung ersetzen"
+                )
+                await expect(export).not_to_be_checked()
+                await expect(restore).not_to_be_checked()
+                await export.check()
+                async with page.expect_download() as download:
+                    await button("Mit Entitätszuordnungen").click()
+                file = await (await download.value).path()
+                backup = json.loads(file.read_text())
+                self.assertIn("learning", backup)
+                self.assertNotIn("cost_history", backup)
+                await restore.check()
+                async with page.expect_file_chooser() as chooser:
+                    await button("Einstellungen importieren").click()
+                await (await chooser.value).set_files(
+                    {
+                        "name": "backup.json",
+                        "mimeType": "application/json",
+                        "buffer": file.read_bytes(),
+                    }
+                )
+                await expect(
+                    page.get_by_text(
+                        "Beim Speichern werden Verbrauchsprofil", exact=False
+                    )
+                ).to_be_visible()
+                await button("Import speichern").click()
+                await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+                saved = [call for call in calls if call["type"].endswith("/save")][-1]
+                self.assertEqual(saved["learning"], backup["learning"])
+                self.assertNotIn("learning", entry.options)
 
     async def test_log_download(self):
         self.set_measurements()
@@ -1337,6 +1381,17 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             await expect(label("Quelle", exact=True)).to_have_value("runtime_base")
             await label("Quelle", exact=True).select_option("runtime_profile")
             await expect(label("Quelle", exact=True)).to_have_value("runtime_profile")
+            await label("Quelle", exact=True).select_option("battery_energy")
+            await label("Vergleich", exact=True).select_option("gt")
+            await label("Vergleichswert").fill("0.5")
+            await button("«Regeln» speichern").click()
+            await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            await page.reload()
+            await button("Konfiguration").click()
+            await button("Regeln").click()
+            await page.get_by_text("Nacht", exact=True).click()
+            await expect(label("Quelle", exact=True)).to_have_value("battery_energy")
+            await expect(label("Vergleichswert")).to_have_value("0.5")
 
     async def test_tab_drafts_and_profile_validation(self):
         self.set_measurements()

@@ -99,6 +99,11 @@ class InverterCurve:
             self._next_save = now.timestamp() + 300
             self.store.async_delay_save(self._snapshot, 1)
 
+    def mark_dirty(self) -> None:
+        """Checkpoint an explicit history restore even without live power."""
+        self._dirty = True
+        self.store.async_delay_save(self._snapshot, 1)
+
     def summary(self) -> dict:
         return {
             "configured": all(self.sources[:2]),

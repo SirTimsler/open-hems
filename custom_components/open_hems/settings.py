@@ -39,9 +39,11 @@ from .const import (
 )
 from .energy_costs import COST_HISTORY_SCHEMA
 from .formula import DEFAULT_FORMULA_DECIMALS, MAX_FORMULA_DECIMALS
+from .learning import export_learning, restore_learning, validate_learning
 from .load_management import GRID_LIMITS, PHASES, TARIFF, WALLBOX, WALLBOX_RULE_TARGET
 from .outputs import check_outputs
 from .readings import HOUSE_SOURCES, pv_sources
+from .runtime_metrics import RULE_KEYS
 from .solar_forecast import (
     FORECAST_PROVIDERS,
     SWISS_SOLAR,
@@ -207,7 +209,7 @@ def _snapshot(entry: ConfigEntry, hass: HomeAssistant | None = None) -> dict:
         # renamed sensors. Conditions keep the standard entity format.
         "rule_estimate_entities": {
             key: entity_id
-            for key in ("base_load", "runtime_base", "runtime_now", "runtime_profile")
+            for key in RULE_KEYS
             if hass
             and (
                 entity_id := er.async_get(hass).async_get_entity_id(
@@ -573,6 +575,7 @@ def websocket_get(
         **_CONFIG_MESSAGE,
         vol.Required("revision"): str,
         vol.Optional("cost_history"): dict,
+        vol.Optional("learning"): dict,
     }
 )
 @websocket_api.require_admin
@@ -601,7 +604,12 @@ async def websocket_save(
             core, options = _validated(
                 entry, msg["configuration"], msg["confirmations"], hass
             )
-        except (ValueError, TypeError, KeyError, vol.Invalid) as exc:
+            learning = (
+                validate_learning(msg["learning"], options[WORKSPACE])
+                if "learning" in msg
+                else None
+            )
+        except (ValueError, TypeError, KeyError, OverflowError, vol.Invalid) as exc:
             message, details = _validation_error(exc)
             connection.send_error(msg["id"], "invalid_config", message, **details)
             return
@@ -612,6 +620,7 @@ async def websocket_save(
         if (
             changed
             and history is None
+            and learning is None
             and core == previous_data
             and _only_battery_control_changed(previous_options, options)
             and await coordinator.load.async_apply_battery_rules(
@@ -648,6 +657,8 @@ async def websocket_save(
             active.async_set_updated_data(
                 {**active.data, **active.energy_costs.lifetime_values()}
             )
+        if learning is not None:
+            restore_learning(hass.data[DOMAIN][entry.entry_id], learning)
         if changed:
             previous = {
                 formula["id"]
@@ -700,6 +711,7 @@ async def websocket_log(
         vol.Required("entry"): str,
         vol.Optional("include_entities", default=True): bool,
         vol.Optional("include_cost_history", default=False): bool,
+        vol.Optional("include_learning", default=False): bool,
     }
 )
 @websocket_api.require_admin
@@ -722,6 +734,11 @@ def websocket_export(
             if include_entities
             else portable_configuration(configuration),
             **(
+                {"learning": export_learning(coordinator)}
+                if msg.get("include_learning")
+                else {}
+            ),
+            **(
                 {"cost_history": coordinator.energy_costs.export_history()}
                 if msg.get("include_cost_history")
                 else {}
@@ -740,6 +757,7 @@ def websocket_export(
             vol.Required("version"): vol.In((FULL_BACKUP, PORTABLE_BACKUP)),
             vol.Required("configuration"): _CONFIGURATION,
             vol.Optional("cost_history"): dict,
+            vol.Optional("learning"): dict,
         },
         vol.Optional("remap", default=False): bool,
         vol.Optional("assignments"): {str: str},
@@ -798,7 +816,18 @@ def websocket_import(
         core, options = _validated(
             entry, configuration, [], hass, preparing_import=True
         )
-    except (AttributeError, ValueError, TypeError, KeyError, vol.Invalid) as exc:
+        if "learning" in backup:
+            restored_history["learning"] = validate_learning(
+                backup["learning"], options[WORKSPACE]
+            )
+    except (
+        AttributeError,
+        ValueError,
+        TypeError,
+        KeyError,
+        OverflowError,
+        vol.Invalid,
+    ) as exc:
         message, details = _validation_error(exc)
         connection.send_error(msg["id"], "invalid_config", message, **details)
         return
