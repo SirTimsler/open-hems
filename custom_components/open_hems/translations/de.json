@@ -127,6 +127,8 @@
       "load_profile": {"name": "7-Tage-Verbrauchsprofil aktueller Block"},
       "base_load": {"name": "Grundlast"},
       "runtime_profile": {"name": "Restlaufzeit nach 7-Tage-Profil", "state_attributes": {"runtime_efficiency": {"name": "Verwendete Wirkungsgrade"}, "learned_blocks": {"name": "Erfasste Zeitblöcke"}, "used_baseload": {"name": "Grundlast als Ersatz verwendet"}}},
+      "island_budget": {"name": "Verbrauchsbudget im Inselbetrieb", "state_attributes": {"budget_until": {"name": "Budget bis"}}},
+      "island_margin": {"name": "Verbleibendes Leistungsbudget im Inselbetrieb", "state_attributes": {"budget_until": {"name": "Budget bis"}}},
       "runtime_island": {"name": "Restlaufzeit bei Notstromverbrauch", "state_attributes": {"runtime_efficiency": {"name": "Verwendete Wirkungsgrade"}}},
       "runtime_base": {"name": "Restlaufzeit bei Grundlast", "state_attributes": {"runtime_efficiency": {"name": "Verwendete Wirkungsgrade"}}},
       "runtime_now": {"name": "Restlaufzeit bei aktueller Last", "state_attributes": {"runtime_efficiency": {"name": "Verwendete Wirkungsgrade"}}},

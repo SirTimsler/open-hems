@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from collections import deque
-from datetime import datetime, timedelta
-from math import ceil, isfinite
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from math import ceil, floor, isfinite
 
+from .autonomy import usable_energy_wh
 from .island import Supply
 from .readings import POWER_TO_WATTS, number, oldest_report, reading
+from .runtime_efficiency import RuntimeEfficiency
 
-_WINDOW = timedelta(hours=1)
+_HOUR = timedelta(hours=1)
 _REQUIRED = 300
 
 
@@ -64,7 +67,7 @@ class IslandDemand:
         if point and point[0] < self.started:
             # A still-fresh report may belong to the previous supply mode.
             point = None
-        cutoff = now - _WINDOW
+        cutoff = now - _HOUR
         self.rolling = cutoff >= self.started
         previous = self._previous
         self._previous = point
@@ -88,3 +91,61 @@ class IslandDemand:
         seconds = duration.total_seconds()
         self.remaining = max(0, ceil(_REQUIRED - seconds))
         self.average = area / seconds if point and not self.remaining else None
+
+
+@dataclass(frozen=True)
+class IslandBudget:
+    """Advisory AC power until the next forecast hour covering mean demand."""
+
+    status: str = "unavailable"
+    until: datetime | None = None
+    watts: int | None = None
+    margin: float | None = None
+
+
+def island_budget(
+    now: datetime,
+    demand: IslandDemand,
+    soc: float,
+    config: dict,
+    efficiency: RuntimeEfficiency,
+    hourly: dict[datetime, float],
+    updated: datetime | None,
+    max_age: timedelta,
+) -> IslandBudget:
+    """Keep earlier PV as a buffer. Never infer a coverage time from a daily total."""
+    if demand.average is None or demand.average <= 0 or demand.current is None:
+        return IslandBudget()
+    if not updated or not timedelta() <= now - updated <= max_age:
+        return IslandBudget("no_forecast")
+
+    inverter = efficiency.inverter.factor
+    factor = inverter if config.get("forecast_pv_side") == "dc" else 1
+    # UTC keeps the two occurrences of a repeated local hour distinct.
+    now = now.astimezone(UTC)
+    hours = [
+        (start.astimezone(UTC), power * factor)
+        for start, power in hourly.items()
+        if start.tzinfo
+        and start.astimezone(UTC) + _HOUR > now
+        and isfinite(power)
+        and power >= 0
+    ]
+    if not hours:
+        return IslandBudget("no_forecast")
+    until = min(
+        (start for start, watts in hours if watts >= demand.average),
+        default=None,
+    )
+    if until is None:
+        return IslandBudget("insufficient")
+    if until <= now:
+        return IslandBudget("current_hour")
+
+    ac_wh = usable_energy_wh(soc, config) * efficiency.battery.factor * inverter
+    watts = floor(ac_wh / ((until - now) / _HOUR))
+    # Shortly before coverage the energy alone could imply an enormous load.
+    if (limit := config.get("limit_w")) is not None and watts > limit:
+        watts = floor(limit)
+        return IslandBudget("limited", until, watts, watts - demand.current)
+    return IslandBudget("ready", until, watts, watts - demand.current)

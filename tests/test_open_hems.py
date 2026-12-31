@@ -3896,6 +3896,7 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         for second in range(0, 310, 10):
             view = await step(second)
             self.assertIsNone(view["runtime_island"])
+            self.assertIsNone(view["island_budget"])
         self.assertEqual(view["island_remaining"], 20)
         self.assertEqual(
             self.get_state(entry, "sensor", "runtime_island"), "unavailable"
@@ -3915,6 +3916,8 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         self.assertNotEqual(
             self.get_state(entry, "sensor", "runtime_island"), "unavailable"
         )
+        self.assertEqual(view["island_budget_status"], "no_forecast")
+        self.assertEqual(self.get_state(entry, "sensor", "island_budget"), "unavailable")
         forecast = coordinator.forecast
         forecast.hourly = {start: 400}
         forecast.hourly_updated_at = start
@@ -3931,14 +3934,47 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
             view = await step(330)
         self.assertAlmostEqual(view["runtime_island"], 1.8 + (3600 - 330) / 3600)
         self.assertEqual(view["pv_method"], "hourly")
-        self.assertIsNone((await step(340, soc="unavailable"))["runtime_island"])
-        self.assertEqual((await step(350, soc=10))["runtime_island"], 0)
-        self.assertIsNone((await step(360, ac="unavailable"))["runtime_island"])
-        self.assertIsNone((await step(370, hz=50))["runtime_island"])
+        self.assertEqual(view["island_budget_status"], "current_hour")
+        target = start + timedelta(hours=2)
+        forecast.hourly = {target: 400}
+        with patch.object(
+            forecast,
+            "update",
+            return_value=dict.fromkeys(("power", "remaining", "today", "tomorrow")),
+        ):
+            view = await step(335)
+            # 720 usable Wh / (2 h minus 335 s), rounded down.
+            self.assertEqual(view["island_budget"], 377)
+            self.assertEqual(view["island_margin"], -23)
+            self.assertEqual(view["island_budget_until"], target.isoformat())
+            self.assertEqual(
+                float(self.get_state(entry, "sensor", "island_margin")), -23
+            )
+            self.assertEqual(
+                float(self.get_state(entry, "sensor", "island_budget")), 377
+            )
+            view = await step(340, soc="unavailable")
+            self.assertIsNone(view["runtime_island"])
+            self.assertIsNone(view["island_budget"])
+            self.assertIsNone(view["island_budget_until"])
+            self.assertEqual(
+                self.get_state(entry, "sensor", "island_margin"), "unavailable"
+            )
+            self.assertEqual((await step(345, soc=10))["island_budget"], 0)
+            self.assertEqual((await step(350, soc=10))["runtime_island"], 0)
+            view = await step(360, ac="unavailable")
+            self.assertIsNone(view["runtime_island"])
+            self.assertIsNone(view["island_budget"])
+            self.assertIsNotNone((await step(365))["island_budget"])
+            view = await step(370, hz=50)
+            self.assertIsNone(view["runtime_island"])
+            self.assertIsNone(view["island_budget"])
+            self.assertIsNone(view["island_margin"])
         for second in (380, 390, 400):
             view = await step(second)
         self.assertEqual(view["island_remaining"], 300)
         self.assertIsNone(view["runtime_island"])
+        self.assertIsNone(view["island_budget"])
         self.assertEqual(profile.dump(), saved)
 
     async def test_island_controls_requests_and_solar_runtime(self):

@@ -38,7 +38,7 @@ from .energy import SustainedCondition, energy_balance
 from .energy_costs import EnergyCosts
 from .formula import FormulaError, compile_formula, evaluate_formula
 from .formula_measurements import FormulaMeasurements
-from .island_runtime import IslandDemand
+from .island_runtime import IslandBudget, IslandDemand, island_budget
 from .load_controller import LoadController
 from .load_profile import LoadProfile
 from .readings import house_measurement
@@ -279,6 +279,7 @@ class OpenHemsCoordinator(
         dispatch.base = base
         dispatch.base_updated = now if base is not None else None
         runtime = runtime_now = runtime_island = None
+        budget = IslandBudget()
         self.profile_runtime = ProfileRuntime()
         efficiency = resolve_efficiency(
             self.hass,
@@ -333,6 +334,16 @@ class OpenHemsCoordinator(
                 battery=efficiency.battery.factor,
             )
             if supply.island:
+                budget = island_budget(
+                    now,
+                    demand,
+                    soc,
+                    self.runtime_config,
+                    efficiency,
+                    self.forecast.hourly,
+                    self.forecast.hourly_updated_at,
+                    self.forecast.max_age,
+                )
                 runtime_island = autonomy(
                     demand.average,
                     soc,
@@ -359,6 +370,10 @@ class OpenHemsCoordinator(
             "load_profile": profile_w,
             "supply_mode": supply.state,
             "runtime_island": runtime_island,
+            "island_budget": budget.watts,
+            "island_margin": budget.margin,
+            "island_budget_until": budget.until,
+            "island_budget_status": budget.status,
             "runtime_profile": self.profile_runtime.hours,
             "runtime_base": runtime,
             "runtime_now": runtime_now,

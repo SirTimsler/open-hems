@@ -56,6 +56,21 @@ Vorrang hat **Zuleitung → Backup / Inselbetrieb → Hausleistung im Inselbetri
 
 Diese automatische Ersatzmessung gilt nur für die Inselprognose. Lastfreigaben und Ersparnis behalten ihre eigenen Messvoraussetzungen. Der Sensor **Restlaufzeit bei Notstromverbrauch** liefert Stunden bis zur Reserve. Während der ersten fünf gültigen Minuten bleiben auch die bisherigen Laufzeitsensoren für Grundlast und aktuelle Last ohne Wert. Danach sind diese beiden bei gültiger zugeordneter Hausmessung weiterhin abrufbar.
 
+## Verbrauchsbudget im Inselbetrieb
+
+Nach fünf gültigen Messminuten zeigt die Übersicht neben der Restlaufzeit das **Verbrauchsbudget** und den **Spielraum**. Das Budget beantwortet die Frage, wie viel das Haus bis zur nächsten ausreichenden PV-Produktion im Mittel verbrauchen kann.
+
+1. Open HEMS sucht in der aktuellen Stundenprognose für heute und morgen die erste Stunde, in der die PV-Leistung den mittleren Notstromverbrauch deckt. Bei einer DC-Prognose berücksichtigt es den Wirkungsgrad des Wechselrichters. Der Beginn dieser Stunde ist der Zielzeitpunkt in der Zeitzone von Home Assistant.
+2. Open HEMS zieht die eingestellte Reserve ab und berücksichtigt die Wirkungsgrade für Batterieentladung und Wechselrichter. Die verbleibende Energie in Wh geteilt durch die Stunden bis zum Ziel ergibt das Budget in W, abgerundet auf ganze Watt. PV-Erträge vor dem Ziel bleiben als Puffer. Die Restlaufzeit rechnet diese Erträge weiterhin ein.
+3. Eine hinterlegte **Grenze gesamt (W)** unter **Zuleitung → Backup / Inselbetrieb → Lastfreigabe und Inselgrenzen** begrenzt auch das Budget. In diesem Fall erscheint der Hinweis **Inselgrenze**. Ohne diese Einstellung kann der rechnerische Durchschnitt kurz vor dem Ziel sehr hoch werden.
+4. Der **Spielraum** ist das Budget abzüglich der aktuellen Hausleistung. Die Anzeige aktualisiert sich mit den Messungen. Ein negativer Wert zeigt eine momentane Überschreitung. Für die Energiebilanz zählt der Durchschnitt über die verbleibende Zeit.
+
+**Beispiel** · Sind nach Abzug von Reserve und Verlusten noch 720 Wh verfügbar und deckt die PV laut Prognose in 1½ Stunden den mittleren Verbrauch, beträgt das Budget 480 W. Bei 415 W aktueller Last bleiben 65 W Spielraum. Steigt die Last auf 600 W, zeigt die Übersicht −120 W.
+
+Ein Tagesertrag allein liefert keinen verlässlichen Zeitpunkt. Fehlt eine aktuelle Stundenprognose, deckt keine Stunde den Verbrauch oder ist die entsprechende Stunde schon angebrochen, erklärt die Übersicht den Grund für das fehlende Budget. Es gilt dasselbe maximale Prognosealter wie für die Regeln. Bei fehlender Messung, fehlender Kapazität, 0 W im Mittel oder ausserhalb der bestätigten aktiven Insel gibt es ebenfalls keinen Budgetwert. Ist die Batteriereserve bereits erreicht und ein zukünftiges Ziel bekannt, beträgt das Budget 0 W.
+
+Bei aktiver Erkennung stehen die beiden Home-Assistant-Sensoren **Verbrauchsbudget im Inselbetrieb** und **Verbleibendes Leistungsbudget im Inselbetrieb** in W zur Verfügung. Das Attribut `budget_until` enthält bei gültigem Budget den Zielzeitpunkt in UTC. Die Werte dienen der Orientierung. Sie ändern keine Freigaben oder Batteriebefehle und sagen nichts über die verfügbare Leistung einzelner Phasen aus.
+
 ## Grundlast und Restlaufzeit
 
 Das [7-Tage-Verbrauchsprofil](KONFIGURATION.md#7-tage-verbrauchsprofil) erfasst den üblichen Verbrauch im Netzbetrieb separat. Während der Umschaltung und im erkannten Inselbetrieb pausiert die Erfassung. Die Laufzeitschätzung nach Profil pausiert ebenfalls. Der übliche Netzverbrauch fliesst damit nicht in die Schätzung für den Inselbetrieb ein.

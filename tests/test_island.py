@@ -14,7 +14,8 @@ from custom_components.open_hems.backup import (
     resolve_portable,
 )
 from custom_components.open_hems.island import Supply
-from custom_components.open_hems.island_runtime import IslandDemand
+from custom_components.open_hems.island_runtime import IslandDemand, island_budget
+from custom_components.open_hems.runtime_efficiency import Efficiency, RuntimeEfficiency
 from custom_components.open_hems.workspace import (
     evaluate_conditions,
     validate_workspace,
@@ -30,6 +31,75 @@ CFG = {
     "charge_w": 1000,
 }
 CORE = {"grid_power_entity": "sensor.grid"}
+
+
+class IslandBudgetTests(unittest.TestCase):
+    def setUp(self):
+        self.demand = IslandDemand()
+        self.demand.average = 400
+        self.demand.current = 415
+        self.target = START + timedelta(hours=1, minutes=30)
+
+    def budget(self, hourly, *, updated=START, soc=20, side="ac", **options):
+        return island_budget(
+            START,
+            self.demand,
+            soc,
+            {**CFG, "forecast_pv_side": side, **options},
+            RuntimeEfficiency(Efficiency(0.9, "cycle"), Efficiency(0.8, "ac_dc")),
+            hourly,
+            updated,
+            timedelta(hours=2),
+        )
+
+    def test_first_sufficient_hour_and_current_demand(self):
+        hours = {
+            self.target + timedelta(hours=1): 700,
+            START - timedelta(hours=1): 800,
+            START + timedelta(minutes=30): 399,
+            self.target: 400,
+        }
+        result = self.budget(hours)
+        self.assertEqual(result.until, self.target)
+        # 1 kWh above reserve, 90% discharge, 80% DC to AC, 1.5 hours.
+        self.assertEqual((result.watts, result.margin), (480, 65))
+        self.demand.current = 600
+        self.assertEqual(self.budget(hours).margin, -120)
+        self.demand.current = 0
+        self.assertEqual(self.budget(hours).margin, 480)
+        self.assertEqual(self.budget(hours, soc=10).watts, 0)
+        self.assertEqual(self.budget(hours, soc=5).watts, 0)
+        self.demand.average = 401
+        self.assertEqual(self.budget(hours).watts, 288)
+
+    def test_nearby_coverage_respects_total_island_limit(self):
+        hours = {START + timedelta(seconds=30): 500}
+        result = self.budget(hours, limit_w=3500)
+        self.assertEqual(result.status, "limited")
+        self.assertEqual((result.watts, result.margin), (3500, 3085))
+        self.assertEqual(self.budget({self.target: 400}, limit_w=3500).watts, 480)
+
+    def test_forecast_side_and_coverage(self):
+        hours = {self.target: 499}
+        self.assertEqual(self.budget(hours, side="dc").status, "insufficient")
+        hours[self.target] = 500
+        self.assertEqual(self.budget(hours, side="dc").watts, 480)
+        for start in (START, START - timedelta(minutes=30)):
+            result = self.budget({start: 500, **hours})
+            self.assertEqual(result.status, "current_hour")
+            self.assertIsNone(result.watts)
+
+    def test_no_budget_without_current_profile_and_measurement(self):
+        for hours in ({}, {START - timedelta(hours=1): 700}, {START: float("nan")}):
+            self.assertEqual(self.budget(hours).status, "no_forecast")
+        hours = {self.target: 500}
+        for stamp in (None, START + timedelta(seconds=1), START - timedelta(hours=3)):
+            self.assertEqual(self.budget(hours, updated=stamp).status, "no_forecast")
+        for average, current in ((None, 410), (0, 0), (400, None)):
+            self.demand.average, self.demand.current = average, current
+            result = self.budget(hours)
+            self.assertIsNone(result.watts)
+            self.assertIsNone(result.margin)
 
 
 class BaselineTests(unittest.TestCase):
