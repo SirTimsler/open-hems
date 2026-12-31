@@ -526,6 +526,10 @@ _ISLAND = vol.Schema(
         vol.Optional("voltage", default=dict): {vol.In(PHASES): _SENSOR},
         vol.Optional("limit_a"): bounded(0.1, 1000),
         vol.Optional("limit_w"): bounded(1, 1000000),
+        vol.Optional("available_power"): vol.All(
+            [_SENSOR], vol.Length(max=13), vol.Unique()
+        ),
+        vol.Optional("source_percent"): bounded(1, 100),
         vol.Optional("capacity_kwh"): bounded(0.1, 10000),
         vol.Optional("reserve_soc", default=10): bounded(0, 99.9),
         vol.Optional("efficiency", default=90): bounded(1, 100),
@@ -967,6 +971,23 @@ def validate_workspace(
                 error_type="profile_exclusions",
             )
     island = config.get("island", {})
+    if available := island.get("available_power"):
+        blocked = {
+            (core or {}).get(CONF_GRID_POWER),
+            (core or {}).get(CONF_BATTERY_POWER),
+            (core or {}).get(CONF_BATTERY_SOC),
+            island.get("house_power"),
+            island.get(CONF_BATTERY_POWER),
+            island.get(CONF_BATTERY_SOC),
+            island.get("frequency"),
+            *island["currents"].values(),
+            *island["voltage"].values(),
+        }
+        if "source_percent" not in island or blocked.intersection(available):
+            raise vol.Invalid(
+                "Inselbetrieb · Verfügbare Leistung und nutzbaren Anteil angeben. "
+                "Hausverbrauch und momentaner Batteriefluss sind keine Leistungsgrenzen."
+            )
     if island.get("mode", "off") != "off":
         grid = options.get(GRID_LIMITS, {})
         mains = {grid[p] for p in PHASES if grid.get(p)}
@@ -992,7 +1013,9 @@ def validate_workspace(
                 *island.get(CONF_PV_POWER, []),
             ]
         )
-        if mains.intersection(sources) or len(sources) != len(set(sources)):
+        if mains.intersection(sources + island.get("available_power", [])) or len(
+            sources
+        ) != len(set(sources)):
             raise vol.Invalid(
                 "Inselbetrieb · Unterschiedliche Messpunkte der Hausseite wählen. Netzwerte sind keine Ersatzwerte."
             )

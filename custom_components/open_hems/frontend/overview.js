@@ -1,10 +1,13 @@
 const de = {
   island_approved:"Inselfreigabe aktiv", island_measurement:"Inselmessung oder Grenze fehlt", island_paused:"Inselbetrieb · Freigabe gesperrt",
+  inverterReserve: "Wechselrichterreserve", available_power: "Verfügbare Leistung",
+  island_source_missing: "Verfügbare Leistung fehlt oder ist veraltet", island_power_limit: "Gesamtleistung der Insel reicht nicht",
   islandBudget: "Verbrauchsbudget", islandMargin: "Spielraum",
   overview: "Systemübersicht", runtimeIsland: "Notstrom", islandCurrent: "Aktuelle Last", runtimeProfile: "7-Tage-Profil", runtimeBase: "Grundlast", runtimeNow: "Aktuelle Last",
   health: "Systemstatus", infoLabel: "Info zu", infoClose: "Schliessen",
   help: {
     baseLoad: "Zeitgewichteter Hausverbrauch der letzten bis zu 15 Minuten ohne kurze Lastspitzen. Während einer Spitze bleibt der Wert vorläufig. Unter «Regeln» kannst du die Grundlast als Quelle auswählen.",
+    inverterReserve: "Die Gesamtgrenze ist der kleinere Wert aus Dauerleistung und optional nutzbarer PV- und Batterieleistung. Davon zieht Open HEMS den Hausverbrauch ab. L1 bis L3 zeigen die Stromgrenze abzüglich des gemessenen Stroms. Für eine symmetrische Last zählt der kleinere Wert aus der knappsten Phasenreserve und der freien Leistung geteilt durch die Summe der Phasenspannungen. Die Reserven lassen sich nicht addieren. Eine Freigabe ist weiterhin erforderlich.",
     islandBudget: "Die erste Stunde, in der die PV-Prognose den mittleren Notstromverbrauch deckt, bestimmt das Ziel. Open HEMS teilt die Batterieenergie oberhalb der Reserve nach Batterie- und Wechselrichterverlusten durch die Zeit bis dahin. Frühere PV-Erträge bleiben als Puffer. Eine eingetragene Gesamtgrenze der Insel begrenzt den Durchschnittswert. Prüfe zusätzlich die Grenzen je Phase und am Wechselrichter.",
     islandMargin: "Verbrauchsbudget abzüglich der aktuellen Hausleistung. Ein negativer Wert zeigt, um wie viel die Last gerade über dem Budget liegt. Kurze Spitzen sind möglich. Entscheidend ist der Durchschnitt bis zum angegebenen Zeitpunkt. Open HEMS schaltet aufgrund dieses Werts keine Verbraucher.",
     islandCurrent: "Die aktuelle Hausleistung im Inselbetrieb enthält auch Spitzen. Fehlt die Hausmessung, kann die AC-Abgabe eines einzelnen Wechselrichters den Verbrauch für diese Schätzung liefern.",
@@ -215,11 +218,14 @@ const de = {
 
 const en = {
   island_approved:"Approved for island operation", island_measurement:"Island readings or limits missing", island_paused:"Island mode · blocked",
+  inverterReserve: "Inverter headroom", available_power: "Available power",
+  island_source_missing: "Available power is missing or stale", island_power_limit: "Insufficient total backup power",
   islandBudget: "Consumption budget", islandMargin: "Budget margin",
   overview: "System overview", runtimeIsland: "Backup power", islandCurrent: "Current load", runtimeProfile: "7-day profile", runtimeBase: "Baseload", runtimeNow: "Current load",
   health: "System status", infoLabel: "Info about", infoClose: "Close",
   help: {
     baseLoad: "Time-weighted household consumption over the last 15 minutes or less, excluding short peaks. The value is provisional during a peak. Choose Baseload as a source in Rules.",
+    inverterReserve: "Total headroom is the lower of continuous rating and optional available solar and battery power, less house demand. L1 to L3 show the current limit minus measured current. Balanced headroom is the smaller of the tightest phase margin and remaining power divided by the sum of phase voltages. These margins cannot be added together. Approval is still required.",
     islandBudget: "The target is the start of the first hour when forecast solar power covers average backup demand. Open HEMS divides battery energy above reserve after battery and inverter losses by the time until then. Earlier solar generation is kept as a buffer. The configured total island limit caps this average. Check inverter and phase limits separately.",
     islandMargin: "Consumption budget minus current home power. A negative value shows how far demand exceeds the budget right now. Brief peaks are possible. What matters is average demand until the target time. This value does not switch any loads.",
     islandCurrent: "Current backup demand includes peaks. If home metering is unavailable, AC output from a sole inverter can provide an estimate for runtime.",
@@ -431,7 +437,7 @@ const en = {
 const errors = new Set([
   "stale", "unavailable", "invalid", "command_failed", "unconfirmed",
   "update_failed", "phase_overload", "no_current_price", "api_cached", "api_failed",
-  "island_measurement", "measurement_skew", "incomplete_tariff_day", "missing_measurement", "unavailable_output", "imbalance_or_voltage", "phase_confirmation", "service_overload",
+  "island_measurement", "island_source_missing", "island_power_limit", "measurement_skew", "incomplete_tariff_day", "missing_measurement", "unavailable_output", "imbalance_or_voltage", "phase_confirmation", "service_overload",
   "battery_missing_measurement", "battery_controls_unavailable", "battery_unconfirmed",
   "morning_no_base", "morning_no_forecast", "morning_no_floor", "morning_no_capacity",
   "battery_grid_measurement_missing", "battery_grid_charge_unavailable",

@@ -8,7 +8,14 @@ from homeassistant.core import HomeAssistant
 
 from .const import CONF_BATTERY_POWER, CONF_BATTERY_SOC, CONF_GRID_POWER, CONF_PV_POWER
 from .load_management import PHASES
-from .readings import POWER_TO_WATTS, EnergyReadings, energy_readings, number, reading
+from .readings import (
+    POWER_TO_WATTS,
+    EnergyReadings,
+    energy_readings,
+    number,
+    oldest_report,
+    reading,
+)
 from .workspace import FREQUENCY_UNITS
 
 AMPS = {"A": 1.0, "mA": 0.001}
@@ -174,16 +181,22 @@ class Supply:
         sample = self.house_sample(now)
         return sample[1] if sample else None
 
-    def currents(self, now: datetime) -> dict[str, float]:
+    def currents(
+        self, now: datetime, *, stamps: list[datetime] | None = None
+    ) -> dict[str, float]:
         result = {}
         for phase in PHASES:
             if entity := self.cfg.get("currents", {}).get(phase):
-                value = number(
-                    reading(
-                        self.hass, entity, now, min(self.max_age, timedelta(seconds=15))
-                    ),
-                    AMPS,
+                state = reading(
+                    self.hass, entity, now, min(self.max_age, timedelta(seconds=15))
                 )
-                if value is not None:
+                value = number(state, AMPS)
+                if (
+                    state is not None
+                    and value is not None
+                    and (stamp := oldest_report(state, now)) is not None
+                ):
                     result[phase] = abs(value)
+                    if stamps is not None:
+                        stamps.append(stamp)
         return result

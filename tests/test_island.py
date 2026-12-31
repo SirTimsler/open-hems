@@ -204,6 +204,8 @@ class BaselineTests(unittest.TestCase):
             "house_power": "sensor.ac",
             "pv_power_entity": ["sensor.one", "sensor.two"],
             "currents": {"l1": "sensor.i"},
+            "available_power": ["sensor.one", "sensor.two", "sensor.bms"],
+            "source_percent": 90,
         }
         notifications = {"recipients": ["notify.mobile_app_demo"]}
         cfg = validate_workspace(
@@ -220,6 +222,16 @@ class BaselineTests(unittest.TestCase):
         result, _ = resolve_portable(exported, selection, [], set())
         validate_workspace(result["options"]["workspace"], {}, core=result["data"])
         for patch_cfg in (
+            {"available_power": ["sensor.pv"]},
+            {"available_power": ["sensor.grid"], "source_percent": 100},
+            {"available_power": ["sensor.one", "sensor.one"], "source_percent": 90},
+            {"available_power": ["sensor.one"], "source_percent": 101},
+            {"available_power": ["sensor.one"], "source_percent": float("nan")},
+            {
+                "available_power": ["sensor.one"],
+                "house_power": "sensor.one",
+                "source_percent": 100,
+            },
             {"frequency": "sensor.grid"},
             {"frequency": "switch.abc"},
             {"house_power": "sensor.grid"},
