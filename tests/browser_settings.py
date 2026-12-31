@@ -25,6 +25,7 @@ from custom_components.open_hems.settings import (
     websocket_savings,
     websocket_vse_status,
 )
+from tests.test_formula_measurements import battery_formula
 from tests.test_open_hems import HomeAssistantTestCase
 from tests.test_solar_forecast import add_provider
 
@@ -974,6 +975,10 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                     ).to_be_visible()
                     if ready:
                         await expect(cards.first).to_contain_text("Ø 500 W")
+                        await expect(cards.last).to_contain_text("8 h 00 min")
+                        await expect(page.locator(".runtime-overview")).to_contain_text(
+                            "4 kWh"
+                        )
                     else:
                         await expect(
                             page.get_by_text("Akkurestlaufzeit wird ermittelt")
@@ -1080,7 +1085,71 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                 await expect(page.get_by_role("dialog")).to_contain_text(
                     "fünf gemessene Minuten"
                 )
+                dialog = page.get_by_role("dialog")
+                await expect(dialog).to_contain_text("Ohne PV")
+                await expect(dialog).to_contain_text("4 kWh")
+                await expect(dialog.locator("dd").nth(3)).to_have_text("0 kWh")
+                await expect(dialog.locator("svg rect[rx='3']")).to_have_count(12)
                 await page.keyboard.press("Escape")
+                await expect(page.locator(".duration-grid")).not_to_contain_text(
+                    "Ohne PV"
+                )
+
+    async def test_runtime_chart_snapshots(self):
+        self.set_measurements(grid=0)
+        for key, value, unit in [("ac", 930, "W"), ("dc", 1, "kW"), ("soc", 60, "%")]:
+            self.hass.states.async_set(
+                "sensor." + key, value, {"unit_of_measurement": unit}
+            )
+        entry = await self.add_open_hems()
+        draft = _snapshot(entry)
+        draft["data"]["battery_soc_entity"] = "sensor.soc"
+        draft["options"]["workspace"] = {
+            "energy_flow": {
+                "method": "ac",
+                "inverter_ac": "sensor.ac",
+                "inverter_dc": "sensor.dc",
+            },
+            "island": {"capacity_kwh": 10},
+            "formulas": [{**battery_formula(5, False), "unit": "%"}],
+        }
+        data, options = _validated(entry, draft, [], self.hass)
+        self.hass.config_entries.async_update_entry(entry, data=data, options=options)
+        self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
+        coordinator = self.hass.data["open_hems"][entry.entry_id]
+        async with self.panel() as (page, button, _):
+            await page.get_by_text("Akkurestlaufzeit bis 10 %").click()
+            await button("Info zu Batteriekapazität").click()
+            dialog = page.get_by_role("dialog")
+            await expect(dialog).to_contain_text("Noch keine vollständige Messung")
+            await page.keyboard.press("Escape")
+            coordinator.measurements.windows["eff"].capacity.extend(
+                [(1710000000, 9.5), (1710200000, 9.7)]
+            )
+            for width in (360, 1280):
+                await page.set_viewport_size({"width": width, "height": 820})
+                await page.reload()
+                await page.get_by_text("Akkurestlaufzeit bis 10 %").click()
+                for name, count, value in [
+                    ("Wirkungsgradkurve", 1, "93"),
+                    ("Batteriekapazität", 2, "9.7 kWh"),
+                ]:
+                    await button("Info zu " + name).click()
+                    await expect(dialog.locator("svg circle")).to_have_count(count)
+                    await dialog.locator("summary").click()
+                    await expect(dialog.locator("table")).to_contain_text(value)
+                    self.assertTrue(
+                        await dialog.locator("#info-text").evaluate(
+                            "el => el.scrollWidth <= el.clientWidth"
+                        )
+                    )
+                    await expect(dialog.locator("thead")).to_have_css(
+                        "position", "static"
+                    )
+                    await expect(dialog.locator("tbody tr").first).to_have_css(
+                        "display", "table-row"
+                    )
+                    await page.keyboard.press("Escape")
 
     async def test_runtime_efficiency_sources_save_and_reload(self):
         self.set_measurements(grid=0)

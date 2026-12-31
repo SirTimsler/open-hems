@@ -457,8 +457,9 @@ function frontendAsset(path) {
   return asset.href;
 }
 
-const [{supplyCard, runtimeCard}, {savingsDialog, savingsPeriod}, {pvSummary, morningSummary}] = await Promise.all([
+const [{supplyCard, runtimeCard}, charts, {savingsDialog, savingsPeriod}, {pvSummary, morningSummary}] = await Promise.all([
   import(frontendAsset("island.js")),
+  import(frontendAsset("runtime-charts.js")),
   import(frontendAsset("savings.js")),
   import(frontendAsset("pv-dispatch.js")),
 ]);
@@ -515,6 +516,7 @@ template.innerHTML = `
     }
     .group > .duration-grid { margin: 8px 12px; }
     .load-profile { padding: 0 12px 12px; font-variant-numeric: tabular-nums; }
+    .load-profile > button { float:inline-end; }
     .load-profile p { margin: 6px 0; }
     .load-profile table { width: 100%; border-collapse: collapse; }
     .load-profile :is(th,td) { padding: 5px 3px; text-align: end; font-size: .93em; }
@@ -648,6 +650,33 @@ template.innerHTML = `
       box-shadow: 0 12px 36px rgb(0 0 0 / 28%);
       overflow-wrap: anywhere;
     }
+    .info-dialog:has(.runtime-chart) { width:min(32rem, calc(100% - 24px)); }
+    .runtime-chart { display:block; width:100%; margin-block:6px; font-size:13px; }
+    .chart-legend { display:flex; gap:16px; margin:8px 0; font-weight:600; }
+    .chart-legend span:first-child::first-letter { color:var(--hems-primary); }
+    .chart-legend span:last-child::first-letter { color:var(--hems-error); }
+    .chart-values summary { cursor:pointer; padding-block:8px; }
+    :is(.chart-values,.load-profile) table { table-layout:auto; }
+    :is(.chart-values,.load-profile) :is(th,td):nth-child(n) { width:auto; }
+    .chart-values table { width:100%; font-size:13px; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+    .chart-values :is(th,td) { border-bottom:1px solid var(--hems-line); padding:5px 2px; text-align:end; }
+    .chart-values th:first-child { text-align:start; }
+    .runtime-facts { display:grid; grid-template-columns:1fr auto; gap:6px 10px; margin-block:10px; font-variant-numeric:tabular-nums; }
+    .runtime-facts dd { text-align:end; font-weight:600; margin:0; }
+    .runtime-facts dt { color:var(--hems-muted); }
+    .runtime-overview { margin:10px 0; padding:10px 12px; background:var(--hems-surface-tinted); border-radius:10px; }
+    .group > .runtime-overview, .group > .runtime-sources { margin-inline:12px; }
+    .runtime-overview dl { margin:0; }
+    @media (min-width:800px) {
+      .runtime-overview dl:has(> :nth-child(6)) { grid-template-columns:repeat(3, 1fr); gap:3px 16px; }
+      .runtime-overview dl:has(> :nth-child(6)) dt { grid-row:1; }
+      .runtime-overview dl:has(> :nth-child(6)) dd { grid-row:2; text-align:start; font-size:1.15em; }
+    }
+    .runtime-overview small { display:block; margin-top:5px; }
+    .runtime-sources { display:flex; flex-wrap:wrap; gap:0 18px; margin-bottom:5px; }
+    .runtime-sources > div { display:flex; align-items:center; }
+    .runtime-sources button { flex-shrink:0; }
+    .duration-grid .metric > small:first-child { display:block; padding-inline-end:24px; }
     .info-dialog::backdrop { background: rgb(0 0 0 / 47%); }
     .info-dialog > div {
       display: flex;
@@ -821,22 +850,22 @@ template.innerHTML = `
       main { padding: 18px 12px 32px; }
       h1 { font-size: var(--ha-font-size-2xl, 24px); margin-bottom: 12px; }
       .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      table, tbody { display: block; }
-      thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-      tr {
+      .group > table, .group > table tbody { display: block; }
+      .group > table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      :where(.group > table) tr {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         padding: 8px 12px;
         gap: 6px 8px;
         border-top: 1px solid var(--hems-line);
       }
-      td, td:first-child { border: 0; padding: 0; width: auto; }
+      :where(.group > table) td, :where(.group > table) td:first-child { border: 0; padding: 0; width: auto; }
       td:first-child, td:last-child { grid-column: 1 / -1; }
       .formula-row { grid-template-columns: minmax(0, 1fr) minmax(0, auto); }
       .formula-row > td { grid-column: auto; }
       .formula-row td:last-child { padding-inline-end: 0; }
       .mobile-label { display: block; margin: 0 0 3px; }
-      td:empty { display: none; }
+      .group > table td:empty { display: none; }
     }
   </style>
   <header><ha-menu-button></ha-menu-button><span>Open HEMS</span><div class="header-actions"><button type="button"></button></div></header>
@@ -1027,6 +1056,8 @@ class OpenHemsOverview extends HTMLElement {
     }
   }
 
+  get charts() { return charts; }
+
   time(timestamp, includeDate = false) {
     if (!timestamp) return "–";
     const opts = includeDate
@@ -1069,7 +1100,8 @@ class OpenHemsOverview extends HTMLElement {
       this.infoSource = button.dataset.focusKey;
       this.infoDialog.querySelector("#info-title").textContent = title;
       const body = this.infoDialog.querySelector("#info-text");
-      body.replaceChildren(...(Array.isArray(details)
+      if (typeof details === "function") body.replaceChildren(details());
+      else body.replaceChildren(...(Array.isArray(details)
         ? details.flatMap(([heading, text]) => [element("h3", heading), element("p", text)])
         : [element("p", details)]));
       this.infoClose.textContent = t.infoClose;
@@ -1079,19 +1111,19 @@ class OpenHemsOverview extends HTMLElement {
     return button;
   }
 
-  withInfo(card, entry, key, title = this.strings[key]) {
-    const button = this.infoButton(title, this.strings.help[key] || this.strings.help.group);
+  withInfo(card, entry, key, title = this.strings[key], content) {
+    const button = this.infoButton(title, content || this.strings.help[key] || this.strings.help.group);
     button.dataset.focusKey = JSON.stringify([entry, "info", key]);
     card.classList.add("with-info");
     card.append(button);
     return card;
   }
 
-  metric(entry, key, value, detail) {
+  metric(entry, key, value, detail, content) {
     const node = element("div", null, "metric");
     node.append(element("small", this.strings[key]), element("strong", value));
     if (detail) node.append(element("small", detail, "metric-detail"));
-    return this.withInfo(node, entry, key);
+    return this.withInfo(node, entry, key, this.strings[key], content);
   }
 
   savingsMetric(entry, key, value, metric) {
@@ -1261,6 +1293,9 @@ class OpenHemsOverview extends HTMLElement {
       row.append(element("th", period(i)), bar, element("td", watts == null ? "–" : this.power(watts)),
         element("td", days + "/7"), element("td", time));
     });
+    const info = this.infoButton(t("Verbrauchsprofil", "Consumption profile"), () => charts.profileChart(this, t, profile));
+    info.dataset.focusKey = JSON.stringify([entry, "info", "profileChart"]);
+    body.prepend(info);
     body.append(table);
     card.append(body);
     return card;

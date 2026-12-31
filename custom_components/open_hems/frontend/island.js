@@ -226,8 +226,62 @@ function efficiencySummary(language, values) {
     line(t("Wechselrichter", "Inverter"), values.inverter)];
 }
 
+function facts(rows) {
+  const group = node("dl", null, "runtime-facts");
+  for (const [label, value] of rows) group.append(node("dt", label), node("dd", value));
+  return group;
+}
+
+function runtimeInfo(panel, supply, key, model, method, energy) {
+  const t = translate(panel.language);
+  const data = supply.runtime_details;
+  const estimate = data[model];
+  const body = node("div");
+  if (estimate) {
+    const beyond = t("≥ 7 Tage", "≥ 7 days");
+    const dry = estimate.without_pv_status === "beyond" ? beyond : duration(estimate.without_pv);
+    const fallback = estimate.without_pv_baseload ? t(" · teils Grundlast", " · partly baseload") : "";
+    body.append(facts([
+      [t("Restlaufzeit", "Runtime"), model === "profile" && supply.profile_runtime_status === "beyond"
+        ? beyond : duration(estimate.hours)],
+      [t("Ohne PV", "Without solar"), dry + fallback],
+      [t("Reserve voraussichtlich", "Estimated reserve time"), panel.time(estimate.until, true)],
+      [t("PV bis Reserve (DC)", "PV to reserve (DC)"), energy(supply.pv_method === "none" ? null : estimate.pv_kwh)],
+    ]));
+    if (estimate.without_pv_status === "learning") body.append(node("p", t(
+      "Ohne PV greift vor der Reserve noch kein gelernter Block. Siehe Grundlast.",
+      "No learned block applies before reserve without solar. See baseload.")));
+  }
+  if (model === "island" && supply.island_remaining) body.append(node("p", t(
+    `Messfortschritt · ${300 - supply.island_remaining} von 300 Sekunden`,
+    `Measurement progress · ${300 - supply.island_remaining} of 300 seconds`)));
+  if (model === "profile") body.append(panel.charts.profileChart(panel, t, supply.profile));
+  body.append(node("p", panel.strings.help[key]));
+  body.append(node("h3", t("Berechnung", "Calculation") + " · " + panel.time(data.at, true)),
+    facts([
+      [t("Ladezustand / Reserve", "Charge / reserve"), panel.percent(data.soc) + " / " + panel.percent(supply.runtime_reserve)],
+      [t("Kapazität bei 100 %", "Capacity at 100%"), energy(data.capacity_kwh)],
+      [t("Über Reserve", "Above reserve"), energy(data.energy_kwh)],
+      [t("Max. Nachladung", "Max. recharge"), panel.power(data.charge_w)],
+    ]));
+  if (supply.runtime_efficiency?.battery) body.append(...efficiencySummary(panel.language, supply.runtime_efficiency));
+  if (estimate) body.append(node("p", method), node("p", t(
+    "Die Energie über der Reserve ergibt sich aus der Kapazität mal der SOC-Differenz geteilt durch 100, vor Verlusten. Die PV-Erzeugung bis zur Reserve enthält auch ungenutzte Überschüsse. Nach Prognoseende zählt keine weitere PV. Ohne PV entfällt auch die aktuelle Erzeugung.",
+    "Energy above reserve equals capacity times the SOC difference divided by 100 before losses. Solar generation to reserve includes unused surplus. No solar is assumed after the forecast. Without solar also excludes live generation.")));
+  return body;
+}
+
 export function runtimeCard(panel, entry, supply, housePower) {
   const t = translate(panel.language);
+  const method = ({
+    hourly:t("Stundenprognose","Hourly forecast"), daylight:t("Tageswerte nach Sonnenstand geschätzt","Daylight estimate from daily totals"),
+    mixed:t("Stunden- und Tageswerte","Hourly and daily estimates"),live:t("Nur aktuelle PV für 5 min","Only current solar for 5 min"),
+    none:t("Keine PV-Daten angerechnet","No solar data applied"),
+  })[supply.pv_method] || t("Prognose offen", "Forecast pending");
+  const format = new Intl.NumberFormat(panel.language, {maximumFractionDigits:2});
+  const energy = value => value == null ? "–" : format.format(value === 0 ? 0 : value) + " kWh";
+  const info = (key, model) => () => runtimeInfo(panel, supply, key, model, method, energy);
+  const data = supply.runtime_details;
   const runtime = node("div",null,"duration-grid");
   let summary = t("Grundlast", "Baseload") + " · " + duration(supply.runtime_base);
   const island = supply.active && supply.mode === "island";
@@ -237,8 +291,9 @@ export function runtimeCard(panel, entry, supply, housePower) {
     const period = supply.island_rolling ? t("Letzte 60 min", "Last 60 min") : t("Seit Inselbeginn", "Since backup began");
     const detail = remaining ? t("Messzeit übrig", "Measurement time left")
       : period + " · Ø " + panel.power(supply.island_average);
-    runtime.append(panel.metric(entry, "runtimeIsland", remaining ? clock : duration(supply.runtime_island), detail),
-      panel.metric(entry, "islandCurrent", panel.power(supply.island_current)));
+    runtime.append(panel.metric(entry, "runtimeIsland", remaining ? clock : duration(supply.runtime_island), detail, info("runtimeIsland", "island")),
+      panel.metric(entry, "islandCurrent", panel.power(supply.island_current),
+        data.current?.hours != null ? duration(data.current.hours) : null, info("islandCurrent", "current")));
     if (supply.island_budget != null) {
       const until = panel.time(supply.island_budget_until, true);
       const cap = supply.island_budget_status === "limited" ? t(" · Inselgrenze", " · Island limit") : "";
@@ -253,28 +308,20 @@ export function runtimeCard(panel, entry, supply, housePower) {
   } else {
     const status = supply.profile_runtime_status;
     const value = status === "beyond" ? t("≥ 7 Tage", "≥ 7 days") : duration(supply.runtime_profile);
-    let detail = supply.profile_learned + t("/12 Blöcke", "/12 blocks");
+    let detail = supply.profile.blocks.filter(b => b.watts != null).length + t("/12 Blöcke", "/12 blocks");
     if (status === "unavailable") detail = t("Messwerte prüfen", "Check readings");
     else if (status === "learning") detail += t(" · Lernt noch", " · Learning");
     else {
       if (supply.profile_used_baseload) detail += t(" · teils Grundlast", " · partly baseload");
       summary = panel.strings.runtimeProfile + " · " + value;
     }
-    runtime.append(panel.metric(entry, "runtimeProfile", value, detail));
+    runtime.append(panel.metric(entry, "runtimeProfile", value, detail, info("runtimeProfile", "profile")));
     const base = panel.power(supply.base_load) + (supply.provisional ? t(" · vorläufig", " · provisional") : "");
     runtime.append(
-      panel.metric(entry, "runtimeBase", duration(supply.runtime_base), base),
-      panel.metric(entry, "runtimeNow", duration(supply.runtime_now), panel.power(housePower)),
+      panel.metric(entry, "runtimeBase", duration(supply.runtime_base), base, info("runtimeBase", "base")),
+      panel.metric(entry, "runtimeNow", duration(supply.runtime_now), panel.power(housePower), info("runtimeNow", "now")),
     );
   }
-  const method = {
-    hourly:t("Stundenprognose","Hourly forecast"), daylight:t("Tageswerte nach Sonnenstand geschätzt","Daylight estimate from daily totals"),
-    mixed:t("Stunden- und Tageswerte","Hourly and daily estimates"),live:t("Nur aktuelle PV für 5 min","Only current solar for 5 min"),
-    none:t("Keine PV-Daten angerechnet","No solar data applied"),
-  };
-  const horizon = ["hourly","daylight","mixed"].includes(supply.pv_method)
-    ? t(" · Nach Prognoseende zählt kein weiterer PV-Ertrag.", " · No further solar generation is assumed beyond the forecast.")
-    : "";
   const reserve = supply.runtime_reserve;
   const title = reserve == null ? t("Akkurestlaufzeit bis zur Reserve", "Battery runtime to reserve")
     : t(`Akkurestlaufzeit bis ${reserve} %`, `Battery runtime to ${reserve}%`);
@@ -284,6 +331,18 @@ export function runtimeCard(panel, entry, supply, housePower) {
     "Estimated assuming battery and solar supply without grid imports.")));
   if (island && supply.island_remaining) card.append(node("p", t("Akkurestlaufzeit wird ermittelt", "Measuring battery runtime")));
   card.append(runtime);
+  const profile = ["profile", "beyond"].includes(supply.profile_runtime_status);
+  const model = island ? "island" : profile ? "profile" : "base";
+  const primary = data[model];
+  const basis = island ? t("Ø Inselverbrauch", "Mean backup demand")
+    : profile ? panel.strings.runtimeProfile : panel.strings.runtimeBase;
+  const overview = node("div", null, "runtime-overview");
+  const rows = [[t("Batterie über Reserve", "Battery above reserve"), energy(data.energy_kwh)]];
+  if (primary?.until) rows.push([t("Reserve voraussichtlich", "Estimated reserve time"), panel.time(primary.until, true)],
+    [t("PV bis Reserve (DC)", "PV to reserve (DC)"), energy(supply.pv_method === "none" ? null : primary.pv_kwh)]);
+  overview.append(facts(rows));
+  if (primary) overview.append(node("small", basis + " · " + method));
+  card.append(overview);
   if (island) {
     const reason = {
       no_forecast: t("Verbrauchsbudget offen. Eine aktuelle PV-Stundenprognose fehlt.",
@@ -299,10 +358,24 @@ export function runtimeCard(panel, entry, supply, housePower) {
     card.append(node("p", t("Messung pausiert. Hausleistung oder AC-Abgabe prüfen.", "Measurement paused. Check home power or AC output."), "warning"));
   } else if (island && supply.island_average === 0) {
     card.append(node("p", t("Bei 0 W im Mittel ist keine Entladezeit bestimmbar.", "No discharge time can be estimated at 0 W average.")));
-  } else if (!island || supply.runtime_island != null) {
-    card.append(node("small", (method[supply.pv_method] || method.none) + horizon));
   }
-  if (supply.runtime_efficiency?.battery) card.append(...efficiencySummary(panel.language, supply.runtime_efficiency));
+  if (supply.runtime_efficiency?.battery) {
+    const sources = node("div", null, "runtime-sources");
+    const [battery, inverter] = efficiencySummary(panel.language, supply.runtime_efficiency);
+    for (const [line, key, label, render] of [
+      [battery, "capacity", t("Batteriekapazität", "Battery capacity"),
+        () => panel.charts.capacityChart(panel, t, supply.capacity_series, energy)],
+      [inverter, "curve", t("Wirkungsgradkurve", "Efficiency curve"),
+        () => panel.charts.inverterChart(panel, t, supply.inverter_curve)],
+    ]) {
+      const row = node("div");
+      const button = panel.infoButton(label, render);
+      button.dataset.focusKey = JSON.stringify([entry, "info", key]);
+      row.append(line, button);
+      sources.append(row);
+    }
+    card.append(sources);
+  }
   if (island && supply.house_entity) card.append(node("small",(supply.estimated?t("AC-Schätzung","AC estimate"):t("Hausmessung","House meter"))+" · "+supply.house_entity));
   if (island && supply.island_average > 0 && supply.runtime_island == null) card.append(node("p",t("Kapazität und Ladezustand prüfen.", "Check capacity and state of charge.")));
   if (!island && supply.runtime_base==null) card.append(node("p",t("Für die Schätzung Kapazität, Ladezustand und Hausleistung prüfen.","Check capacity, charge and house power for the estimate.")));

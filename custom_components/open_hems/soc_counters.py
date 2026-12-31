@@ -85,7 +85,7 @@ class SocCounters:
 
     def add(
         self, change: float, energy: list[float], start: float, end: float
-    ) -> tuple[Batch, Batch] | None:
+    ) -> list[tuple[Batch, Batch]] | None:
         """Hold energy during an SOC plateau until the next measured change."""
         if end <= start:
             return None
@@ -143,12 +143,12 @@ class SocCounters:
             self.dirty = True
         if offset < distance and offset >= available:
             self.interrupt("backlog")
-        completed = None
+        completed = []
         while (
             self.charge
             and self.discharge
             and self.charge[0].points == self.discharge[0].points == self.target
         ):
-            completed = self.charge.popleft(), self.discharge.popleft()
+            completed.append((self.charge.popleft(), self.discharge.popleft()))
             self.interruption = None
         return completed

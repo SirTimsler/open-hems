@@ -184,6 +184,25 @@ class MeasurementTest(unittest.TestCase):
             self.sample(power, t, 0, "W")
         self.assertEqual(power.last.values, [0])
 
+    def test_capacity_series_counts_discharge_only_and_restores_once(self):
+        cfg = battery_formula(1)
+        calc = FormulaMeasurement(cfg)
+        for i in range(65):
+            self.sample(calc, i * 10, 36 if i % 2 else -40, "kW", 50 + i % 2)
+        self.assertEqual(len(calc.capacity), 30)
+        self.assertAlmostEqual(calc.capacity[-1][1], 10)
+        restored = FormulaMeasurement(cfg)
+        saved = json.loads(json.dumps(calc.snapshot()))
+        restored.restore(saved)
+        self.assertEqual(restored.capacity, calc.capacity)
+        del saved["capacity"]
+        legacy = FormulaMeasurement(cfg)
+        legacy.restore(saved)
+        self.assertEqual(list(legacy.capacity), [calc.capacity[-1]])
+        changed = FormulaMeasurement(battery_formula(2))
+        changed.restore(saved)
+        self.assertFalse(changed.capacity)
+
     def test_point_counters_keep_reversals_and_separate_signs(self):
         for positive_discharge in (True, False):
             with self.subTest(positive_discharge=positive_discharge):
@@ -317,6 +336,7 @@ class MeasurementTest(unittest.TestCase):
         self.assertAlmostEqual(calc.last.values[1], 1 / 720)
         self.assertAlmostEqual(calc.last.values[0], 0.9 / 720)
         self.assertEqual(calc.last.end, START.timestamp() + 9)
+        self.assertEqual([end - START.timestamp() for end, _ in calc.capacity], [7, 9])
         self.assertEqual(calc.status()["counters"]["discharge"], 0.5)
         self.assertEqual(calc.status()["counters"]["charge"], 1)
         self.sample(calc, 15, 0, "kW", 10)

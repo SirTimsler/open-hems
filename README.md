@@ -141,6 +141,8 @@ Die [Wechselrichterreserve](docs/INSELBETRIEB.md#wechselrichterreserve) zeigt di
 
 Im bestätigten Inselbetrieb zählt der gesamte versorgte Hausverbrauch zum gültigen Bezugspreis als Ersparnis durch PV und Batterie. Im Reiter **Benachrichtigungen** legst du Empfänger und Meldungen fest. Die [Anleitung zum Inselbetrieb](docs/INSELBETRIEB.md) beschreibt Ersatzmessungen, Grundlast und die Freigabe einzelner Verbraucher.
 
+Die [Laufzeitkarte](docs/INSELBETRIEB.md#reservezeitpunkt-und-info-popups) zeigt die Energie über der Reserve, den erwarteten Reservezeitpunkt und die bis dahin prognostizierte PV-Erzeugung. Über **i** vergleichst du die Laufzeit ohne PV und prüfst das Verbrauchsprofil sowie die [Messverläufe von Batterie und Wechselrichter](docs/WIRKUNGSGRAD.md#messverläufe-in-der-systemübersicht).
+
 Unter **Leistung jetzt → 7-Tage-Verbrauchsprofil** siehst du die mittlere Hausleistung für zwölf Zwei-Stunden-Blöcke und die erfasste Messdauer. Über **Messungen** kannst du einzelne Verbraucher nur für dieses Profil abziehen. Die [Anleitung zum Verbrauchsprofil](docs/KONFIGURATION.md#7-tage-verbrauchsprofil) erklärt die Messung und Speicherung.
 
 ## Eingänge konfigurieren

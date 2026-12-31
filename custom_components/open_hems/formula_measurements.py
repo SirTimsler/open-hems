@@ -73,6 +73,7 @@ class FormulaMeasurement:
 
     def __init__(self, formula: dict, *, positive_discharge: bool = True) -> None:
         self.window = formula["window"]
+        self.capacity: deque[tuple[float, float]] = deque(maxlen=30)
         self.inputs = [t for t in formula["tokens"] if t["kind"] == "entity"]
         self.methods = [t["measurement"] for t in self.inputs]
         self.counters: SocCounters | None = None
@@ -94,6 +95,11 @@ class FormulaMeasurement:
     def snapshot(self) -> dict:
         return {
             "window": self.window,
+            **(
+                {"capacity": [list(point) for point in self.capacity]}
+                if self.counters
+                else {}
+            ),
             **({"counters": self.counters.snapshot()} if self.counters else {}),
             "inputs": self.inputs,
             "previous": asdict(self.previous) if self.previous else None,
@@ -121,6 +127,12 @@ class FormulaMeasurement:
             if not saved:
                 return
             self.counters.restore(saved)
+            if "capacity" in data:
+                self.capacity.extend((end, kwh) for end, kwh in data["capacity"])
+            elif self.last and self.last.soc_points and self.last.discharge_steps:
+                self._record_capacity(
+                    self.last.end, self.last.discharge_steps, self.last.soc_points
+                )
         if previous := data.get("previous"):
             self.previous = Sample(**previous)
             if active := data.get("active"):
@@ -255,7 +267,13 @@ class FormulaMeasurement:
         )
         if not completed:
             return
-        charge, discharge = completed
+        # One SOC jump may complete multiple pairs. Preserve each point for
+        # the trend while the formula continues to use the newest pair.
+        for charge, discharge in completed:
+            self._record_capacity(
+                max(charge.end, discharge.end), discharge.steps, self.counters.target
+            )
+        charge, discharge = completed[-1]
         values = [sum(charge.steps), sum(discharge.steps)]
         if self.counters.charge_index == 1:
             values.reverse()
@@ -273,6 +291,12 @@ class FormulaMeasurement:
             charge_steps=charge.steps,
             discharge_steps=discharge.steps,
         )
+
+    def _record_capacity(self, end: float, steps: list[float], points: float) -> None:
+        """Extrapolate discharged kWh at the meter, independent of formula order."""
+        kwh = sum(steps) / points * 100
+        if isfinite(kwh) and kwh > 0:
+            self.capacity.append((end, kwh))
 
     def _lower_soc(self) -> float | None:
         if not self.active or self.active.peak is None:
@@ -472,6 +496,18 @@ class FormulaMeasurements:
             for f in formulas
             if "window" in f
         }
+
+    def capacity_series(self, formulas: list[dict]) -> list[dict]:
+        """Keep independent SOC measurements separate, including their progress."""
+        return [
+            {
+                "name": formula["name"],
+                "points": list(window.capacity),
+                **window.counters.progress(),
+            }
+            for formula in formulas
+            if (window := self.windows.get(formula["id"])) and window.counters
+        ]
 
     def _snapshot(self) -> dict:
         return {key: window.snapshot() for key, window in self.windows.items()}
