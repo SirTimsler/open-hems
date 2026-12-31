@@ -229,6 +229,17 @@ export function runtimeCard(panel, entry, supply, housePower) {
       : period + " · Ø " + panel.power(supply.island_average);
     runtime.append(panel.metric(entry, "runtimeIsland", remaining ? clock : duration(supply.runtime_island), detail),
       panel.metric(entry, "islandCurrent", panel.power(supply.island_current)));
+    if (supply.island_budget != null) {
+      const until = panel.time(supply.island_budget_until, true);
+      const cap = supply.island_budget_status === "limited" ? t(" · Inselgrenze", " · Island limit") : "";
+      const margin = supply.island_margin;
+      const difference = margin < 0 ? t("Über Budget", "Over budget")
+        : margin > 0 ? t("Unter Budget", "Below budget") : t("Budget erreicht", "At budget");
+      const comparison = panel.metric(entry, "islandMargin", panel.power(margin), difference);
+      if (margin < 0) comparison.querySelector("strong").classList.add("warning");
+      runtime.append(panel.metric(entry, "islandBudget", "Ø " + panel.power(supply.island_budget),
+        t("Bis ", "Until ") + until + cap), comparison);
+    }
   } else {
     const status = supply.profile_runtime_status;
     const value = status === "beyond" ? t("≥ 7 Tage", "≥ 7 days") : duration(supply.runtime_profile);
@@ -263,6 +274,17 @@ export function runtimeCard(panel, entry, supply, housePower) {
     "Estimated assuming battery and solar supply without grid imports.")));
   if (island && supply.island_remaining) card.append(node("p", t("Akkurestlaufzeit wird ermittelt", "Measuring battery runtime")));
   card.append(runtime);
+  if (island) {
+    const reason = {
+      no_forecast: t("Verbrauchsbudget offen. Eine aktuelle PV-Stundenprognose fehlt.",
+        "Budget unavailable. A recent hourly solar forecast is required."),
+      insufficient: t("Verbrauchsbudget offen. Keine Prognosestunde deckt den mittleren Verbrauch.",
+        "Budget unavailable. No forecast hour covers average demand."),
+      current_hour: t("Laut Prognose deckt die PV den mittleren Verbrauch bereits in dieser Stunde.",
+        "Forecast solar power already covers average demand this hour."),
+    }[supply.island_budget_status];
+    if (reason) card.append(node("p", reason));
+  }
   if (island && supply.island_current == null) {
     card.append(node("p", t("Messung pausiert. Hausleistung oder AC-Abgabe prüfen.", "Measurement paused. Check home power or AC output."), "warning"));
   } else if (island && supply.island_average === 0) {

@@ -1,9 +1,12 @@
 const de = {
   island_approved:"Inselfreigabe aktiv", island_measurement:"Inselmessung oder Grenze fehlt", island_paused:"Inselbetrieb · Freigabe gesperrt",
+  islandBudget: "Verbrauchsbudget", islandMargin: "Spielraum",
   overview: "Systemübersicht", runtimeIsland: "Notstrom", islandCurrent: "Aktuelle Last", runtimeProfile: "7-Tage-Profil", runtimeBase: "Grundlast", runtimeNow: "Aktuelle Last",
   health: "Systemstatus", infoLabel: "Info zu", infoClose: "Schliessen",
   help: {
     baseLoad: "Zeitgewichteter Hausverbrauch der letzten bis zu 15 Minuten ohne kurze Lastspitzen. Während einer Spitze bleibt der Wert vorläufig. Unter «Regeln» kannst du die Grundlast als Quelle auswählen.",
+    islandBudget: "Die erste Stunde, in der die PV-Prognose den mittleren Notstromverbrauch deckt, bestimmt das Ziel. Open HEMS teilt die Batterieenergie oberhalb der Reserve nach Batterie- und Wechselrichterverlusten durch die Zeit bis dahin. Frühere PV-Erträge bleiben als Puffer. Eine eingetragene Gesamtgrenze der Insel begrenzt den Durchschnittswert. Prüfe zusätzlich die Grenzen je Phase und am Wechselrichter.",
+    islandMargin: "Verbrauchsbudget abzüglich der aktuellen Hausleistung. Ein negativer Wert zeigt, um wie viel die Last gerade über dem Budget liegt. Kurze Spitzen sind möglich. Entscheidend ist der Durchschnitt bis zum angegebenen Zeitpunkt. Open HEMS schaltet aufgrund dieses Werts keine Verbraucher.",
     islandCurrent: "Die aktuelle Hausleistung im Inselbetrieb enthält auch Spitzen. Fehlt die Hausmessung, kann die AC-Abgabe eines einzelnen Wechselrichters den Verbrauch für diese Schätzung liefern.",
     runtimeIsland: "Nach fünf gültigen Messminuten zählt der mittlere Verbrauch seit Inselbeginn, ab einer Stunde der Mittelwert der letzten 60 Minuten. Spitzen zählen mit. Aktuelle PV-Leistung, PV-Prognose sowie Batterie- und Wechselrichterverluste fliessen in die Schätzung bis zur Reserve ein.",
     runtimeProfile: "Im Netzbetrieb rechnet Open HEMS bis zur Reserve mit dem jeweiligen Zweistundenmittel aus den letzten sieben Kalendertagen und der erwarteten PV-Erzeugung. Pro Block genügen fünf gemessene Minuten. Für fehlende Blöcke gilt die aktuelle Grundlast. Ohne nutzbaren Profilwert bis zur Reserve bleibt die Schätzung offen. Nach sieben Tagen endet die Berechnung.",
@@ -212,10 +215,13 @@ const de = {
 
 const en = {
   island_approved:"Approved for island operation", island_measurement:"Island readings or limits missing", island_paused:"Island mode · blocked",
+  islandBudget: "Consumption budget", islandMargin: "Budget margin",
   overview: "System overview", runtimeIsland: "Backup power", islandCurrent: "Current load", runtimeProfile: "7-day profile", runtimeBase: "Baseload", runtimeNow: "Current load",
   health: "System status", infoLabel: "Info about", infoClose: "Close",
   help: {
     baseLoad: "Time-weighted household consumption over the last 15 minutes or less, excluding short peaks. The value is provisional during a peak. Choose Baseload as a source in Rules.",
+    islandBudget: "The target is the start of the first hour when forecast solar power covers average backup demand. Open HEMS divides battery energy above reserve after battery and inverter losses by the time until then. Earlier solar generation is kept as a buffer. The configured total island limit caps this average. Check inverter and phase limits separately.",
+    islandMargin: "Consumption budget minus current home power. A negative value shows how far demand exceeds the budget right now. Brief peaks are possible. What matters is average demand until the target time. This value does not switch any loads.",
     islandCurrent: "Current backup demand includes peaks. If home metering is unavailable, AC output from a sole inverter can provide an estimate for runtime.",
     runtimeIsland: "After five valid minutes, demand is averaged since backup began, then over the last 60 minutes. Peaks count. The estimate to reserve includes live solar power, the solar forecast and separate battery and inverter losses.",
     runtimeProfile: "On grid, Open HEMS combines each two-hour average over the last seven calendar days with expected solar generation until reserve. Each block needs five measured minutes. Missing blocks use current baseload. No estimate is shown if no learned block applies before reserve. The calculation stops after seven days.",
@@ -493,7 +499,10 @@ template.innerHTML = `
     .supply-head, .decision { display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:space-between; }
     .duration-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
     @media (min-width:700px) {
-      .duration-grid:has(> :nth-child(3)) { grid-template-columns:repeat(3,minmax(0,1fr)); }
+      .duration-grid:has(> :last-child:nth-child(3)) { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    }
+    @media (min-width:900px) {
+      .duration-grid:has(> :nth-child(4)) { grid-template-columns:repeat(4,minmax(0,1fr)); }
     }
     @media (max-width:699px) {
       .duration-grid > :first-child:nth-last-child(3) { grid-column:1 / -1; }

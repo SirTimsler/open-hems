@@ -188,16 +188,19 @@ def solar_intervals(
     return result, method
 
 
+def usable_energy_wh(soc: float, cfg: dict) -> float:
+    """Stored energy above the configured reserve, before conversion losses."""
+    return max(0, soc - cfg.get("reserve_soc", 10)) * (cfg["capacity_kwh"] * 10)
+
+
 class _Runtime:
     """Integrate one constant AC demand and DC generation segment at a time."""
 
     def __init__(
         self, soc: float, cfg: dict, inverter: float, battery: float | None
     ) -> None:
-        factor = cfg["capacity_kwh"] * 10
-        minimum = cfg.get("reserve_soc", 10)
-        self.energy = max(0, soc - minimum) * factor
-        self.capacity = (100 - minimum) * factor
+        self.energy = usable_energy_wh(soc, cfg)
+        self.capacity = usable_energy_wh(100, cfg)
         self.efficiency = (
             battery if battery is not None else cfg.get("efficiency", 90) / 100
         )

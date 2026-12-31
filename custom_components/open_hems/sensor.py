@@ -186,6 +186,16 @@ async def async_setup_entry(
         runtimes = ["runtime_base", "runtime_now", "runtime_profile"]
         if load.supply.active:
             runtimes.append("runtime_island")
+            descriptions.extend(
+                SensorEntityDescription(
+                    key=key,
+                    translation_key=key,
+                    native_unit_of_measurement=UnitOfPower.WATT,
+                    device_class=SensorDeviceClass.POWER,
+                    suggested_display_precision=0,
+                )
+                for key in ("island_budget", "island_margin")
+            )
         descriptions.extend(
             SensorEntityDescription(
                 key=k,
@@ -253,6 +263,9 @@ class OpenHemsSensor(CoordinatorEntity[OpenHemsCoordinator], SensorEntity):
     @property
     def extra_state_attributes(self) -> dict | None:
         key = self.entity_description.key
+        if key in ("island_budget", "island_margin"):
+            until = self.coordinator.data.get("island_budget_until")
+            return {"budget_until": until.isoformat()} if until else None
         if key == "base_load":
             return {
                 "provisional": self.coordinator.baseload.peak is not None

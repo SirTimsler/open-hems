@@ -833,6 +833,7 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                 "frequency": "sensor.hz",
                 "battery_soc_entity": "sensor.soc",
                 "capacity_kwh": 10,
+                "limit_w": 3000,
                 "efficiency": 100,
             },
             "energy_flow": {"method": "ac", "inverter_ac": "sensor.ac"},
@@ -896,6 +897,56 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                         "60 Minuten"
                     )
                     await page.keyboard.press("Escape")
+
+            await expect(
+                page.get_by_text("Verbrauchsbudget offen.", exact=False)
+            ).to_be_visible()
+            # 4 kWh above reserve for ten hours. Current demand is 100 W over.
+            at = start + timedelta(seconds=320)
+            forecast = coordinator.forecast
+            forecast.hourly_updated_at = at
+            forecast.hourly = {at + timedelta(hours=10): 500}
+            with patch.object(
+                forecast,
+                "update",
+                return_value=dict.fromkeys(("power", "remaining", "today", "tomorrow")),
+            ):
+                await step(320)
+            for width in (360, 1280):
+                await page.set_viewport_size({"width": width, "height": 820})
+                await page.reload()
+                cards = page.locator(".supply-card .duration-grid .metric")
+                await expect(cards).to_have_count(4)
+                await expect(cards.nth(2)).to_contain_text("Ø 400 W")
+                await expect(cards.nth(2)).to_contain_text("Bis ")
+                await expect(cards.last.locator(".warning")).to_have_text("-100 W")
+                await expect(cards.last).to_contain_text("Über Budget")
+                self.assertTrue(
+                    await cards.evaluate_all(
+                        "nodes => nodes.every(el => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth)"
+                    )
+                )
+                await button("Info zu Verbrauchsbudget").click()
+                await expect(page.get_by_role("dialog")).to_contain_text("Puffer")
+                await page.keyboard.press("Escape")
+                await button("Info zu Spielraum").click()
+                await expect(page.get_by_role("dialog")).to_contain_text("Spitzen")
+                await page.keyboard.press("Escape")
+
+            # The configured total takes precedence over a 4 kW energy budget.
+            forecast.hourly = {at + timedelta(seconds=10, hours=1): 500}
+            with patch.object(
+                forecast,
+                "update",
+                return_value=dict.fromkeys(("power", "remaining", "today", "tomorrow")),
+            ):
+                await step(330)
+            await page.set_viewport_size({"width": 360, "height": 820})
+            await page.reload()
+            await expect(cards.nth(2)).to_contain_text("Ø 3 kW")
+            await expect(cards.nth(2)).to_contain_text("Inselgrenze")
+            await expect(cards.last).to_contain_text("Unter Budget")
+            await expect(cards.last.locator(".warning")).to_have_count(0)
 
     async def test_profile_runtime_card(self):
         self.set_measurements(grid=-0.4)
