@@ -177,6 +177,10 @@ Unter **Open HEMS → Konfiguration → Wirkungsgrad** kannst du mit Live-Werten
 
 **Aktualisierung von Versionen vor 0.12.0:** Nach der Aktualisierung über HACS und einem Neustart von Home Assistant entfernt Open HEMS die bisherigen Wirkungsgradprofile, deren Entitäten und die gespeicherten Messdaten des alten Moduls. Batteriesteuerung und Entladeprofile bleiben erhalten. Passe Verweise in Dashboards und Automationen auf alte Wirkungsgradsensoren an die neuen Formelsensoren an.
 
+## Laufzeit und Reserven in Regeln verwenden
+
+Unter **Regeln** kannst du etwa die dynamische Akkurestlaufzeit, die Batterieenergie über Reserve oder die verbleibende Leistung im Inselbetrieb als Bedingung wählen. Die [Übersicht der Sensoren](docs/KONFIGURATION.md#laufzeitwerte-in-home-assistant-und-regeln) erklärt den Unterschied zwischen der geschätzten Reserve und der aktiven Entladegrenze. Verbrauchsprofil, Wechselrichterkurven und abgeschlossene Kapazitätsmessungen kannst du [unabhängig von der Kostenhistorie sichern](docs/KONFIGURATION.md#lerndaten-sichern).
+
 ## Betriebsprotokoll
 
 Unter **Open HEMS → Konfiguration → Start → Betriebsprotokoll** kannst du als Administrator einen Zeitraum aus den letzten 14 Tagen als JSON exportieren. Das [Betriebsprotokoll](docs/KONFIGURATION.md#betriebsprotokoll-exportieren) hilft dir, Tarifstufen, Batterieregeln, Schaltbefehle und gemessene Leistung miteinander zu vergleichen.

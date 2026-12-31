@@ -870,7 +870,9 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         entry = await self.add_open_hems()
         registry = entity_registry.async_get(self.hass)
         entities = _snapshot(entry, self.hass)["rule_estimate_entities"]
-        self.assertEqual(set(entities), {"base_load"})
+        self.assertEqual(
+            set(entities), {"base_load", "load_profile", "profile_progress"}
+        )
         registry.async_update_entity(
             entities["base_load"], new_entity_id="sensor.home_base"
         )
@@ -902,7 +904,22 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         entities = _snapshot(entry, self.hass)["rule_estimate_entities"]
         self.assertEqual(entities["base_load"], "sensor.home_base")
         self.assertEqual(
-            set(entities), {"base_load", "runtime_base", "runtime_now", "runtime_profile"}
+            set(entities),
+            {
+                "base_load",
+                "load_profile",
+                "profile_progress",
+                "runtime_base",
+                "runtime_now",
+                "runtime_profile",
+                "runtime_dynamic",
+                "runtime_current",
+                "runtime_pv_energy",
+                "runtime_reserve_soc",
+                "battery_energy",
+                "battery_efficiency",
+                "inverter_efficiency",
+            },
         )
         self.assertEqual(states.get(entities["runtime_profile"]).state, "unavailable")
         for key, value in (
@@ -949,8 +966,19 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         await coordinator.async_refresh()
         await self.hass.async_block_till_done()
         self.assertEqual(preview()["reason"], "rule_inputs_invalid")
-        for key in entities:
+        for key in (
+            "base_load",
+            "runtime_base",
+            "runtime_now",
+            "runtime_profile",
+            "runtime_dynamic",
+            "runtime_current",
+            "runtime_pv_energy",
+            "runtime_until",
+        ):
             self.assertEqual(self.get_state(entry, "sensor", key), "unavailable")
+        self.assertEqual(float(self.get_state(entry, "sensor", "profile_progress")), 0)
+        self.assertEqual(float(self.get_state(entry, "sensor", "battery_energy")), 4)
         self.assertIsNone(
             overview_snapshot(coordinator, dt_util.utcnow())["supply"]["base_load"]
         )
@@ -3899,6 +3927,10 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
             self.assertIsNone(view["island_budget"])
         self.assertEqual(view["island_remaining"], 20)
         self.assertEqual(
+            self.get_state(entry, "sensor", "runtime_dynamic"), "unavailable"
+        )
+        self.assertIsNone(coordinator.data["island_average"])
+        self.assertEqual(
             self.get_state(entry, "sensor", "runtime_island"), "unavailable"
         )
         await step(310)
@@ -3913,11 +3945,27 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         # 1 kWh above reserve, 90% battery, 400 W AC / 80% = 500 W DC.
         # Live solar covers the first five minutes. No battery flow is added.
         self.assertAlmostEqual(view["runtime_island"], 1.8 + 5 / 60)
+        for key, value in {
+            "runtime_dynamic": view["runtime_island"],
+            "runtime_current": view["runtime_island"],
+            "island_current": 400,
+            "island_average": 400,
+            "island_progress": 100,
+            "battery_energy": 1,
+            "inverter_efficiency": 80,
+            "inverter_loss": 100,
+        }.items():
+            self.assertAlmostEqual(
+                float(self.get_state(entry, "sensor", key)), value, places=2
+            )
+        self.assertEqual(coordinator.runtime_details["model"], "island")
         self.assertNotEqual(
             self.get_state(entry, "sensor", "runtime_island"), "unavailable"
         )
         self.assertEqual(view["island_budget_status"], "no_forecast")
-        self.assertEqual(self.get_state(entry, "sensor", "island_budget"), "unavailable")
+        self.assertEqual(
+            self.get_state(entry, "sensor", "island_budget"), "unavailable"
+        )
         forecast = coordinator.forecast
         forecast.hourly = {start: 400}
         forecast.hourly_updated_at = start

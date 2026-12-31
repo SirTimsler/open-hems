@@ -39,6 +39,7 @@ class RuntimeEfficiency:
     battery: Efficiency
     inverter: Efficiency
     sample: InverterSample | None = None
+    sample_status: str = "missing"
 
     def summary(self) -> dict:
         return {"battery": self.battery.summary(), "inverter": self.inverter.summary()}
@@ -116,5 +117,8 @@ def resolve_efficiency(
     else:
         inverter = formula("inverter_efficiency_formula", mode, fallback)
     return RuntimeEfficiency(
-        battery, inverter, pair if isinstance(pair, InverterSample) else None
+        battery,
+        inverter,
+        pair if isinstance(pair, InverterSample) else None,
+        pair if isinstance(pair, str) else "measured",
     )

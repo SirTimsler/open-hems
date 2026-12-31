@@ -14,6 +14,8 @@ from custom_components.open_hems.const import DOMAIN
 from custom_components.open_hems.load_management import next_peak_start
 from custom_components.open_hems.morning_reserve import morning_reserve
 from custom_components.open_hems.overview import overview_snapshot
+from custom_components.open_hems.runtime_efficiency import Efficiency, RuntimeEfficiency
+from custom_components.open_hems.runtime_metrics import runtime_metrics
 from custom_components.open_hems.settings import _snapshot, _validated
 from custom_components.open_hems.workspace import (
     evaluate_draft_condition,
@@ -275,6 +277,20 @@ class NightControllerTest(HomeAssistantTestCase):
         self.assertNotIn(
             "morning_peak_kw",
             dispatch.morning_values(now, self.load.workspace)["07:00"],
+        )
+
+    async def test_morning_limit_and_remaining_energy_are_separate_from_estimate(self):
+        now = at(27, 22)
+        self.readings(now, 62)
+        self.cycle.plan = self.plan(now)
+        efficiency = RuntimeEfficiency(Efficiency(1), Efficiency(1))
+        data = runtime_metrics(self.coordinator, now, efficiency)
+        self.assertEqual(data["active_min_soc"], 40)
+        self.assertAlmostEqual(data["morning_available"], 2.2)
+        self.assertEqual(data["runtime_reserve_soc"], 10)
+        self.cycle.pause()
+        self.assertIsNone(
+            runtime_metrics(self.coordinator, now, efficiency)["active_min_soc"]
         )
 
     async def test_date_aligned_conditions_and_night_end(self):

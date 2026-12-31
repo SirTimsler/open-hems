@@ -65,6 +65,10 @@ const backupMessages = {
     withEntities: "Mit Entitätszuordnungen",
     withoutEntities: "Ohne Entitätszuordnungen",
     exportCosts: "Kostenhistorie mitsichern",
+    exportLearning: "Lerndaten mitsichern",
+    restoreLearning: "Bisherige Lerndaten durch die Sicherung ersetzen",
+    learningStaged: "Beim Speichern werden Verbrauchsprofil, Wechselrichterkurve und Kapazitätsverläufe ersetzt. Prüfe, ob die Messpunkte zur selben Anlage gehören.",
+    learningHint: "Lerndaten enthalten Verbrauchswerte und Zeitangaben, auch in Vorlagen. Übernimm sie nur für dieselbe Anlage.",
     restoreCosts: "Bisherige Kostenhistorie durch die Sicherung ersetzen",
     costsStaged: "Beim Speichern ersetzt die Sicherung auch die bisherige Kostenhistorie.",
     remap: "Vorhandene Entitätszuordnungen beim Import ersetzen",
@@ -118,6 +122,10 @@ const backupMessages = {
     withoutEntities: "Without entity assignments",
     exportCosts: "Include cost history",
     restoreCosts: "Replace the existing cost history with the backup",
+    exportLearning: "Include learning data",
+    restoreLearning: "Replace existing learning data with the backup",
+    learningStaged: "Saving replaces the load profile, inverter curve and capacity histories. Check that the meters belong to the same installation.",
+    learningHint: "Learning data contains consumption values and timestamps, including in templates. Restore it only for the same installation.",
     costsStaged: "Saving also replaces the existing cost history with the backup.",
     remap: "Replace existing entity assignments during import",
     map: "Assign entities",
@@ -519,6 +527,7 @@ export class OpenHemsSettings extends HTMLElement {
     this.imported = false;
     this.setMessage("");
     this.costHistory = null;
+    this.learning = null;
     this.openRules.clear();
     this.vseCatalog = null;
     this.vseStatus = null;
@@ -547,6 +556,8 @@ export class OpenHemsSettings extends HTMLElement {
     this.config = structuredClone(result);
     this.costHistory = imported ? result.cost_history : null;
     delete this.config.cost_history;
+    this.learning = imported ? result.learning : null;
+    delete this.config.learning;
     this.config.options.workspace ||= {};
     this.config.options.grid_limits ||= {};
     this.config.options.wallbox ||= {};
@@ -717,6 +728,7 @@ export class OpenHemsSettings extends HTMLElement {
       result = await this.hass.callWS({
         type: "open_hems/settings/save", revision: this.config.revision, ...this.payload(),
         ...(this.costHistory ? {cost_history: this.costHistory} : {}),
+        ...(this.learning ? {learning: this.learning} : {}),
       });
     } catch (error) {
       failure = error;
@@ -738,12 +750,13 @@ export class OpenHemsSettings extends HTMLElement {
       ? backupMessages.en : backupMessages.de;
   }
 
-  async exportSettings(includeEntities, includeCosts) {
+  async exportSettings(includeEntities, includeCosts, includeLearning) {
     const entry = this.entry;
     try {
       const backup = await this.hass.callWS({
         type: "open_hems/settings/export", entry, include_entities: includeEntities,
         ...(includeCosts ? {include_cost_history: true} : {}),
+        ...(includeLearning ? {include_learning: true} : {}),
       });
       const file = new Blob([JSON.stringify(backup, null, 2) + "\n"], {type: "application/json"});
       const url = URL.createObjectURL(file);
@@ -759,7 +772,7 @@ export class OpenHemsSettings extends HTMLElement {
     }
   }
 
-  async importSettings(file, remap, includeCosts) {
+  async importSettings(file, remap, includeCosts, includeLearning) {
     if (!file || this.busy) return;
     const entry = this.entry;
     const revision = this.config.revision;
@@ -772,6 +785,7 @@ export class OpenHemsSettings extends HTMLElement {
         throw new Error(t.invalidFile);
       }
       if (!includeCosts) delete backup.cost_history;
+      if (!includeLearning) delete backup.learning;
       const result = await this.hass.callWS({type: "open_hems/settings/import", entry, revision, backup, remap});
       if (this.entry !== entry || !this.isConnected) return;
       if (this.dirty && !window.confirm(t.replaceDraft)) return;
@@ -809,6 +823,7 @@ export class OpenHemsSettings extends HTMLElement {
     const t = this.backupText;
     const review = this.box(t.review, el("strong", t.importScope));
     if (this.costHistory) review.append(el("p", t.costsStaged));
+    if (this.learning) review.append(el("p", t.learningStaged));
     if (this.config.omitted?.length) review.append(el("p",
       t.discarded + " · " + this.config.omitted.map(item => this.importSettingName(item)).join(", ")));
     const pending = this.work.loads.some(load => load.mode === "asymmetric" && !load.phase_confirmed);
@@ -1212,12 +1227,13 @@ export class OpenHemsSettings extends HTMLElement {
     file.hidden = true;
     const remap = {enabled: false};
     const costs = {export: false, restore: false};
+    const learning = {export: false, restore: false};
     file.addEventListener("change", () => {
-      this.importSettings(file.files[0], remap.enabled, costs.restore);
+      this.importSettings(file.files[0], remap.enabled, costs.restore, learning.restore);
       file.value = "";
     });
-    const exportButton = this.button(t.withEntities, () => this.exportSettings(true, costs.export));
-    const templateButton = this.button(t.withoutEntities, () => this.exportSettings(false, costs.export));
+    const exportButton = this.button(t.withEntities, () => this.exportSettings(true, costs.export, learning.export));
+    const templateButton = this.button(t.withoutEntities, () => this.exportSettings(false, costs.export, learning.export));
     const importButton = this.button(t.import, () => file.click());
     exportButton.disabled = templateButton.disabled = importButton.disabled = this.busy;
     const exports = el("div", null, "actions");
@@ -1227,8 +1243,10 @@ export class OpenHemsSettings extends HTMLElement {
     const remapField = this.field(t.remap, remap, "enabled", "checkbox", {changeDraft: false});
     const exportCosts = this.field(t.exportCosts, costs, "export", "checkbox", {changeDraft: false});
     const restoreCosts = this.field(t.restoreCosts, costs, "restore", "checkbox", {changeDraft: false});
-    return this.box(t.title, el("strong", t.export), exportCosts, exports,
-      remapField, restoreCosts, imports, el("small", t.help));
+    const exportLearning = this.field(t.exportLearning, learning, "export", "checkbox", {changeDraft: false});
+    const restoreLearning = this.field(t.restoreLearning, learning, "restore", "checkbox", {changeDraft: false});
+    return this.box(t.title, el("strong", t.export), exportCosts, exportLearning, exports,
+      remapField, restoreCosts, restoreLearning, imports, el("small", t.help + " " + t.learningHint));
   }
 
   start() {
@@ -1949,9 +1967,76 @@ export class OpenHemsSettings extends HTMLElement {
     // Keep existing conditions and portable backups in the same entity format.
     const estimates = this.config.rule_estimate_entities || {};
     const names = this.german
-      ? {base_load: "Grundlast", runtime_base: "Restlaufzeit bei Grundlast", runtime_now: "Restlaufzeit bei aktueller Last", runtime_profile: "Restlaufzeit nach 7-Tage-Profil"}
-      : {base_load: "Baseload", runtime_base: "Runtime at baseload", runtime_now: "Runtime at current load", runtime_profile: "Runtime by 7-day profile"};
-    const shortcuts = Object.keys(estimates).map(key => [key, names[key]]);
+      ? {
+        base_load: "Grundlast (W)",
+        load_profile: "Verbrauchsprofil aktueller Block (W)",
+        runtime_now: "Restlaufzeit bei aktueller Last (h)",
+        runtime_base: "Restlaufzeit bei Grundlast (h)",
+        runtime_profile: "Restlaufzeit nach 7-Tage-Profil (h)",
+        runtime_island: "Restlaufzeit bei Notstromverbrauch (h)",
+        island_budget: "Verbrauchsbudget im Inselbetrieb (W)",
+        island_margin: "Spielraum im Inselbetrieb (W)",
+        runtime_dynamic: "Dynamische Akkurestlaufzeit (h)",
+        runtime_current: "Restlaufzeit bei momentaner Last inkl. Notstrom (h)",
+        battery_energy: "Batterieenergie über Reserve (kWh)",
+        runtime_pv_energy: "PV-Erzeugung bis zur Reserve DC (kWh)",
+        runtime_reserve_soc: "Reserve-SOC der Schätzung (%)",
+        battery_efficiency: "Batteriewirkungsgrad je Richtung (%)",
+        inverter_efficiency: "Angerechneter Wechselrichterwirkungsgrad (%)",
+        inverter_measured_efficiency: "Gemessener Wechselrichterwirkungsgrad (%)",
+        inverter_loss: "Gemessene Wechselrichterverluste (W)",
+        profile_progress: "Lernfortschritt Verbrauchsprofil (%)",
+        capacity_progress: "Fortschritt Kapazitätsmessung (%)",
+        learned_capacity: "Hochgerechnete Batteriekapazität (kWh)",
+        active_min_soc: "Wirksamer Mindest-SOC (%)",
+        morning_available: "Verfügbare Energie über Morgenreserve (kWh)",
+        island_average: "Mittlerer Notstromverbrauch (W)",
+        island_current: "Aktueller Notstromverbrauch (W)",
+        island_progress: "Messfortschritt Notstromverbrauch (%)",
+        island_remaining_w: "Wechselrichterreserve gesamt (W)",
+        island_symmetric_a: "Symmetrische Wechselrichterreserve je Phase (A)",
+        island_remaining_l1: "Wechselrichterreserve L1 (A)",
+        island_remaining_l2: "Wechselrichterreserve L2 (A)",
+        island_remaining_l3: "Wechselrichterreserve L3 (A)",
+      }
+      : {
+        base_load: "Baseload (W)",
+        load_profile: "Current profile block (W)",
+        runtime_now: "Runtime at current load (h)",
+        runtime_base: "Runtime at baseload (h)",
+        runtime_profile: "Runtime by 7-day profile (h)",
+        runtime_island: "Runtime at backup demand (h)",
+        island_budget: "Island consumption budget (W)",
+        island_margin: "Island budget margin (W)",
+        runtime_dynamic: "Dynamic battery runtime (h)",
+        runtime_current: "Runtime at current load including backup (h)",
+        battery_energy: "Battery energy above reserve (kWh)",
+        runtime_pv_energy: "DC solar generation to reserve (kWh)",
+        runtime_reserve_soc: "Runtime reserve SOC (%)",
+        battery_efficiency: "Battery efficiency per direction (%)",
+        inverter_efficiency: "Applied inverter efficiency (%)",
+        inverter_measured_efficiency: "Measured inverter efficiency (%)",
+        inverter_loss: "Measured inverter losses (W)",
+        profile_progress: "Consumption profile progress (%)",
+        capacity_progress: "Capacity measurement progress (%)",
+        learned_capacity: "Extrapolated battery capacity (kWh)",
+        active_min_soc: "Effective minimum SOC (%)",
+        morning_available: "Energy above morning reserve (kWh)",
+        island_average: "Average backup demand (W)",
+        island_current: "Current backup demand (W)",
+        island_progress: "Backup demand measurement progress (%)",
+        island_remaining_w: "Total inverter headroom (W)",
+        island_symmetric_a: "Balanced inverter headroom per phase (A)",
+        island_remaining_l1: "Inverter headroom L1 (A)",
+        island_remaining_l2: "Inverter headroom L2 (A)",
+        island_remaining_l3: "Inverter headroom L3 (A)",
+      };
+    const shortcuts = Object.entries(estimates).map(([key, id]) => {
+      // HA can expose a user-selected unit for numeric comparisons.
+      const unit = this.hass.states[id]?.attributes?.unit_of_measurement;
+      const name = names[key] || id;
+      return [key, unit ? name.replace(/\([^()]+\)$/, () => "(" + unit + ")") : name];
+    });
     if (rule.morning_start !== undefined || ["morning_kwh", "morning_peak_kw"].includes(source)) {
       shortcuts.push(
         ["morning_kwh", this.german ? "PV-Ertrag am Zieltag (kWh)" : "Target day solar energy (kWh)"],
