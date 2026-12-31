@@ -43,6 +43,19 @@ Die Berechnung beginnt mit aktuellen Messwerten im bestätigten Inselbetrieb. Vo
 - Auch nach Zustimmung prüft Open HEMS Abschaltbestätigung, Eingangsfreigaben, aktive Aussperrungen, Mindestpause, Hausleistung, Phasenströme und Leistungsreserve. Strom- und Spannungsmessungen dürfen höchstens 15 Sekunden alt sein. Die Steuerung wartet nach einer Erhöhung auf neue Messwerte und mindestens 15 Sekunden. Bei fehlenden Voraussetzungen kann die Last trotz Freigabe aus bleiben. Liegen die Voraussetzungen wieder vor, darf sie beim selben genehmigten Bedarf erneut starten.
 - Unter **Benachrichtigungen** lassen sich zusätzlich Meldungen für eine Versorgungsart, eine sperrende Eingangsfreigabe oder die erfüllten Bedingungen einer aktivierten Last-, Geräte- oder Batterieregel anlegen. Der Auslöser bestätigt keine Schaltung. Wähle Titel, Text, Art und optional einen Wiederholungsabstand. Bei 0 Minuten erfolgt eine Meldung pro Eintritt. Der Verlauf enthält die letzten 30 Ereignisse seit dem Laden der Integration.
 
+## Restlaufzeit im Inselbetrieb
+
+Sobald Open HEMS im Modus **Aktiv** die Insel bestätigt, zeigt die Übersicht bei der Versorgung **Akkurestlaufzeit wird ermittelt**, die aktuelle Last und die noch fehlende Messzeit. Der Countdown startet bei 5:00. Die Zeit vor der Bestätigung zählt nicht. Im Modus **Beobachten** wird keine Inselprognose erstellt.
+
+- **Ab fünf gültigen Messminuten** rechnet Open HEMS mit dem zeitgewichteten Mittel seit der Bestätigung. Alle versorgten Lasten einschliesslich Spitzen zählen. Die Abzüge aus dem Netzprofil und der Filter für die Grundlast bleiben hier ausser Betracht.
+- **Ab einer Stunde** zählen die gültigen Abschnitte der letzten 60 Minuten. Die Schätzung passt sich mit neuen Meldungen an.
+- **Bei Messlücken** bleibt die Laufzeit ohne aktuellen Leistungswert offen. Nur die Zeit zwischen zwei Meldungen derselben Quelle bis zum maximalen Meldealter zählt. Wiederholtes Lesen und Quellenwechsel füllen keine Lücken. Gemessene 0 W zählen zur Messzeit. Bei einem Mittel von 0 W lässt sich keine endliche Entladezeit angeben.
+- **Bei Verlust der Inselbestätigung**, Neustart oder Neuladen beginnt die Messung bei der nächsten bestätigten Insel von vorn. Das gespeicherte Netzprofil bleibt erhalten.
+
+Vorrang hat **Zuleitung → Backup / Inselbetrieb → Hausleistung im Inselbetrieb**. Fehlt ein gültiger Wert, nutzt die Laufzeitschätzung die unter **Messungen → Energiefluss** hinterlegte AC-Abgabe des Wechselrichters mit dem dort gewählten Vorzeichen. Die Karte nennt die Quelle und kennzeichnet die **AC-Schätzung**. Sie ist nur aussagekräftig, wenn dieser Wechselrichter alle versorgten Verbraucher allein speist. Der Smart Meter am Netzanschluss wird dafür nicht benötigt. Die AC-Abgabe enthält den Batterieanteil bereits. Die DC-Gesamtleistung eignet sich deshalb auch nicht als reine PV-Leistung. Verwende dafür die PV-Eingänge.
+
+Diese automatische Ersatzmessung gilt nur für die Inselprognose. Lastfreigaben und Ersparnis behalten ihre eigenen Messvoraussetzungen. Der Sensor **Restlaufzeit bei Notstromverbrauch** liefert Stunden bis zur Reserve. Während der ersten fünf gültigen Minuten bleiben auch die bisherigen Laufzeitsensoren für Grundlast und aktuelle Last ohne Wert. Danach sind diese beiden bei gültiger zugeordneter Hausmessung weiterhin abrufbar.
+
 ## Grundlast und Restlaufzeit
 
 Das [7-Tage-Verbrauchsprofil](KONFIGURATION.md#7-tage-verbrauchsprofil) erfasst den üblichen Verbrauch im Netzbetrieb separat. Während der Umschaltung und im erkannten Inselbetrieb pausiert die Erfassung. Die Laufzeitschätzung nach Profil pausiert ebenfalls. Der übliche Netzverbrauch fliesst damit nicht in die Schätzung für den Inselbetrieb ein.
@@ -51,7 +64,7 @@ Der Home-Assistant-Sensor für die Grundlast steht auch im Netzbetrieb zur Verf�
 
 Unter **Batterie → Akkurestlaufzeit** stehen die Einstellungen unabhängig von der Inselerkennung zur Verfügung. Bestehende Angaben bleiben erhalten. Ist das Kapazitätsfeld leer, verwendet Open HEMS die Kapazität aus der PV-Verteilung, sofern dort eine hinterlegt ist. Die Reserve ist eine Rechengrösse. Sie setzt keine Lade- oder Entladegrenze am Wechselrichter.
 
-Im Netzbetrieb zeigt die aufklappbare **Akkurestlaufzeit** unter **Leistung jetzt**, wie lange Batterie und PV den Bedarf ohne weiteren Netzbezug decken könnten. Im aktiven Inselbetrieb stehen die Werte direkt bei der Versorgung. Bei fehlenden Messungen gibt Open HEMS keinen alten Grundlastwert als neue Messung aus. Während der Umschaltprüfung bleibt die Laufzeit unbekannt.
+Im Netzbetrieb zeigt die aufklappbare **Akkurestlaufzeit** unter **Leistung jetzt**, wie lange Batterie und PV den Bedarf ohne weiteren Netzbezug decken könnten. Im aktiven Inselbetrieb steht die Schätzung für den Notstromverbrauch direkt bei der Versorgung. Bei fehlenden Messungen gibt Open HEMS keinen alten Grundlastwert als neue Messung aus. Während der Umschaltprüfung bleibt die Laufzeit unbekannt.
 
 Für jede Schätzung bis zur Reserve gibt es einen eigenen Laufzeitsensor. **Grundlast** verwendet die berechnete Grundlast des Hauses. **Aktuelle Last** rechnet mit dem momentanen Hausverbrauch einschliesslich Verbrauchsspitzen. Im Netzbetrieb wechselt **7-Tage-Profil** alle zwei Stunden zum passenden Verbrauchsmittel. Alle Schätzungen berücksichtigen die aktuelle PV-Leistung und die erwartete PV-Erzeugung. Über das Info-Symbol erhältst du eine Erklärung zur jeweiligen Berechnung. Grundlage ist die Kapazität bei 100 % multipliziert mit der Differenz zwischen Ladezustand und Mindestladestand in Prozentpunkten, geteilt durch 100.
 

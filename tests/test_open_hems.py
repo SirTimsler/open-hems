@@ -3840,6 +3840,107 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
             self.assertEqual(dispatch.status["reason"], "island_paused")
         self.assertTrue(await self.hass.config_entries.async_unload(entry.entry_id))
 
+    async def test_backup_runtime_without_grid_meter(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        coordinator = await self.configure_review(
+            entry,
+            {
+                "energy_flow": {
+                    "method": "ac",
+                    "inverter_ac": "sensor.ac",
+                    "invert_inverter_ac": True,
+                    "inverter_dc": "sensor.dc",
+                },
+                "island": {
+                    "mode": "active",
+                    "frequency": "sensor.hz",
+                    "battery_soc_entity": "sensor.soc",
+                    "pv_power_entity": ["sensor.solar"],
+                    "capacity_kwh": 10,
+                    "reserve_soc": 10,
+                    "efficiency": 90,
+                    "inverter_efficiency_mode": "ac_dc",
+                },
+            },
+        )
+        start = dt_util.utcnow().replace(minute=0, second=0, microsecond=0) + timedelta(
+            hours=1
+        )
+        self.hass.states.async_set("sensor.test_grid", "unavailable")
+        profile = coordinator.profile.week
+        yesterday = dt_util.as_local(start).date() - timedelta(days=1)
+        profile.days[yesterday] = [Block(900 * 300, 300) for _ in range(12)]
+        saved = profile.dump()
+
+        async def step(second, hz=51, ac=-0.4, soc=20):
+            at = start + timedelta(seconds=second)
+            for entity, value, unit in (
+                ("hz", hz, "Hz"),
+                ("ac", ac, "kW"),
+                ("dc", 500, "W"),
+                ("soc", soc, "%"),
+                ("solar", 500, "W"),
+            ):
+                self.hass.states.async_set(
+                    "sensor." + entity,
+                    value,
+                    {"unit_of_measurement": unit},
+                    timestamp=at.timestamp(),
+                )
+            with patch.object(dt_util, "utcnow", return_value=at):
+                await coordinator.async_refresh()
+            self.assertTrue(coordinator.last_update_success)
+            return overview_snapshot(coordinator, at)["supply"]
+
+        for second in range(0, 310, 10):
+            view = await step(second)
+            self.assertIsNone(view["runtime_island"])
+        self.assertEqual(view["island_remaining"], 20)
+        self.assertEqual(
+            self.get_state(entry, "sensor", "runtime_island"), "unavailable"
+        )
+        await step(310)
+        view = await step(320)
+        self.assertFalse(view["grid_ready"])
+        self.assertEqual(view["house_entity"], "sensor.ac")
+        self.assertTrue(view["estimated"])
+        self.assertEqual(view["island_average"], 400)
+        self.assertEqual(view["runtime_efficiency"]["inverter"]["source"], "ac_dc")
+        self.assertIsNone(view["runtime_profile"])
+        self.assertIsNone(coordinator.data["house_load"])
+        # 1 kWh above reserve, 90% battery, 400 W AC / 80% = 500 W DC.
+        # Live solar covers the first five minutes. No battery flow is added.
+        self.assertAlmostEqual(view["runtime_island"], 1.8 + 5 / 60)
+        self.assertNotEqual(
+            self.get_state(entry, "sensor", "runtime_island"), "unavailable"
+        )
+        forecast = coordinator.forecast
+        forecast.hourly = {start: 400}
+        forecast.hourly_updated_at = start
+        with patch.object(
+            forecast,
+            "update",
+            return_value={
+                "power": None,
+                "remaining": None,
+                "today": None,
+                "tomorrow": None,
+            },
+        ):
+            view = await step(330)
+        self.assertAlmostEqual(view["runtime_island"], 1.8 + (3600 - 330) / 3600)
+        self.assertEqual(view["pv_method"], "hourly")
+        self.assertIsNone((await step(340, soc="unavailable"))["runtime_island"])
+        self.assertEqual((await step(350, soc=10))["runtime_island"], 0)
+        self.assertIsNone((await step(360, ac="unavailable"))["runtime_island"])
+        self.assertIsNone((await step(370, hz=50))["runtime_island"])
+        for second in (380, 390, 400):
+            view = await step(second)
+        self.assertEqual(view["island_remaining"], 300)
+        self.assertIsNone(view["runtime_island"])
+        self.assertEqual(profile.dump(), saved)
+
     async def test_island_controls_requests_and_solar_runtime(self):
         self.set_measurements()
         entry = await self.add_open_hems()
@@ -4054,13 +4155,15 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
             self.assertEqual(self.get_state(entry, "sensor", "supply_mode"), "island")
             self.assertEqual(self.get_state(entry, "sensor", "base_load"), "450.0")
             self.assertEqual(coordinator.data["pv_power"], 900)
-            # 4.5 kWh above reserve, 90% discharge efficiency and 450 W load
-            # would give 9 hours before counting the actual solar generation.
-            self.assertIsNone(coordinator.data["runtime_profile"])
-            self.assertGreater(coordinator.data["runtime_base"], 9)
-            self.assertEqual(
-                coordinator.data["runtime_now"], coordinator.data["runtime_base"]
-            )
+            # Neither immediate nor profile estimates bypass the measuring phase.
+            for key in (
+                "runtime_profile",
+                "runtime_base",
+                "runtime_now",
+                "runtime_island",
+            ):
+                self.assertIsNone(coordinator.data[key])
+            self.assertEqual(coordinator.island_demand.remaining, 295)
             self.assertNotIn("runtime_without_pv", coordinator.data)
             self.assertIsNone(coordinator.data["grid_power"])
             self.assertIsNone(coordinator.data["tariff_window_active"])

@@ -14,6 +14,7 @@ from custom_components.open_hems.backup import (
     resolve_portable,
 )
 from custom_components.open_hems.island import Supply
+from custom_components.open_hems.island_runtime import IslandDemand
 from custom_components.open_hems.workspace import (
     evaluate_conditions,
     validate_workspace,
@@ -160,6 +161,95 @@ class BaselineTests(unittest.TestCase):
                 validate_workspace({"island": {**CFG, **patch_cfg}}, {}, core=CORE)
         with self.assertRaises(vol.Invalid):
             validate_workspace({"notifications": {"recipients": ["switch.heat"]}}, {})
+
+
+class IslandDemandTests(unittest.TestCase):
+    def setUp(self):
+        self.demand = IslandDemand()
+
+    def step(self, second, watts, reported=None):
+        now = START + timedelta(seconds=second)
+        stamp = now if reported is None else START + timedelta(seconds=reported)
+        point = None if watts is None else (stamp, watts)
+        self.demand.sample(now, point, timedelta(seconds=15))
+
+    def test_only_confirmed_report_intervals_count(self):
+        self.step(0, 500, -5)
+        self.assertIsNone(self.demand.current)
+        self.step(5, 500)
+        self.step(7, 500, 5)
+        self.assertEqual(self.demand.remaining, 300)
+        self.step(10, 500)
+        self.step(15, 500)
+        self.step(17, None)
+        self.step(20, 500)
+        self.step(40, 500)
+        self.assertEqual(self.demand.remaining, 290)
+        for second in range(50, 330, 10):
+            self.step(second, 500)
+        self.step(329, 500)
+        self.assertEqual(self.demand.remaining, 1)
+        self.assertIsNone(self.demand.average)
+        self.step(330, 500)
+        self.assertEqual(self.demand.average, 500)
+        self.step(331, None)
+        self.assertIsNone(self.demand.average)
+        self.step(4000, 100)
+        self.assertEqual(self.demand.remaining, 300)
+
+    def test_delayed_report_cannot_count_the_same_seconds_twice(self):
+        self.step(0, 500)
+        self.step(10, 500)
+        self.step(11, 500, 2)
+        self.step(15, 500)
+        self.assertEqual(self.demand.remaining, 285)
+
+    def test_peaks_zero_and_partial_interval_at_rolling_boundary(self):
+        for second in range(0, 301, 10):
+            self.step(second, 3000 if second < 30 else 0)
+        self.assertEqual(self.demand.average, 300)
+        for second in range(310, 3601, 10):
+            self.step(second, 0)
+        self.assertTrue(self.demand.rolling)
+        self.assertEqual(self.demand.average, 25)
+        self.step(3605, 0)
+        self.assertAlmostEqual(self.demand.average, 3000 * 25 / 3600)
+        for second in (3615, 3625, 3630):
+            self.step(second, 0)
+        self.assertEqual(self.demand.average, 0)
+
+    def test_house_priority_and_republished_ac_reading(self):
+        def meter(value):
+            return SimpleNamespace(
+                state=str(value),
+                attributes={"unit_of_measurement": "W"},
+                last_reported=START,
+            )
+
+        states = {"sensor.ac": meter(550), "sensor.home": meter(0)}
+        supply = Supply(
+            SimpleNamespace(states=states),
+            {**CFG, "house_power": "sensor.home"},
+            CORE,
+            {},
+        )
+        supply.state = "island"
+        flow = {"inverter_ac": "sensor.ac"}
+        self.demand.update(START, supply, flow)
+        self.assertEqual(self.demand.current, 0)
+        self.assertFalse(self.demand.estimated)
+        states["sensor.home"] = meter("unavailable")
+        self.demand.update(START, supply, flow)
+        self.assertEqual(self.demand.current, 550)
+        self.assertTrue(self.demand.estimated)
+        self.assertIsNone(supply.house(START))
+        ac = states["sensor.ac"]
+        ac.attributes["open_hems_oldest_source"] = START.isoformat()
+        for second in (10, 20):
+            ac.last_reported = START + timedelta(seconds=second)
+            self.demand.update(ac.last_reported, supply, flow)
+            self.assertEqual(self.demand.remaining, 300)
+        self.assertIsNone(self.demand.current)
 
 
 class SupplyTests(unittest.TestCase):
