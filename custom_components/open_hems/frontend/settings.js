@@ -50,6 +50,18 @@ const englishTabNames = {
 const backupMessages = {
   de: {
     title: "Sichern und wiederherstellen",
+    full: "Vollständige Sicherung erstellen",
+    analysis: "Vollständige Analyse- und Simulationsdaten mitsichern",
+    log: "Betriebsprotokoll mitsichern",
+    restoreAnalysis: "Analyse- und Simulationsdaten samt Kostenhistorie ersetzen",
+    restoreLog: "Bisheriges Betriebsprotokoll ersetzen",
+    archiveHint: "Analyse und Protokoll erzeugen eine ZIP-Datei. Die Analyse enthält immer die zugehörige Kostenhistorie. Die vollständige Sicherung enthält alle Bereiche mit Entitätszuordnungen.",
+    analysisStaged: "Viertelstunden, Regelversionen, Simulation, Minutenpuffer und offene Lastvergleiche werden ersetzt.",
+    resetDetails: "Die bisherigen Analysedaten, Minutenpuffer und offenen Lastvergleiche werden dabei gelöscht.",
+    logStaged: "Das Betriebsprotokoll wird durch die noch gültigen Einträge der Sicherung ersetzt.",
+    archiveError: "ZIP nicht verfügbar. Prüfe Datei, gewählte Bereiche, Speicherplatz und Tarif-URLs ohne Zugangsdaten oder Abfrageparameter.",
+    unchanged: "Nicht ausgewählte Historien bleiben erhalten, soweit die neue Konfiguration dazu passt.",
+    zipReview: "ZIP-Entwurf innerhalb von 30 Minuten speichern. Nur für dieselbe Anlage verwenden.",
     export: "Einstellungen exportieren",
     import: "Einstellungen importieren",
     help: "Der Export enthält die gespeicherten Einstellungen. Ein Import ersetzt sie erst beim Speichern.",
@@ -106,6 +118,18 @@ const backupMessages = {
   },
   en: {
     title: "Back up and restore",
+    full: "Create full backup",
+    analysis: "Include complete analysis and simulation data",
+    log: "Include operating log",
+    restoreAnalysis: "Replace analysis and simulation data including cost history",
+    restoreLog: "Replace existing operating log",
+    archiveHint: "Analysis and log exports use ZIP. Analysis always includes its cost history. A full backup includes every section and entity assignments.",
+    analysisStaged: "Quarter hours, historical rules, simulation, minute buffers and pending load comparisons will be replaced.",
+    resetDetails: "Existing analysis data, minute buffers and pending load comparisons will be deleted.",
+    logStaged: "The operating log will be replaced with entries still within retention.",
+    archiveError: "ZIP unavailable. Check the file, selected sections, free space and tariff URLs without credentials or query parameters.",
+    unchanged: "Unselected histories are kept where compatible with the new settings.",
+    zipReview: "Save this ZIP draft within 30 minutes. Only restore to the same installation.",
     export: "Export settings",
     import: "Import settings",
     help: "The export contains the saved settings. An import replaces them when you save.",
@@ -520,7 +544,14 @@ export class OpenHemsSettings extends HTMLElement {
     if (!this.entry && this.entries.length) this.open(this.entries[0].entry);
   }
 
+  discardArchive(draft = this.transfer?.archiveDraft || this.archiveDraft) {
+    // The server also expires abandoned uploads if the client disconnects.
+    if (draft) this.archiveRequest(this.entry, this.config.revision, "discard", {token: draft.token}).catch(() => {});
+  }
+
   async open(entry) {
+    this.discardArchive();
+    this.archiveDraft = null;
     this.entry = entry;
     this.transfer = null;
     this.savedConfig = null;
@@ -553,9 +584,11 @@ export class OpenHemsSettings extends HTMLElement {
     // Each tab edits a fresh copy, including values shared by Rules and Battery.
     if (!imported) this.savedConfig = result;
     this.imported = imported;
+    this.archiveDraft = imported ? result.archiveDraft : null;
     this.config = structuredClone(result);
     this.costHistory = imported ? result.cost_history : null;
     delete this.config.cost_history;
+    delete this.config.archiveDraft;
     this.learning = imported ? result.learning : null;
     delete this.config.learning;
     this.config.options.workspace ||= {};
@@ -626,6 +659,7 @@ export class OpenHemsSettings extends HTMLElement {
     this.vseStatus = null;
     this.vseMessage = "";
     this.setMessage("");
+    this.discardArchive();
     this.apply(this.savedConfig);
     return true;
   }
@@ -727,6 +761,7 @@ export class OpenHemsSettings extends HTMLElement {
     try {
       result = await this.hass.callWS({
         type: "open_hems/settings/save", revision: this.config.revision, ...this.payload(),
+        ...(this.archiveDraft ? {archive: this.archiveDraft.token} : {}),
         ...(this.costHistory ? {cost_history: this.costHistory} : {}),
         ...(this.learning ? {learning: this.learning} : {}),
       });
@@ -750,37 +785,86 @@ export class OpenHemsSettings extends HTMLElement {
       ? backupMessages.en : backupMessages.de;
   }
 
-  async exportSettings(includeEntities, includeCosts, includeLearning) {
+  archiveRequest(entry, revision, action, options = {}) {
+    return this.hass.callWS({type: "open_hems/settings/archive", entry, revision, action, ...options});
+  }
+
+  async downloadZip(entry, revision, options) {
+    const {token, size} = await this.archiveRequest(entry, revision, "download", options);
+    const parts = [];
+    for (let offset = 0; offset < size;) {
+      const result = await this.archiveRequest(entry, revision, "chunk", {token, offset});
+      parts.push(Uint8Array.from(atob(result.data), c => c.charCodeAt(0)));
+      offset = result.offset;
+    }
+    return new Blob(parts, {type: "application/zip"});
+  }
+
+  async uploadZip(file, entry, revision, options) {
+    if (file.size > 128 * 1024 ** 2) throw new Error(this.backupText.invalidFile);
+    const {token, chunk} = await this.archiveRequest(entry, revision, "upload");
+    for (let offset = 0; offset < file.size; offset += chunk) {
+      const bytes = new Uint8Array(await file.slice(offset, offset + chunk).arrayBuffer());
+      let binary = "";
+      for (let i = 0; i < bytes.length; i += 8192) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      }
+      await this.archiveRequest(entry, revision, "chunk", {token, offset, data: btoa(binary)});
+    }
+    return this.archiveRequest(entry, revision, "prepare", {token, offset: file.size, ...options});
+  }
+
+  async exportSettings(includeEntities, includeCosts, includeLearning, analysis, log) {
     const entry = this.entry;
+    if (this.busy) return;
+    this.busy = true;
+    this.content.inert = true;
     try {
-      const backup = await this.hass.callWS({
-        type: "open_hems/settings/export", entry, include_entities: includeEntities,
+      const options = {include_entities: includeEntities,
         ...(includeCosts ? {include_cost_history: true} : {}),
-        ...(includeLearning ? {include_learning: true} : {}),
-      });
-      const file = new Blob([JSON.stringify(backup, null, 2) + "\n"], {type: "application/json"});
+        ...(includeLearning ? {include_learning: true} : {})};
+      const zip = analysis || log;
+      let file;
+      if (zip) {
+        file = await this.downloadZip(entry, this.config.revision, {...options, analysis, log});
+      } else {
+        const backup = await this.hass.callWS({type: "open_hems/settings/export", entry, ...options});
+        file = new Blob([JSON.stringify(backup, null, 2) + "\n"], {type: "application/json"});
+      }
       const url = URL.createObjectURL(file);
       const link = el("a");
       link.href = url;
-      link.download = includeEntities ? "open-hems-einstellungen.json" : "open-hems-vorlage.json";
+      link.download = zip ? "open-hems.zip" : includeEntities ? "open-hems-einstellungen.json" : "open-hems-vorlage.json";
       this.content.append(link);
       link.click();
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (error) {
-      if (this.entry === entry) this.setMessage(error.message || this.backupText.exportFailed, true);
+      if (this.entry === entry) this.setMessage(["archive_error", "unsafe_export"].includes(error.code)
+        ? this.backupText.archiveError : error.message || this.backupText.exportFailed, true);
+    } finally {
+      this.busy = false;
+      this.content.inert = false;
     }
   }
 
-  async importSettings(file, remap, includeCosts, includeLearning) {
+  async importSettings(file, remap, includeCosts, includeLearning, analysis, log) {
     if (!file || this.busy) return;
     const entry = this.entry;
     const revision = this.config.revision;
     const t = this.backupText;
     this.busy = true;
     this.render();
+    let pending;
     try {
-      const backup = JSON.parse(await file.text());
+      const zip = file.name.toLowerCase().endsWith(".zip");
+      if (!zip && (analysis || log || file.size > 8 * 1024 ** 2)) throw new Error(t.invalidFile);
+      const upload = zip && await this.uploadZip(file, entry, revision, {
+        include_cost_history: includeCosts, include_learning: includeLearning, analysis, log,
+      });
+      pending = upload?.token;
+      const archiveDraft = zip ? {token: upload.token, ...upload.sections} : null;
+      const backup = zip ? upload.backup : JSON.parse(await file.text());
       if (backup?.format !== "open_hems" || ![1, 2].includes(backup.version)) {
         throw new Error(t.invalidFile);
       }
@@ -789,20 +873,22 @@ export class OpenHemsSettings extends HTMLElement {
       const result = await this.hass.callWS({type: "open_hems/settings/import", entry, revision, backup, remap});
       if (this.entry !== entry || !this.isConnected) return;
       if (this.dirty && !window.confirm(t.replaceDraft)) return;
+      pending = null;
       if (result.settings) {
         this.transfer = {
-          backup: result.backup, settings: result.settings, entry, revision,
+          archiveDraft, backup: result.backup, settings: result.settings, entry, revision,
           index: 0, assignments: Object.create(null), discarded: new Set(),
         };
         this.setMessage("");
       } else {
-        this.applyImportedSettings(result);
+        this.applyImportedSettings({...result, archiveDraft});
       }
     } catch (error) {
       if (this.entry === entry) {
-        this.setMessage(error instanceof SyntaxError ? t.invalidJson : this.profileError(error)?.message || error.message || t.importFailed, true);
+        this.setMessage(error.code === "archive_error" ? t.archiveError : error instanceof SyntaxError ? t.invalidJson : this.profileError(error)?.message || error.message || t.importFailed, true);
       }
     } finally {
+      if (pending) this.archiveRequest(entry, revision, "discard", {token: pending}).catch(() => {});
       this.busy = false;
       if (this.isConnected) this.render();
     }
@@ -822,7 +908,12 @@ export class OpenHemsSettings extends HTMLElement {
   importReview() {
     const t = this.backupText;
     const review = this.box(t.review, el("strong", t.importScope));
-    if (this.costHistory) review.append(el("p", t.costsStaged));
+    if (this.costHistory || this.archiveDraft?.cost_history) {
+      review.append(el("p", t.costsStaged), el("p", this.archiveDraft?.analysis ? t.analysisStaged : t.resetDetails));
+    }
+    if (this.archiveDraft?.log) review.append(el("p", t.logStaged));
+    if (this.archiveDraft) review.append(el("p", t.zipReview));
+    review.append(el("p", t.unchanged));
     if (this.learning) review.append(el("p", t.learningStaged));
     if (this.config.omitted?.length) review.append(el("p",
       t.discarded + " · " + this.config.omitted.map(item => this.importSettingName(item)).join(", ")));
@@ -833,6 +924,7 @@ export class OpenHemsSettings extends HTMLElement {
       this.button(t.cancel, async () => {
         if (!await this.confirmDiscard()) return;
         this.setMessage("");
+        this.discardArchive();
         this.apply(this.savedConfig);
       }));
     return review;
@@ -854,7 +946,7 @@ export class OpenHemsSettings extends HTMLElement {
         entry: transfer.entry, revision: transfer.revision, backup: transfer.backup,
         assignments: transfer.assignments, discarded: [...transfer.discarded],
       });
-      if (this.transfer === transfer && this.isConnected) this.applyImportedSettings(result);
+      if (this.transfer === transfer && this.isConnected) this.applyImportedSettings({...result, archiveDraft: transfer.archiveDraft});
     } catch (error) {
       this.setMessage(this.profileError(error)?.message || error.message || this.backupText.importFailed, true);
     } finally {
@@ -877,6 +969,7 @@ export class OpenHemsSettings extends HTMLElement {
       this.render();
     };
     const cancel = this.button(t.cancel, () => {
+      this.discardArchive();
       this.transfer = null;
       this.setMessage("");
       this.render();
@@ -1224,21 +1317,25 @@ export class OpenHemsSettings extends HTMLElement {
     const t = this.backupText;
     const file = el("input");
     file.type = "file";
-    file.accept = ".json,application/json";
+    file.accept = ".json,.zip,application/json,application/zip";
     file.hidden = true;
     const remap = {enabled: false};
     const costs = {export: false, restore: false};
+    const analysis = {export: false, restore: false};
+    const log = {export: false, restore: false};
     const learning = {export: false, restore: false};
     file.addEventListener("change", () => {
-      this.importSettings(file.files[0], remap.enabled, costs.restore, learning.restore);
+      this.importSettings(file.files[0], remap.enabled, costs.restore, learning.restore, analysis.restore, log.restore);
       file.value = "";
     });
-    const exportButton = this.button(t.withEntities, () => this.exportSettings(true, costs.export, learning.export));
-    const templateButton = this.button(t.withoutEntities, () => this.exportSettings(false, costs.export, learning.export));
+    const exportButton = this.button(t.withEntities, () => this.exportSettings(true, costs.export, learning.export, analysis.export, log.export));
+    const templateButton = this.button(t.withoutEntities, () => this.exportSettings(false, costs.export, learning.export, analysis.export, log.export));
     const importButton = this.button(t.import, () => file.click());
     exportButton.disabled = templateButton.disabled = importButton.disabled = this.busy;
     const exports = el("div", null, "actions");
-    exports.append(exportButton, templateButton);
+    const full = this.button(t.full, () => this.exportSettings(true, true, true, true, true));
+    full.disabled = this.busy;
+    exports.append(exportButton, templateButton, full);
     const imports = el("div", null, "actions");
     imports.append(importButton, file);
     const remapField = this.field(t.remap, remap, "enabled", "checkbox", {changeDraft: false});
@@ -1246,8 +1343,11 @@ export class OpenHemsSettings extends HTMLElement {
     const restoreCosts = this.field(t.restoreCosts, costs, "restore", "checkbox", {changeDraft: false});
     const exportLearning = this.field(t.exportLearning, learning, "export", "checkbox", {changeDraft: false});
     const restoreLearning = this.field(t.restoreLearning, learning, "restore", "checkbox", {changeDraft: false});
-    return this.box(t.title, el("strong", t.export), exportCosts, exportLearning, exports,
-      remapField, restoreCosts, restoreLearning, imports, el("small", t.help + " " + t.learningHint));
+    const option = (label, row, key) => this.field(label, row, key, "checkbox", {changeDraft: false});
+    return this.box(t.title, el("strong", t.export), exportCosts, exportLearning,
+      option(t.analysis, analysis, "export"), option(t.log, log, "export"), el("small", t.archiveHint), exports,
+      el("strong", t.import), remapField, restoreCosts, restoreLearning,
+      option(t.restoreAnalysis, analysis, "restore"), option(t.restoreLog, log, "restore"), imports, el("small", t.help + " " + t.learningHint));
   }
 
   start() {

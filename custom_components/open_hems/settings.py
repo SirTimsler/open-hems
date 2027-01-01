@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import sqlite3
+import struct
+import zlib
 from asyncio import Lock
 from copy import deepcopy
+from dataclasses import asdict
 from datetime import date, datetime, time, timedelta
 from hashlib import sha256
 from json import dumps
 from typing import TYPE_CHECKING, Any
+from zipfile import BadZipFile
 
 import voluptuous as vol
 from aiohttp import ClientError
@@ -18,7 +23,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from . import rule_replay
+from . import archive, archive_transfer, rule_replay
 from .backup import (
     FULL_BACKUP,
     PORTABLE_BACKUP,
@@ -26,6 +31,7 @@ from .backup import (
     portable_settings,
     resolve_portable,
 )
+from .battery_comparison import BatteryModel
 from .config_flow import (
     _OPTIONS_SCHEMA,
     PANEL_CORE_SCHEMA,
@@ -89,6 +95,7 @@ def async_register_settings(hass: HomeAssistant) -> None:
         websocket_get,
         websocket_save,
         websocket_export,
+        websocket_archive,
         websocket_log,
         websocket_import,
         websocket_preview,
@@ -648,6 +655,7 @@ def websocket_get(
         vol.Required("revision"): str,
         vol.Optional("cost_history"): dict,
         vol.Optional("learning"): dict,
+        vol.Optional("archive"): str,
     }
 )
 @websocket_api.require_admin
@@ -668,6 +676,19 @@ async def websocket_save(
             )
             return
         try:
+            transfer = None
+            if "archive" in msg:
+                transfer = archive_transfer.lookup(
+                    hass,
+                    (entry.entry_id, connection.user.id),
+                    msg["revision"],
+                    msg["archive"],
+                )
+                archive.require(
+                    transfer.mode == "ready"
+                    and "cost_history" not in msg
+                    and ("learning" in msg) == ("learning" in transfer.selected)
+                )
             history = (
                 COST_HISTORY_SCHEMA(msg["cost_history"])
                 if "cost_history" in msg
@@ -676,6 +697,22 @@ async def websocket_save(
             core, options = _validated(
                 entry, msg["configuration"], msg["confirmations"], hass
             )
+            if transfer and transfer.model is not None:
+                workspace = options[WORKSPACE]
+                model = BatteryModel.from_workspace(workspace)
+                if (
+                    not model
+                    or asdict(model) != transfer.model
+                    or not any(
+                        load["enabled"]
+                        and load["mode"] != "pv"
+                        and load.get("cost_reference_time")
+                        for load in workspace.get("loads", [])
+                    )
+                ):
+                    raise vol.Invalid(
+                        "Lasten oder Vergleichsbatterie passen nicht zum Minutenpuffer."
+                    )
             learning = (
                 validate_learning(msg["learning"], options[WORKSPACE])
                 if "learning" in msg
@@ -691,6 +728,7 @@ async def websocket_save(
         )
         if (
             changed
+            and transfer is None
             and history is None
             and learning is None
             and core == previous_data
@@ -716,9 +754,14 @@ async def websocket_save(
                 "Open HEMS konnte die Konfiguration nicht laden. Die vorherige Konfiguration wurde gespeichert.",
             )
             return
-        if history is not None:
+        if history is not None or transfer is not None:
             active = hass.data[DOMAIN][entry.entry_id]
-            if not await active.energy_costs.async_restore_history(history):
+            success = (
+                await archive_transfer.restore(hass, active, transfer)
+                if transfer
+                else await active.energy_costs.async_restore_history(history)
+            )
+            if not success:
                 if changed:
                     hass.config_entries.async_update_entry(
                         entry, data=previous_data, options=previous_options
@@ -727,12 +770,16 @@ async def websocket_save(
                 connection.send_error(
                     msg["id"],
                     "cost_history_save_failed",
-                    "Die Kostenhistorie konnte nicht gespeichert werden.",
+                    "Die Sicherung konnte nicht übernommen werden."
+                    if transfer
+                    else "Die Kostenhistorie konnte nicht gespeichert werden.",
                 )
                 return
             active.async_set_updated_data(
                 {**active.data, **active.energy_costs.lifetime_values()}
             )
+        if transfer:
+            transfer.discard(hass)
         if learning is not None:
             restore_learning(hass.data[DOMAIN][entry.entry_id], learning)
         if changed:
@@ -801,34 +848,148 @@ def websocket_export(
     """Return the saved settings with IDs or portable placeholders."""
     if (coordinator := _coordinator(hass, connection, msg)) is None:
         return
-    entry = coordinator.entry
     if msg.get("include_cost_history") and not coordinator.energy_costs.store.available:
         connection.send_error(
             msg["id"], "history_unavailable", "Kostenhistorie nicht verfügbar."
         )
         return
-    configuration = {"data": dict(entry.data), "options": dict(entry.options)}
-    include_entities = msg["include_entities"]
-    connection.send_result(
-        msg["id"],
-        {
-            "format": DOMAIN,
-            "version": FULL_BACKUP if include_entities else PORTABLE_BACKUP,
-            "configuration": configuration
-            if include_entities
-            else portable_configuration(configuration),
-            **(
-                {"learning": export_learning(coordinator)}
-                if msg.get("include_learning")
-                else {}
-            ),
-            **(
-                {"cost_history": coordinator.energy_costs.export_history()}
-                if msg.get("include_cost_history")
-                else {}
-            ),
-        },
+    try:
+        result = _export_snapshot(coordinator, msg)
+    except (ValueError, vol.Invalid):
+        connection.send_error(
+            msg["id"], "unsafe_export", "Tarif-URLs und Zugangsdaten prüfen."
+        )
+        return
+    connection.send_result(msg["id"], result)
+
+
+def _export_snapshot(coordinator: OpenHemsCoordinator, msg: dict) -> dict:
+    entry = coordinator.entry
+    archive.require(
+        not msg.get("include_cost_history") or coordinator.energy_costs.store.available
     )
+    configuration = {"data": dict(entry.data), "options": dict(entry.options)}
+    archive.check_public(configuration)
+    include_entities = msg["include_entities"]
+    return {
+        "format": DOMAIN,
+        "version": FULL_BACKUP if include_entities else PORTABLE_BACKUP,
+        "configuration": configuration
+        if include_entities
+        else portable_configuration(configuration),
+        **(
+            {"learning": export_learning(coordinator)}
+            if msg.get("include_learning")
+            else {}
+        ),
+        **(
+            {"cost_history": coordinator.energy_costs.export_history()}
+            if msg.get("include_cost_history")
+            else {}
+        ),
+    }
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "open_hems/settings/archive",
+        vol.Required("entry"): str,
+        vol.Required("revision"): str,
+        vol.Required("action"): vol.In(
+            ("download", "upload", "chunk", "prepare", "discard")
+        ),
+        vol.Optional("token"): str,
+        vol.Optional("offset"): vol.All(int, vol.Range(min=0, max=archive.MAX_SIZE)),
+        vol.Optional("data"): vol.All(str, vol.Length(max=archive.CHUNK * 4 // 3)),
+        vol.Optional("include_entities", default=True): bool,
+        vol.Optional("include_cost_history", default=False): bool,
+        vol.Optional("include_learning", default=False): bool,
+        vol.Optional("analysis", default=False): bool,
+        vol.Optional("log", default=False): bool,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def websocket_archive(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    async with hass.data[_SAVE_LOCK]:
+        coordinator = _coordinator(hass, connection, msg)
+        if coordinator is None:
+            return
+        revision = _revision(coordinator.entry)
+        if msg["revision"] != revision:
+            connection.send_error(msg["id"], "conflict", "Konfiguration neu laden.")
+            return
+        action = msg["action"]
+        owner = (msg["entry"], connection.user.id)
+        transfer = None
+        try:
+            if msg.get("analysis"):
+                msg["include_cost_history"] = True
+            if action in ("upload", "download"):
+                transfer = await archive_transfer.begin(hass, owner, revision, action)
+                if action == "download":
+                    await archive_transfer.export(
+                        hass, coordinator, transfer, msg, _export_snapshot
+                    )
+                result = {
+                    "token": transfer.token,
+                    "size": transfer.size,
+                    "chunk": archive.CHUNK,
+                }
+            else:
+                transfer = archive_transfer.lookup(hass, owner, revision, msg["token"])
+                if action == "chunk":
+                    archive.require(transfer.offset == msg["offset"])
+                    result = await hass.async_add_executor_job(
+                        transfer.chunk, msg.get("data")
+                    )
+                    if transfer.mode == "download" and transfer.offset == transfer.size:
+                        transfer.discard(hass)
+                elif action == "prepare":
+                    archive.require(
+                        transfer.mode == "upload" and transfer.offset == msg["offset"]
+                    )
+                    selected = {
+                        k
+                        for k in ("cost_history", "learning", "analysis", "log")
+                        if msg.get(k) or msg.get("include_" + k)
+                    }
+                    backup, transfer.model = await hass.async_add_executor_job(
+                        archive.prepare, transfer.path, transfer.stage, selected
+                    )
+                    transfer.selected = selected
+                    transfer.mode = "ready"
+                    result = {
+                        "backup": backup,
+                        "sections": {key: True for key in selected},
+                        "token": transfer.token,
+                    }
+                else:
+                    transfer.discard(hass)
+                    result = {}
+        except (
+            AttributeError,
+            ValueError,
+            TypeError,
+            KeyError,
+            IndexError,
+            OverflowError,
+            RuntimeError,
+            OSError,
+            sqlite3.Error,
+            BadZipFile,
+            struct.error,
+            zlib.error,
+            vol.Invalid,
+        ):
+            # Do not expose paths, archive contents or parser exceptions.
+            if transfer:
+                transfer.discard(hass)
+            connection.send_error(msg["id"], "archive_error", "Open HEMS ZIP")
+            return
+        connection.send_result(msg["id"], result)
 
 
 @websocket_api.websocket_command(

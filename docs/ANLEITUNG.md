@@ -33,6 +33,8 @@ Die Rückmeldung beruht auf dem Zustand der zugeordneten Home-Assistant-Entität
 
 Öffne **Open HEMS → Konfiguration** in der Seitenleiste. Die [Konfigurationsanleitung](KONFIGURATION.md) beschreibt alle Reiter, die Regelvorschau, Gerätegruppen und die Bestätigung der Aussenleiter für asymmetrische Laststeuerung.
 
+Unter **Konfiguration → Start → Sichern und wiederherstellen** kannst du einzelne Bereiche auswählen oder eine [vollständige ZIP-Sicherung für den Umzug derselben Anlage](KONFIGURATION.md#umzug-auf-eine-neue-home-assistant-installation) erstellen. Bisherige JSON-Sicherungen bleiben lesbar.
+
 ## Entitäten zuordnen
 
 | Eingang | Signal |
