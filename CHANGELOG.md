@@ -2,6 +2,8 @@
 
 ## Noch nicht veröffentlicht
 
+- **Ersparnis gesamt** zeigt bei Lücken einen gekennzeichneten Teilbetrag. Im Monatsvergleich ist die fehlende Dauer sichtbar. Die **Ursachenanalyse** fasst Abweichungen unter einem Rappen je Viertelstunde pro Tag zusammen. Die Einzelwerte bleiben abrufbar.
+
 - Bei **Batterieregeln** kannst du das Zeitfenster mit Uhrzeiten oder über die Tarifwechsel **NT → HT** und **HT → NT** festlegen. Die Morgenreserve kann dem nächsten HT-Beginn im Tarifplan folgen. Das **ⓘ** neben der Option erklärt Mindest-SOC, Prognose und Berechnung. Bestehende Uhrzeitregeln bleiben erhalten.
 
 - **Stromtarife** fasst zusammenhängende Tarifperioden über Mitternacht hinweg zusammen. Die günstigste Periode zeigt ihre verbleibende Dauer. Das Diagramm umfasst 72 Stunden, der nächste Wechsel zeigt Tarifstufe und Preisänderung.

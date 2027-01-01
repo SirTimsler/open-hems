@@ -220,6 +220,8 @@ class EnergyCostsTest(unittest.TestCase):
         self.assertEqual(december["reference_coverage"], 50)
         self.assertIsNone(december["total_saving"])
         self.assertEqual(december["comparable_saving"], 6)
+        self.assertEqual(december["missing_reference_seconds"], 60)
+        self.assertEqual(october["missing_reference_seconds"], 0)
         self.assertEqual(october["total_saving"], -2)
         self.assertIsNone(september["pv_saving"])
         self.assertIsNone(september["total_saving"])

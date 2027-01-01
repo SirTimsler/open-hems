@@ -26,6 +26,11 @@ def _total(row: dict) -> float:
     return 0.0 if abs(value) < 1e-10 else value
 
 
+def _minor(value: float) -> bool:
+    """Group sub-rappen differences in the panel only, allowing for float noise."""
+    return abs(value) < 0.01 - 1e-10
+
+
 def _report(row: dict, zone: tzinfo) -> dict[str, Any]:
     """Financial causes are additive. Simultaneous observations are only clues."""
     result = {k: v for k, v in row.items() if not k.startswith("_")}
@@ -247,7 +252,7 @@ class CostDiagnostics:
             summary = result.setdefault(day, {"day": day, "saving": 0, "negative": 0})
             value = _total(row)
             summary["saving"] += value
-            if value < 0:
+            if value < 0 and not _minor(value):
                 summary["negative"] += 1
         return result
 
@@ -268,6 +273,8 @@ class CostDiagnostics:
             for row in available
             if datetime.fromtimestamp(row["start"], zone).date().isoformat() == day
         ]
+        for report in reports:
+            report["minor"] = _minor(report["saving"])
         if not reports:
             return []
         # Compare a night decision's original next-day forecast only with a

@@ -989,6 +989,70 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                 )
                 await button("Schliessen").click()
 
+    async def test_partial_savings_and_small_differences(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        costs = self.hass.data["open_hems"][entry.entry_id].energy_costs
+        costs.config = {"enabled": True, "fixed_buy_price": 0.30, "feed_price": 0.05}
+        now = datetime(2027, 1, 1, 18, 0, tzinfo=UTC)
+        costs.data["days"] = {
+            "2027-01-01": {
+                "sampled": 60000,
+                "priced": 60000,
+                "reference_seconds": 59995,
+                "reference": 2.946,
+                "reference_net": 0.904,
+            }
+        }
+        at = int(now.timestamp()) - 3600
+        costs.data["cost_intervals"] = {
+            str(at + i * 900): {
+                "start": at + i * 900,
+                "end": at + (i + 1) * 900,
+                "import_delta": value,
+            }
+            for i, value in enumerate([-0.003, 0.002, -0.001, 0])
+        }
+        with patch("homeassistant.util.dt.utcnow", return_value=now):
+            async with self.panel() as (page, button, _):
+                for width in (360, 1280):
+                    await page.set_viewport_size({"width": width, "height": 800})
+                    total = page.locator(".open-savings").first
+                    await expect(total).to_have_accessible_name(
+                        "Monatsauswertung · Ersparnis gesamt · CHF 2.04 · Teilbetrag"
+                    )
+                    await total.click()
+                    dialog = page.get_by_role("dialog")
+                    await expect(dialog.locator(".savings-bar.partial")).to_have_count(
+                        1
+                    )
+                    await expect(dialog.locator("summary.savings-row")).to_contain_text(
+                        "2.04Teilbetrag"
+                    )
+                    await expect(dialog.locator(".savings-math")).to_contain_text(
+                        "Bepreiste Zeit ohne Hausvergleich · 5 s"
+                    )
+                    await button("Davon durch Open HEMS").click()
+                    await expect(dialog.locator(".savings-bar.partial")).to_have_count(
+                        0
+                    )
+                    await dialog.locator(".cost-analysis > summary").click()
+                    await expect(dialog.locator(".cost-minor")).to_contain_text(
+                        "Minus unter 1 Rp."
+                    )
+                    await expect(dialog.locator(".cost-window")).to_have_count(0)
+                    await button("Alle Viertelstunden anzeigen").click()
+                    await expect(dialog.locator(".cost-window")).to_have_count(4)
+                    await expect(
+                        dialog.locator(".cost-window summary small")
+                    ).to_have_count(0)
+                    await button("Kleine Abweichungen zusammenfassen").click()
+                    await expect(dialog.locator(".cost-window")).to_have_count(0)
+                    self.assertTrue(
+                        await dialog.evaluate("d => d.scrollWidth <= d.clientWidth")
+                    )
+                    await button("Schliessen").click()
+
     async def test_savings_show_midmonth_start_on_mobile_and_desktop(self):
         self.set_measurements()
         entry = await self.add_open_hems()
