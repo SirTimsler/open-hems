@@ -24,6 +24,12 @@ Die Übernahme liest die gesamte bisherige Ablage samt Minutenwerten, ausstehend
 - Die [Ursachenanalyse und Regelsimulation](ENERGIEKOSTEN.md#ursachenanalyse) nutzen maximal 14 × 24 Stunden an Detaildaten. Historische Regelversionen können von mehreren Abschnitten gemeinsam verwendet werden. Beim Öffnen werden die Daten für den angefragten Zeitraum mit noch ungesicherten Messungen zusammengeführt.
 - Der manuelle [Kostenexport](KONFIGURATION.md) bleibt kompatibel. Beim Einlesen ersetzt er die bisherigen Summen samt Vergleichsstand. Er enthält weder den kurzfristigen Korrekturpuffer noch die Detailhistorie für Regelsimulationen. Diese beginnen nach dem Import neu.
 
+### ZIP-Sicherung
+
+Die [Sicherung mit Analyse](KONFIGURATION.md#umzug-auf-eine-neue-home-assistant-installation) enthält auch die Detailhistorie. Open HEMS ergänzt den gespeicherten Stand für den Export um die vorgemerkten Änderungen und überträgt die Daten in Blöcken. Historische Regeln bleiben über ihre Kennungen verknüpft. Die normale inkrementelle Speicherung bleibt unverändert.
+
+Der Import baut zunächst eine temporäre Datenbank aus geprüften Datensätzen auf. Beim Speichern werden ausgewählte Kosten- und Protokolldaten gemeinsam in einer SQLite-Transaktion ersetzt. Die HA-Konfiguration und die Lerndaten verwenden weiterhin eigene Speicher. Eine ZIP-Sicherung ersetzt daher keine vollständige Home-Assistant-Sicherung für den Fall eines Stromausfalls während des Imports.
+
 ## Bei einer Störung
 
 Bei einem Stromausfall kann das noch ungesicherte Intervall fehlen. Eine abgebrochene SQLite-Transaktion wird beim erneuten Öffnen verworfen. Bei Schreibfehlern meldet Home Assistant eine Störung und Open HEMS versucht die Sicherung erneut. Ausstehende Werte bleiben im Rahmen der Aufbewahrungsfristen im Arbeitsspeicher. Prüfe den freien Speicherplatz vor einem Neustart. Ein Neustart während der Störung kann die ungesicherten Änderungen verlieren.

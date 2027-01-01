@@ -121,11 +121,37 @@ Eine Freigabe in der Betriebsart **Automatik** allein belegt noch keine Entladun
 
 Die Aufzeichnung beginnt beim ersten Start mit dieser Funktion. Open HEMS protokolliert Zustandswechsel und Befehle. Bei gleichbleibendem Zustand erfasst es etwa alle fünf Minuten einen Zwischenstand und zusätzlich den Tageswechsel. Vorschauen bleiben unberücksichtigt. Pro Installation werden die letzten 14 × 24 Stunden lokal gespeichert. Die Daten bleiben bei einem Neustart erhalten. Open HEMS schreibt sie minutenweise, beim Export und beim regulären Beenden. Bei einem abrupten Stromausfall können die jüngsten Einträge fehlen. Das Entfernen des Integrationseintrags löscht sein Protokoll.
 
-Die JSON-Datei enthält Verbrauchs- und Zeitangaben. Prüfe sie vor dem Weitergeben. Regel- und Gerätenamen, Entitäts-IDs, frei eingegebene Auswahltexte und Zugangsdaten werden nicht ins Betriebsprotokoll übernommen. Das Protokoll ist getrennt von der Einstellungssicherung und lässt sich nicht als Konfiguration importieren.
+Die JSON-Datei enthält Verbrauchs- und Zeitangaben. Prüfe sie vor dem Weitergeben. Regel- und Gerätenamen, Entitäts-IDs, frei eingegebene Auswahltexte und Zugangsdaten werden nicht ins Betriebsprotokoll übernommen. Dieser separate JSON-Export lässt sich nicht als Konfiguration importieren. Zur Wiederherstellung des Protokolls dient die ZIP-Sicherung.
 
 ## Einstellungen sichern und wiederherstellen
 
-Unter **Konfiguration → Start → Sichern und wiederherstellen** kannst du die gespeicherte Konfiguration der ausgewählten Open-HEMS-Installation als JSON exportieren.
+Unter **Konfiguration → Start → Sichern und wiederherstellen** kannst du als Administrator die gespeicherte Konfiguration der ausgewählten Open-HEMS-Installation sichern. Speichere zuerst offene Änderungen in den Reitern. Ausstehende Kostenbuchungen, Lerndaten und Protokolleinträge berücksichtigt Open HEMS bereits vor dem nächsten Schreibintervall.
+
+### Umzug auf eine neue Home-Assistant-Installation
+
+1. Wähle auf der bisherigen Installation **Vollständige Sicherung erstellen**. Diese Schaltfläche erstellt unabhängig von den Häkchen eine komprimierte Datei `open-hems.zip` mit Konfiguration, Regeln, Zuordnungen und allen unten aufgeführten Bereichen. Bewahre die Datei geschützt ausserhalb des Systems auf. Sie ist unverschlüsselt und enthält Verbrauchsdaten und Zeitangaben.
+2. Richte auf dem Ziel dieselbe Zeitzone, Geräte, Tarife und Prognoseintegrationen ein. Installiere Open HEMS mit ZIP-Unterstützung, starte Home Assistant neu und lege den Open-HEMS-Eintrag mit den Basismesspunkten an. Ein bereits vorhandener Zieleintrag sollte zuerst gesichert werden. Vermeide gleichzeitige Steuerung durch beide Systeme.
+3. Wähle vor **Einstellungen importieren** die zu ersetzenden Bereiche. Für die vollständige Wiederherstellung wähle Lerndaten, Analyse samt Kostenhistorie und Betriebsprotokoll. Ändern sich Entitäts-IDs oder Prognoseeinträge, aktiviere zusätzlich die Neuzuordnung. Öffne die ZIP-Datei direkt.
+4. Prüfe im Entwurf alle Reiter, insbesondere Zuordnungen, Phasen, Schaltausgänge, SOC-Grenzen und aktive Regeln. **Import speichern** kann die Gerätesteuerung mit diesen Einstellungen wieder aufnehmen. Bei Abbruch bleibt der bisherige Stand erhalten. Nach 30 Minuten Inaktivität muss die ZIP-Datei neu geladen werden.
+5. Vergleiche nach dem Speichern und einem Neustart Tageswerte, Vergleichsbatterie, Viertelstunden, Regelsimulation und Protokoll. Die Aufbewahrungszeiten laufen während des Umzugs weiter.
+
+### Auswahl beim Sichern und Wiederherstellen
+
+| Auswahl | Wirkung beim Import |
+| --- | --- |
+| Keine Zusatzdaten | Die Konfiguration aller Reiter wird ersetzt. Vorhandene Historien bleiben erhalten, soweit Messquellen und Berechnungsgrundlagen kompatibel bleiben. |
+| Kostenhistorie mitsichern | Ersetzt Summen und Vergleichsstand. Alte Viertelstunden, Simulationen, Minutenpuffer und offene Lastvergleiche entfallen. |
+| Vollständige Analyse- und Simulationsdaten mitsichern | Ersetzt die Kostenhistorie **einschliesslich** Viertelstunden, damaligen Regelversionen, Simulationsverlauf, Minutenpuffer und ausstehenden Lastvergleichen. Diese Daten gehören zum selben Rechenstand. |
+| Lerndaten mitsichern | Ersetzt Verbrauchsprofil, Wechselrichterkurven und Kapazitätshistorien. |
+| Betriebsprotokoll mitsichern | Ersetzt das lokale Protokoll durch die noch innerhalb der letzten 14 Tage liegenden Einträge. Der separate Protokollexport bleibt verfügbar. |
+
+Analyse und Betriebsprotokoll lassen sich einzeln wählen. Beide verwenden ZIP. Ohne diese Optionen bleibt es bei JSON, auch ältere JSON-Sicherungen und Vorlagen bleiben lesbar. Wähle nur vorhandene Bereiche aus. Historien gehören ausschliesslich zur selben Anlage. Ein Wechsel der Berechnungsgrundlage kann einen neuen Minutenpuffer erfordern.
+
+Die Sicherung enthält keine HA-Benutzerkonten, Gerätezugänge, Recorder-Daten oder Dateien anderer Integrationen. Live-Befehle, laufende Messintervalle und externe Tarif-Caches werden nicht als Betriebszustand wiederhergestellt. Verwende keine Geheimnisse in Namen oder URL-Pfaden. Der Export lehnt Tarif-URLs mit Anmeldedaten oder Abfrageparametern ab. Sichere Home Assistant separat.
+
+Bei einer Fehlermeldung prüfe zuerst Auswahl, Dateiversion, freien Platz für die entpackten Daten und die unveränderte Originaldatei. ZIP-Dateien sind auf 128 MiB komprimiert und 512 MiB Nutzdaten begrenzt. Die Prüfung umfasst Struktur, Prüfsummen und Datenformate. Öffne nur Sicherungen vertrauenswürdiger Herkunft. Die Prüfsummen bestätigen keinen Absender.
+
+### Zuordnungen und Entwurf
 
 - **Mit Entitätszuordnungen** sichert die bestehenden Entitäts-IDs und Zuordnungen der PV-Prognosen.
 - **Ohne Entitätszuordnungen** erstellt eine Vorlage mit Platzhaltern. Gerätegruppen, Regeln, Lasten, Batterieeinstellungen, Formeln und Tarife werden übertragen. Vorübergehende Handvorgaben werden bei einer neuen Zuordnung verworfen.
@@ -136,7 +162,7 @@ Bei einer Vorlage führt dich der Import durch die Einstellungen mit offenen Zuo
 
 Mit **Entwurf prüfen** öffnest du den Import im Reiter **Start**. Über **Bereich prüfen** kannst du alle Teile der Sicherung durchsehen und korrigieren. Bei geänderten asymmetrischen Stromvorgaben bestätigst du im Bereich **Lasten** die Zuordnung der Aussenleiter. Erst **Import speichern** ersetzt die Konfiguration aller Reiter gemeinsam. Wenn du über die Reiterleiste wechselst und **Änderungen verwerfen** wählst, entfällt der gesamte Import einschliesslich einer vorgemerkten Kostenhistorie.
 
-Aktiviere **Kostenhistorie mitsichern**, um die Tageswerte, Datenabdeckung, abgeschlossenen Lastvergleiche, den Stand der [Vergleichsbatterie](ENERGIEKOSTEN.md#vergleichsbatterie) und die kumulierten Beträge zusätzlich zu exportieren. Aktiviere beim Einlesen **Bisherige Kostenhistorie durch die Sicherung ersetzen**, wenn du die Beträge aus der Datei übernehmen willst. Die Historie wird beim Speichern ersetzt. Die Recorder-Messhistorie wird separat über Home Assistant gesichert. Die kurzfristigen Daten für Lastkorrekturen und Regelsimulationen sind nur in der vollständigen Ablage enthalten. Beachte die [Hinweise zur Umstellung und Wiederherstellung](KOSTENSPEICHER.md).
+Aktiviere **Kostenhistorie mitsichern**, um die Tageswerte, Datenabdeckung, abgeschlossenen Lastvergleiche, den Stand der [Vergleichsbatterie](ENERGIEKOSTEN.md#vergleichsbatterie) und die kumulierten Beträge zusätzlich zu exportieren. Aktiviere beim Einlesen **Bisherige Kostenhistorie durch die Sicherung ersetzen**, wenn du die Beträge aus der Datei übernehmen willst. Die Historie wird beim Speichern ersetzt. Die Recorder-Messhistorie wird separat über Home Assistant gesichert. Die kurzfristigen Daten für Lastkorrekturen und Regelsimulationen sind im ZIP mit Analyse enthalten. Beachte die [Hinweise zur Umstellung und Wiederherstellung](KOSTENSPEICHER.md).
 
 Open HEMS hält den laufenden und bis zu 400 frühere Kalendertage als Tageswerte vor. Die Beträge älterer Tage bleiben in den kumulierten Werten enthalten. Das gilt auch beim Import einer älteren Sicherung mit 402 Tageswerten.
 

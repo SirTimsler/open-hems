@@ -18,6 +18,7 @@ from custom_components.open_hems.overview import websocket_overview
 from custom_components.open_hems.settings import (
     _snapshot,
     _validated,
+    websocket_archive,
     websocket_export,
     websocket_get,
     websocket_import,
@@ -51,12 +52,14 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                 "open_hems/settings": websocket_get,
                 "open_hems/settings/import": websocket_import,
                 "open_hems/settings/export": websocket_export,
+                "open_hems/settings/archive": websocket_archive,
                 "open_hems/settings/log": websocket_log,
                 "open_hems/settings/save": websocket_save,
                 "open_hems/settings/vse_status": websocket_vse_status,
                 "open_hems/settings/preview": websocket_preview,
             }[message["type"]]
             connection = MagicMock()
+            connection.user.id = "test-admin"
             result = unwrap(handler)(self.hass, connection, {"id": 1, **message})
             if isawaitable(result):
                 await result
@@ -207,6 +210,57 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                         "el => el.getBoundingClientRect().right <= innerWidth"
                     )
                 )
+
+    async def test_zip_review_and_restore(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        async with self.panel() as (page, button, _calls):
+            for width in (360, 1280):
+                await page.set_viewport_size({"width": width, "height": 820})
+                await page.reload()
+                await button("Konfiguration").click()
+                costs = self.hass.data["open_hems"][entry.entry_id].energy_costs
+                day = dt_util.now().date().isoformat()
+                costs.data["days"][day] = {"priced": 60, "import_cost": 7}
+                await expect(
+                    page.get_by_label("Betriebsprotokoll mitsichern")
+                ).not_to_be_checked()
+                self.assertTrue(
+                    await page.evaluate(
+                        "document.documentElement.scrollWidth <= innerWidth"
+                    )
+                )
+                async with page.expect_download() as download:
+                    await button("Vollständige Sicherung erstellen").click()
+                file = await (await download.value).path()
+                costs.data["days"][day]["import_cost"] = 8
+                await page.get_by_label(
+                    "Analyse- und Simulationsdaten samt Kostenhistorie ersetzen"
+                ).check()
+                await page.get_by_label("Bisheriges Betriebsprotokoll ersetzen").check()
+                await page.get_by_label(
+                    "Bisherige Lerndaten durch die Sicherung ersetzen"
+                ).check()
+                async with page.expect_file_chooser() as chooser:
+                    await button("Einstellungen importieren").click()
+                await (await chooser.value).set_files(
+                    {
+                        "name": "backup.zip",
+                        "mimeType": "application/zip",
+                        "buffer": file.read_bytes(),
+                    }
+                )
+                await expect(
+                    page.get_by_text("Viertelstunden, Regelversionen", exact=False)
+                ).to_be_visible()
+                self.assertEqual(costs.data["days"][day]["import_cost"], 8)
+                await button("Import speichern").click()
+                await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+                self.assertTrue(
+                    await self.hass.config_entries.async_reload(entry.entry_id)
+                )
+                restored = self.hass.data["open_hems"][entry.entry_id].energy_costs
+                self.assertEqual(restored.data["days"][day]["import_cost"], 7)
 
     async def test_learning_export_draft_and_restore(self):
         self.set_measurements()
