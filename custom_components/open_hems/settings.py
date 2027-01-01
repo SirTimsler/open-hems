@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from asyncio import Lock
 from copy import deepcopy
-from datetime import datetime
+from datetime import date, datetime
 from hashlib import sha256
 from json import dumps
 from typing import TYPE_CHECKING, Any
@@ -109,7 +109,11 @@ def _coordinator(
 
 
 @websocket_api.websocket_command(
-    {"type": "open_hems/savings", vol.Required("entry"): str}
+    {
+        "type": "open_hems/savings",
+        vol.Required("entry"): str,
+        vol.Optional("day"): vol.Match(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"),
+    }
 )
 @websocket_api.require_admin
 @callback
@@ -119,6 +123,19 @@ def websocket_savings(
     """Send the monthly history only when the savings dialog is opened."""
     if coordinator := _coordinator(hass, connection, msg):
         zone = ZONE if coordinator.load.vse else dt_util.DEFAULT_TIME_ZONE
+        if "day" in msg:
+            try:
+                day = date.fromisoformat(msg["day"]).isoformat()
+            except ValueError:
+                connection.send_error(msg["id"], "invalid_period", "Ungültiges Datum")
+                return
+            connection.send_result(
+                msg["id"],
+                coordinator.energy_costs.diagnostics.details(
+                    day, dt_util.utcnow(), zone
+                ),
+            )
+            return
         connection.send_result(
             msg["id"], coordinator.energy_costs.savings_details(dt_util.utcnow(), zone)
         )

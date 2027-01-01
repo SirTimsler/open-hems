@@ -4959,6 +4959,8 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         with self.assertRaises(Unauthorized):
             websocket_savings(self.hass, connection, msg)
         connection.user.is_admin = True
+        websocket_savings(self.hass, connection, {**msg, "day": "2027-02-29"})
+        self.assertEqual(connection.send_error.call_args.args[1], "invalid_period")
         websocket_savings(self.hass, connection, {**msg, "entry": "unknown"})
         self.assertEqual(connection.send_error.call_args.args[1], "not_found")
         connection.send_result.assert_not_called()

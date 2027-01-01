@@ -65,7 +65,7 @@ class BatteryModel:
 
     def balance(
         self, row: dict, opening: float, adjustment: float
-    ) -> tuple[float, float, float]:
+    ) -> tuple[float, float, float, float]:
         """DC storage, AC house and signed net cost. PV serves the house first."""
         hours = (row["end"] - row["start"]) / 3600
         eta, inverter = row["eta"], row["inverter"]
@@ -90,7 +90,7 @@ class BatteryModel:
         # Book just the change in the real-minus-virtual energy gap. A fixed
         # value avoids generating profits when tariffs change at equal SOC.
         stock = (row["actual_delta"] - (energy - opening)) * row["price"]
-        return energy, cost, stock
+        return energy, cost, stock, net
 
 
 class PlantComparison:
@@ -128,7 +128,10 @@ class PlantComparison:
 
     def _book(self, row: dict, opening: float, adjustment: float) -> float:
         assert self.model
-        energy, cost, stock = self.model.balance(row, opening, adjustment)
+        energy, cost, stock, net = self.model.balance(row, opening, adjustment)
+        self.ledger.diagnostics.simulated(
+            row, opening, energy, self.model.capacity, net, stock
+        )
         day = self.ledger._day(row["start"])
         for key, value in (("virtual_cost", cost), ("stock", stock)):
             self.ledger._increase(day, key, value - row.get(key, 0))
@@ -144,7 +147,9 @@ class PlantComparison:
         solar: float | None,
         before: float | None,
         after: float | None,
-        actual: float,
+        imported: float,
+        exported: float,
+        context: dict,
         buy: float,
         sell: float,
         eta: float,
@@ -179,7 +184,7 @@ class PlantComparison:
         if not day.get("model_seconds"):
             ledger._record_start(start, "comparison")
         ledger._increase(day, "model_seconds", end - start)
-        ledger._increase(day, "model_net", actual)
+        ledger._increase(day, "model_net", imported * buy - exported * sell)
         row = {
             "start": start,
             "end": end,
@@ -190,8 +195,10 @@ class PlantComparison:
             "inverter": inverter,
             "house": house,
             "solar": solar if model.pv_ac else solar * inverter,
+            "diagnosed": True,
             "actual_delta": model.capacity * (after - before) / 100,
         }
+        ledger.diagnostics.measured(row, before, after, imported, exported, context)
         # Only installations with load comparisons need a short replay buffer.
         if ledger.loads:
             if "simulation_model" not in ledger.data:
@@ -203,6 +210,7 @@ class PlantComparison:
             if (
                 resume
                 and prev
+                and prev.get("diagnosed")
                 and prev["end"] == start
                 and prev["buy"] == buy
                 and prev["sell"] == sell

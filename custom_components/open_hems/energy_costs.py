@@ -13,6 +13,7 @@ from homeassistant.helpers.storage import Store
 
 from .battery_comparison import PlantComparison, validate_checkpoint
 from .const import DOMAIN
+from .cost_diagnostics import CostDiagnostics
 from .readings import ENERGY_TO_KWH, number
 
 _SAMPLE_GAP = 120
@@ -421,6 +422,8 @@ class EnergyCosts:
         self.load = load
         self.config = load.workspace.get("energy_costs", {})
         self.comparison = PlantComparison(self)
+        self.diagnostics = CostDiagnostics(self)
+        self._context: dict[float, dict] = {}
         self.from_power = costs_grid_source(self.config) == "power"
         self.loads = [
             device
@@ -460,6 +463,8 @@ class EnergyCosts:
             self.comparison.check_basis()
 
     async def async_close(self):
+        if self.previous:
+            self.diagnostics.flush(self.previous.stamp, close=True)
         if self.dirty:
             await self.store.async_save(self.data)
 
@@ -502,6 +507,7 @@ class EnergyCosts:
                 self._next_save = 0
                 return False
             self.data = replacement
+            self.diagnostics = CostDiagnostics(self)
             self.pause()
             self.comparison.status = "waiting"
             self.dirty = False
@@ -547,6 +553,7 @@ class EnergyCosts:
                 totals[key] += value
 
         rows = []
+        recent = self.diagnostics.days(now, zone)
         overall: dict[str, str] = {}
         for month, totals in sorted(months.items(), reverse=True):
             if month > today[:7] or not _measured(totals):
@@ -573,6 +580,11 @@ class EnergyCosts:
             rows.append(
                 {
                     "month": month,
+                    "recent": [
+                        recent[d]
+                        for d in sorted(recent, reverse=True)
+                        if d.startswith(month)
+                    ],
                     "starts": starts[month],
                     **amounts,
                     "import_cost": totals["import_cost"] if show_bill else None,
@@ -641,6 +653,7 @@ class EnergyCosts:
         self.previous = self._cursor = None
         self._series.clear()
         self._efficiencies.clear()
+        self._context.clear()
         self.runs.clear()
         self.island_status = None
 
@@ -654,13 +667,20 @@ class EnergyCosts:
         island: bool = False,
         house_reported: datetime | None = None,
         pv_power: float | None = None,
+        forecast_w: float | None = None,
+        forecast_tomorrow: float | None = None,
+        forecast_day: date | None = None,
         soc: float | None = None,
         battery_efficiency: float = 1,
         inverter_efficiency: float = 1,
     ) -> None:
-        if not self.enabled or self._restoring:
+        if self._restoring:
             return
         stamp = now.timestamp()
+        if not self.enabled:
+            if self.diagnostics.prune(stamp):
+                self.store.async_delay_save(lambda: self.data, 1)
+            return
         local_day = now.astimezone(zone).date()
         self._zone = zone
         self._today = local_day
@@ -688,6 +708,7 @@ class EnergyCosts:
             self.runs.clear()
             self._series.clear()
             self._efficiencies.clear()
+            self._context.clear()
             self._cursor = None
             self._start = stamp
             checkpoint = self.data.get("comparison")
@@ -701,10 +722,19 @@ class EnergyCosts:
             points["pv"] = (stamp, pv_power)
             points["soc"] = (stamp, soc)
             self._efficiencies[stamp] = (battery_efficiency, inverter_efficiency)
+            self._context[stamp] = {
+                "decision": getattr(
+                    getattr(self.load, "log", None), "cost_decision", {}
+                ),
+                "forecast_w": forecast_w,
+                "tomorrow": forecast_tomorrow,
+                "target_day": forecast_day.isoformat() if forecast_day else None,
+            }
         else:
             self._series.pop("pv", None)
             self._series.pop("soc", None)
             self._efficiencies.clear()
+            self._context.clear()
             self.comparison.interrupt("island" if island else "off")
         if not island:
             if self.from_power:
@@ -746,9 +776,16 @@ class EnergyCosts:
             self._efficiencies = {
                 at: factors for at, factors in self._efficiencies.items() if at > end
             }
+            if self._context:
+                # Keep the left endpoint for a delayed house or grid meter.
+                first = self._series["soc"].points[0][0]
+                self._context = {
+                    at: row for at, row in self._context.items() if at >= first
+                }
             if not island:
                 self._book_pending(end)
         self._cursor = end
+        self.diagnostics.flush(stamp, through=end)
         if self.dirty:
             self._prune(stamp)
             if stamp >= self._next_save:
@@ -904,7 +941,9 @@ class EnergyCosts:
                         solar,
                         levels.level(stamp),
                         levels.level(end),
-                        imported * buy - exported * sell,
+                        imported,
+                        exported,
+                        self._context.get(levels.points[0][0], {}),
                         buy,
                         sell,
                         *self._efficiencies[levels.points[1][0]],
@@ -958,6 +997,14 @@ class EnergyCosts:
                 ):
                     run = self.runs[key] = {
                         "name": device["name"],
+                        "priority": next(
+                            (
+                                r["priority"]
+                                for r in self.load.workspace.get("rules", ())
+                                if r.get("id") == decision["rule_id"]
+                            ),
+                            None,
+                        ),
                         "start": min(
                             stamp, max(previous.stamp, command.sent_at.timestamp())
                         ),
@@ -1069,6 +1116,7 @@ class EnergyCosts:
             self._record_start(
                 slot * _MINUTE, "savings", already_counted=_compared(day)
             )
+            self.diagnostics.shift(slot * _MINUTE, delta, change_cost, modeled, run)
             self._increase(day, "shift", change_cost)
             if modeled:
                 self._increase(day, "model_shift", change_cost)

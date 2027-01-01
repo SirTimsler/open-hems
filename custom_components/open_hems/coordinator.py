@@ -275,6 +275,22 @@ class OpenHemsCoordinator(
             self.energy_costs.pause()
             self.energy_costs.comparison.interrupt("island")
         else:
+            expected = forecast["power"]
+            updated = self.forecast.hourly_updated_at
+            if (
+                expected is None
+                and updated
+                and timedelta() <= now - updated <= self.forecast.max_age
+            ):
+                expected = self.forecast.hourly.get(
+                    now.replace(minute=0, second=0, microsecond=0)
+                )
+            tomorrow = forecast["tomorrow"]
+            if self.runtime_config.get("forecast_pv_side", "ac") == "dc":
+                if expected is not None:
+                    expected *= efficiency.inverter.factor
+                if tomorrow is not None:
+                    tomorrow *= efficiency.inverter.factor
             self.energy_costs.update(
                 now,
                 measured_house
@@ -283,6 +299,9 @@ class OpenHemsCoordinator(
                 ZONE if self.load.vse else dt_util.DEFAULT_TIME_ZONE,
                 grid_power=grid,
                 pv_power=pv,
+                forecast_w=expected,
+                forecast_tomorrow=tomorrow,
+                forecast_day=dt_util.as_local(now).date() + timedelta(days=1),
                 soc=soc,
                 battery_efficiency=efficiency.battery.factor,
                 inverter_efficiency=efficiency.inverter.factor,
