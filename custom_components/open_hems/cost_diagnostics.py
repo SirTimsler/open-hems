@@ -7,6 +7,7 @@ from math import ceil
 from typing import TYPE_CHECKING, Any
 
 from .const import LOG_RETENTION
+from .rule_replay import record_frame
 
 if TYPE_CHECKING:
     from .energy_costs import EnergyCosts
@@ -27,7 +28,7 @@ def _total(row: dict) -> float:
 
 def _report(row: dict, zone: tzinfo) -> dict[str, Any]:
     """Financial causes are additive. Simultaneous observations are only clues."""
-    result = dict(row)
+    result = {k: v for k, v in row.items() if not k.startswith("_")}
     for field in ("start", "end"):
         result[field] = datetime.fromtimestamp(row[field], zone).isoformat()
     if "starts" in row:
@@ -80,6 +81,17 @@ class CostDiagnostics:
         start, end = sample["start"], sample["end"]
         duration = end - start
         row = self._interval(start, end)
+        model = self.ledger.comparison.model
+        if model and (self.ledger.replay.battery or self.ledger.loads):
+            record_frame(
+                row,
+                sample,
+                before,
+                after,
+                context.get("control"),
+                model,
+                imported * sample["buy"] - exported * sample["sell"],
+            )
         increase = self.ledger._increase
         increase(row, "seconds", duration)
         increase(row, "actual", imported * sample["buy"] - exported * sample["sell"])
@@ -149,9 +161,32 @@ class CostDiagnostics:
             row["virtual_end"] = 100 * energy / capacity
 
     def shift(
-        self, at: float, delta: float, change: float, modeled: bool, run: dict
+        self,
+        at: float,
+        delta: float,
+        change: float,
+        modeled: bool,
+        run: dict,
+        net: float,
+        buy: float,
+        sell: float,
     ) -> None:
         row = self._interval(at, at + 60)
+        if run.get("trigger"):
+            row.setdefault("_shifts", []).append(
+                {
+                    "rule": run["trigger"],
+                    "count": run["count"],
+                    "at": at,
+                    "start": run["start"],
+                    "modeled": modeled,
+                    "delta": delta,
+                    "net": net,
+                    "buy": buy,
+                    "sell": sell,
+                    "actual": net * (buy if net >= 0 else sell),
+                }
+            )
         if not modeled:
             self.ledger._increase(row, "outside_shift", change)
         self.ledger._increase(row, "load_delta", delta)

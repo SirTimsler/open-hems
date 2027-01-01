@@ -124,6 +124,28 @@ Im JSON-Betriebsprotokoll steht `cost_interval` für den Stand einer Viertelstun
 | `forecast_seconds`, `forecast`, `matched_pv`, `pv_delta` | Gemeinsame Dauer in Sekunden, prognostizierte und gemessene PV-Energie sowie Abweichung in kWh. |
 | `starts` und `load_priorities` | Bis zu acht tatsächliche und übliche Startzeitpaare sowie die erfassten Lastregelprioritäten. |
 
+## Regelsimulation
+
+Öffne in der **Ursachenanalyse** die **Regelsimulation**. Wähle den Zeitraum und eine damals passende Regel. Tippe auf **Ohne Regel simulieren**. Die Simulation ändert weder Einstellungen noch Gerätebefehle oder gebuchte Beträge.
+
+Bei einer Nachtregel lohnt sich ein Zeitraum vom Vorabend bis zum Ende des folgenden Hochtarifs. So siehst du, ob die gesparte Batterieladung später tatsächlich teuren Netzbezug ersetzt hätte. Beide Modellläufe beginnen mit demselben gemessenen Ladezustand und verwenden dieselbe gemessene PV-Produktion, denselben Energiebedarf und dieselben Tarife. Im zweiten Lauf entfällt die ausgewählte Regel. Eine damals ebenfalls passende Batterieregel mit tieferer Priorität kann übernehmen.
+
+### Ergebnis lesen
+
+- **Netzkosten mit Regel** und **Netzkosten ohne Regel** sind Modellwerte. Vergleiche den ersten mit den **gemessenen Netzkosten**. Eine grosse Abweichung schränkt die Aussagekraft ein.
+- Die geschätzte Ersparnis entspricht den Netzkosten ohne Regel abzüglich der Netzkosten mit Regel, korrigiert um den Wert des unterschiedlichen Energievorrats. Ein negatives Ergebnis wird als **Mehrkosten** angezeigt. Der Rechenweg zeigt die Beiträge aus Netzbezug, Einspeisung und Batterie.
+- Die **erste Abweichung** zeigt, wann sich die Vorgaben oder Lastzeiten im Modell erstmals unterscheiden. Der grösste finanzielle Beitrag kann erst später entstehen. Er liefert einen Hinweis auf die Ursache.
+- Beispiel mit gleichem Endladestand und ohne Verluste. Hält die Regel 1 kWh für später zurück, kostet der frühere Netzbezug 20 Rp. und spart später 30 Rp. Der Vorteil beträgt 10 Rp. Bei umgekehrten Preisen entstehen 10 Rp. Mehrkosten.
+
+Mehrere Regeln können sich gegenseitig ersetzen oder beeinflussen. Addiere die Ergebnisse einzelner Simulationen weder untereinander noch zu **Davon durch Open HEMS**.
+
+### Voraussetzungen und Grenzen
+
+- Die lokale Aufzeichnung beginnt mit dem Update und umfasst höchstens die letzten 14 × 24 Stunden. Ältere Summen bleiben erhalten. Die zusätzlichen Daten sind vom Kostenexport und Betriebsprotokoll ausgenommen. Eine inzwischen geänderte oder gelöschte Regel erscheint als **Frühere Regel** mit damaliger Position und Funktion.
+- Mit eingerichteter Vergleichsbatterie lassen sich Betriebsart, Reserve, Ladeziel, Ladefreigabe, Leistungsgrenzen und Entladeprofile untersuchen. Die Simulation berechnet Prioritäten und Batterieverlauf neu. Sie übernimmt die damaligen Ergebnisse der Regelbedingungen, auch wenn ein anderer SOC eine Bedingung später verändert hätte. Schutzsperren bleiben berücksichtigt.
+- Bei einem bestätigten Laststart mit Verbrauchsmessung verschiebt das Modell denselben Verbrauch auf die hinterlegte übliche Startzeit. Schliesse beide Zeitfenster vollständig ein. Ohne Batterievergleich werden nur die betroffenen Netzflüsse ausgewertet. Ob eine andere Regel die Last gestartet hätte, bleibt offen. Die übrigen Lasten bleiben unverändert. Die PV-Priorisierung und die automatische Lastzuteilung sind daher nicht separat auswählbar.
+- Prüfe die **erfasste Zeit**. Die Simulation fasst Messwerte für bis zu fünf Minuten zusammen. Bei Lücken oder geänderter Kapazität starten beide Läufe wieder mit dem gemessenen SOC. Kurze Leistungsspitzen und Folgen über eine Messlücke hinweg lassen sich so nur eingeschränkt beurteilen.
+
 ## Externe Auswertungen
 
 Für eine Amortisationsrechnung kannst du die kumulierten CHF-Sensoren in Home Assistant verwenden. **Ersparnis durch Open HEMS kumuliert** enthält den gemeinsamen Vergleich. Die bisherigen Sensoren für PV und Batterie sowie die reine Lastverschiebung bleiben für bestehende Auswertungen erhalten. Sie verwenden weiterhin die bisherige Aufteilung. Addiere sie nicht zum neuen Sensor.

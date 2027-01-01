@@ -3437,7 +3437,13 @@ class HomeAssistantIntegrationTest(HomeAssistantTestCase):
         ):
             await active.load.async_update(dt_util.utcnow())
             self.assertEqual(cycle.status, "battery_charging")
+            rule_id = battery_rule(active.load.workspace, "release")["id"]
+            before = active.energy_costs.replay.battery[rule_id]
             await save(min_surplus_w=750, stability_seconds=30)
+            after = active.energy_costs.replay.battery[rule_id]
+            self.assertNotEqual(before["id"], after["id"])
+            self.assertEqual(before["min_surplus_w"], 250)
+            self.assertEqual(after["min_surplus_w"], 750)
             self.assertEqual(cycle.status, "battery_charging")
             self.assertEqual(calls, [])
 

@@ -9,9 +9,11 @@ from zoneinfo import ZoneInfo
 
 from homeassistant.util import dt as dt_util
 
+from custom_components.open_hems.battery_rules import BatteryPlan
 from custom_components.open_hems.const import DOMAIN
 from custom_components.open_hems.energy_costs import COST_HISTORY_SCHEMA, EnergyCosts
 from custom_components.open_hems.load_management import PriceSlot
+from custom_components.open_hems.rule_replay import simulate, snapshot
 from custom_components.open_hems.settings import _snapshot, _validated
 from tests.test_open_hems import HomeAssistantTestCase
 
@@ -90,6 +92,61 @@ class EconomicComparison(TestCase):
         self.assertAlmostEqual(row["stock"], 0)
         self.assertEqual(row["starts"]["comparison"], "2027-01-01T23:00:00")
 
+    def test_replay_uses_original_tariff_and_rule_after_reload(self):
+        self.load.workspace["battery_rules"] = [
+            {
+                "id": "night",
+                "enabled": True,
+                "priority": 90,
+                "name": "Private rule",
+                "action": "mode",
+                "target": "hold",
+                "conditions": [],
+            },
+            {
+                "id": "fallback",
+                "enabled": True,
+                "priority": 50,
+                "name": "Alternative",
+                "action": "mode",
+                "target": "automatic",
+                "conditions": [],
+            },
+        ]
+        plan = BatteryPlan(reasons={"night": None, "fallback": "device_rule_priority"})
+        self.load.battery_cycle.plan = plan
+        self.load.battery_cycle.command_status = None
+        self.costs = EnergyCosts(self.hass, self.entry, self.load)
+        token = self.costs.replay.battery["night"]["id"]
+        for minute in range(121):
+            if minute == 60:
+                plan.reasons = {"night": "battery_rule_outside_time", "fallback": None}
+            self.tick(
+                minute,
+                house=minute / 60,
+                buy=min(60, minute) / 60,
+                soc=20 - max(0, minute - 60) / 6,
+            )
+        saved = json.loads(json.dumps(self.costs.data))
+        self.assertNotIn("Private rule", json.dumps(saved))
+        self.assertNotIn(
+            "_frames", json.dumps(self.costs.savings_details(self.now, UTC))
+        )
+        self.assertFalse(self.load.commands)
+        self.load.workspace["battery_rules"].clear()
+        self.tariffs(0.90, 0.05)
+        restored = EnergyCosts(self.hass, self.entry, self.load)
+        restored.data.update(saved)
+        frames, moves = snapshot(
+            restored.diagnostics.rows, self.start.date(), self.now.date(), self.now, UTC
+        )
+        self.assertEqual(len(frames), 24)
+        result = simulate(frames, moves, token, UTC)
+        self.assertAlmostEqual(result["saving"], 0.10)
+        self.assertAlmostEqual(result["actual"], 0.20)
+        self.assertAlmostEqual(result["changed"], 3600)
+        self.assertEqual(restored.data, self.costs.data)
+
     def test_same_measured_pv_and_storage_earn_no_control_credit(self):
         # Both systems use the same solar power and charge their battery.
         self.tick(0, pv=1800)
@@ -154,7 +211,15 @@ class EconomicComparison(TestCase):
 
     def test_delayed_load_start_replays_battery_without_double_credit(self):
         self.start = self.start.replace(hour=0)
-        self.load.workspace["rules"] = [{"id": "charge", "priority": 17}]
+        self.load.workspace["rules"] = [
+            {
+                "id": "charge",
+                "priority": 17,
+                "name": "Start EV",
+                "enabled": True,
+                "action": "on",
+            }
+        ]
         # A shift alone would save 10 Rp. The virtual battery already covers
         # the earlier start, so both systems ultimately buy the same kWh.
         self.load.managed.active = [
@@ -203,6 +268,15 @@ class EconomicComparison(TestCase):
         self.assertEqual(len(intervals), 8)
         self.assertNotIn("switch.ev", json.dumps(intervals))
         self.assertEqual(intervals[0]["load_priorities"], [17])
+        self.assertNotIn("_frames", json.dumps(intervals))
+        self.assertNotIn("_shifts", json.dumps(intervals))
+        frames, shifts = snapshot(
+            self.costs.diagnostics.rows, self.now.date(), self.now.date(), self.now, UTC
+        )
+        result = simulate(frames, shifts, self.costs.replay.loads["charge"]["id"], UTC)
+        self.assertAlmostEqual(result["saving"], 0)
+        self.assertAlmostEqual(result["with_rule"], 0.2)
+        self.assertIn("usual", result["warnings"])
 
     def test_quarters_sum_to_ledger_and_expire_separately(self):
         self.load.log = SimpleNamespace(cost_decision={}, add=Mock())

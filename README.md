@@ -123,7 +123,7 @@ Für eine manuelle Installation kopierst du den Ordner `custom_components/open_h
 
 ## Energiekosten & Ersparnis
 
-Unter **Konfiguration → Energiekosten** wählst du Netzleistung oder Energiezähler und die Tarife. Die Systemübersicht zeigt die effektiven Stromkosten, **Ersparnis gesamt** und **Davon durch Open HEMS**. Der zweite Betrag ist schon im ersten enthalten. Die [Vergleichsbatterie](docs/ENERGIEKOSTEN.md#vergleichsbatterie) schätzt den Vorteil der Steuerung gegenüber einer normalen Eigenverbrauchsautomatik, auch ohne schaltbare Last. Die [Monatsauswertung](docs/ENERGIEKOSTEN.md#monatliche-ersparnis-nachvollziehen) zeigt Messbeginn, Diagramm und Rechenweg. In der [Ursachenanalyse](docs/ENERGIEKOSTEN.md#ursachenanalyse) findest du die Viertelstunden mit den grössten Mehrkosten und die damaligen Steuerungsentscheidungen.
+Unter **Konfiguration → Energiekosten** wählst du Netzleistung oder Energiezähler und die Tarife. Die Systemübersicht zeigt die effektiven Stromkosten, **Ersparnis gesamt** und **Davon durch Open HEMS**. Der zweite Betrag ist schon im ersten enthalten. Die [Vergleichsbatterie](docs/ENERGIEKOSTEN.md#vergleichsbatterie) schätzt den Vorteil der Steuerung gegenüber einer normalen Eigenverbrauchsautomatik, auch ohne schaltbare Last. Die [Monatsauswertung](docs/ENERGIEKOSTEN.md#monatliche-ersparnis-nachvollziehen) zeigt Messbeginn, Diagramm und Rechenweg. In der [Ursachenanalyse](docs/ENERGIEKOSTEN.md#ursachenanalyse) findest du die Viertelstunden mit den grössten Mehrkosten und die damaligen Steuerungsentscheidungen. Mit der [Regelsimulation](docs/ENERGIEKOSTEN.md#regelsimulation) schätzt du, wie sich die Kosten ohne eine einzelne Regel verändert hätten.
 
 ## Systemübersicht
 
