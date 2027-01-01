@@ -162,6 +162,7 @@
       "lifetime_comparable_saving": {"name": "Cumulative savings for comparable periods"},
       "lifetime_cost": { "name": "Cumulative electricity costs" },
       "lifetime_pv_saving": { "name": "Cumulative PV and battery savings" },
+      "lifetime_hems_saving": { "name": "Cumulative savings from Open HEMS" },
       "lifetime_shift_saving": { "name": "Cumulative load shifting savings" },
       "lifetime_total_saving": { "name": "Cumulative total savings" },
       "service_max_current": {

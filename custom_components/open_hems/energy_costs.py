@@ -1,4 +1,4 @@
-"""Record metered energy costs and compare actual and usual load start times."""
+"""Compare metered net costs with grid-only and self-consumption scenarios."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from typing import Any, NamedTuple
 import voluptuous as vol
 from homeassistant.helpers.storage import Store
 
+from .battery_comparison import PlantComparison, validate_checkpoint
 from .const import DOMAIN
 from .readings import ENERGY_TO_KWH, number
 
@@ -27,6 +28,7 @@ LIFETIME_COST_KEYS = (
     "cost",
     "pv_saving",
     "shift_saving",
+    "hems_saving",
     "total_saving",
     "comparable_saving",
 )
@@ -67,6 +69,9 @@ def _merge_starts(target: dict[str, str], history: dict, key: str, row: dict) ->
     if not _measured(row):
         return
     stamps = history.get("starts", {}).get(key, {})
+    if "comparison" in stamps:
+        at = stamps["comparison"]
+        target["comparison"] = min(target.get("comparison", at), at)
     # Older daily totals have a date but no clock time. Archived totals may
     # only identify a month, except for the first recorded measurement day.
     first = history.get("first_archived_day") or ""
@@ -104,6 +109,10 @@ _DAY_ROW = vol.Schema(
                 "shift",
                 "pv_shift",
                 "reference_shift",
+                "model_net",
+                "virtual_cost",
+                "stock",
+                "model_shift",
             )
         },
         **{
@@ -120,6 +129,7 @@ _DAY_ROW = vol.Schema(
                 "feed_priced",
                 "priced",
                 "reference_seconds",
+                "model_seconds",
                 "estimated_seconds",
                 "estimated_grid_seconds",
                 "estimated_tariff_seconds",
@@ -139,6 +149,7 @@ _EVENT = {
 _HISTORY = vol.Schema(
     {
         vol.Required("version"): 1,
+        vol.Optional("comparison"): validate_checkpoint,
         vol.Required("days"): vol.All(
             vol.Length(max=_DAY_RETENTION + 2), {vol.All(str, _day_key): _DAY_ROW}
         ),
@@ -153,6 +164,7 @@ _HISTORY = vol.Schema(
             vol.Length(max=_DAY_RETENTION + 2 + _MAX_ARCHIVED_MONTHS),
             {
                 str: {
+                    vol.Optional("comparison"): vol.All(str, _start_value),
                     vol.Optional("measurement"): vol.All(str, _start_value),
                     vol.Optional("savings"): vol.All(str, _start_value),
                 }
@@ -194,6 +206,7 @@ def _normalize_history(history: dict) -> dict:
         if (
             not _measured(row)
             or any(not value.startswith(key) for value in starts.values())
+            or ("comparison" in starts and not row.get("model_seconds"))
             or (savings and not _compared(row))
             or (len(savings) >= 10 and savings[:10] < measurement[:10])
         ):
@@ -208,7 +221,16 @@ def _normalize_history(history: dict) -> dict:
     first_day = history.get("first_archived_day")
     if len(months) > _MAX_ARCHIVED_MONTHS or first != (first_day and first_day[:7]):
         raise vol.Invalid("Ungültiger Monatsindex in der Kostenhistorie")
-    for key in ("sampled", "priced", "reference_seconds"):
+    for row in (*history["days"].values(), *months.values(), history["archived"]):
+        if row.get("model_seconds", 0) > row.get("reference_seconds", 0) + 0.01 or (
+            not row.get("model_seconds")
+            and any(
+                row.get(k)
+                for k in ("virtual_cost", "model_net", "stock", "model_shift")
+            )
+        ):
+            raise vol.Invalid("Ungültiger Batteriezeitraum in der Kostenhistorie")
+    for key in ("sampled", "priced", "reference_seconds", "model_seconds"):
         indexed = sum(row.get(key, 0) for row in months.values())
         total = history["archived"].get(key, 0)
         if indexed > total and not isclose(indexed, total):
@@ -246,6 +268,20 @@ class Samples:
     def discard_through(self, stamp: float) -> None:
         while len(self.points) > 1 and self.points[1][0] <= stamp:
             self.points.pop(0)
+
+    def level(self, stamp: float) -> float | None:
+        """Interpolate the measured SOC over the same time base as the meters."""
+        if len(self.points) < 2:
+            return None
+        (start, before), (end, after) = self.points[:2]
+        if (
+            before is None
+            or after is None
+            or not start <= stamp <= end
+            or end - start > _SAMPLE_GAP
+        ):
+            return None
+        return before + (after - before) * (stamp - start) / (end - start)
 
     def energy(
         self, left: float, right: float, *, power: bool
@@ -319,6 +355,19 @@ def _amounts(totals: defaultdict[str, float]) -> dict[str, float | None]:
     )
     cost = totals["import_cost"] - totals["feed_credit"] if known else None
     shift = totals["shift"] if totals["comparisons"] else None
+    # Combined comparison B-C already includes load shifts replayed through
+    # the model. Only add independent load comparisons outside that window.
+    hems = shift
+    if totals["model_seconds"]:
+        hems = (
+            totals["virtual_cost"]
+            - totals["model_net"]
+            + totals["stock"]
+            + totals["shift"]
+            - totals["model_shift"]
+        )
+    if hems is not None and abs(hems) < 1e-10:
+        hems = 0.0
     reference_seconds = totals["reference_seconds"]
     pv = (
         totals["reference"] - totals["reference_net"] + totals["pv_shift"]
@@ -336,6 +385,7 @@ def _amounts(totals: defaultdict[str, float]) -> dict[str, float | None]:
         "cost": cost,
         "pv_saving": pv,
         "shift_saving": shift,
+        "hems_saving": hems,
         "total_saving": pv + (shift or 0) if pv is not None and complete else None,
         "comparable_saving": pv
         + (totals["shift"] if complete else totals["reference_shift"])
@@ -370,6 +420,7 @@ class EnergyCosts:
         self.hass = hass
         self.load = load
         self.config = load.workspace.get("energy_costs", {})
+        self.comparison = PlantComparison(self)
         self.from_power = costs_grid_source(self.config) == "power"
         self.loads = [
             device
@@ -386,6 +437,7 @@ class EnergyCosts:
         }
         self.previous = None
         self._series: dict[str, Samples] = {}
+        self._efficiencies: dict[float, tuple[float, float]] = {}
         self._cursor: float | None = None
         self._island = False
         self._house_meter = self.config.get("house_energy")
@@ -405,6 +457,7 @@ class EnergyCosts:
     async def async_setup(self):
         if saved := await self.store.async_load():
             self.data.update(saved)
+            self.comparison.check_basis()
 
     async def async_close(self):
         if self.dirty:
@@ -415,6 +468,11 @@ class EnergyCosts:
         return COST_HISTORY_SCHEMA(
             {
                 "version": 1,
+                **(
+                    {"comparison": self.data["comparison"]}
+                    if "comparison" in self.data
+                    else {}
+                ),
                 "days": self.data["days"],
                 "archived": self.data["archived"],
                 "archived_months": self.data.get("archived_months", {}),
@@ -428,6 +486,9 @@ class EnergyCosts:
         """Replace the accounting after the restored store has been verified."""
         replacement = {
             **{key: history[key] for key in ("days", "archived", "events")},
+            **(
+                {"comparison": history["comparison"]} if "comparison" in history else {}
+            ),
             "archived_months": history.get("archived_months", {}),
             "first_archived_day": history.get("first_archived_day"),
             "starts": history.get("starts", {}),
@@ -442,6 +503,7 @@ class EnergyCosts:
                 return False
             self.data = replacement
             self.pause()
+            self.comparison.status = "waiting"
             self.dirty = False
             return True
         finally:
@@ -518,6 +580,16 @@ class EnergyCosts:
                     "reference": totals["reference"] if comparable else None,
                     "reference_net": totals["reference_net"] if comparable else None,
                     "pv_shift": totals["pv_shift"] if comparable else None,
+                    "load_correction": totals["pv_shift"] + totals["reference_shift"],
+                    "virtual_cost": totals["virtual_cost"]
+                    if totals["model_seconds"]
+                    else None,
+                    "model_net": totals["model_net"],
+                    "stock": totals["stock"],
+                    "outside_shift": totals["shift"] - totals["model_shift"],
+                    "model_coverage": 100 * totals["model_seconds"] / totals["priced"]
+                    if totals["priced"]
+                    else None,
                     "coverage": min(100, 100 * totals["priced"] / elapsed)
                     if elapsed > 0
                     else 0,
@@ -568,6 +640,7 @@ class EnergyCosts:
         """Never integrate a counter or compare a run across a supply change."""
         self.previous = self._cursor = None
         self._series.clear()
+        self._efficiencies.clear()
         self.runs.clear()
         self.island_status = None
 
@@ -580,6 +653,10 @@ class EnergyCosts:
         grid_power: float | None = None,
         island: bool = False,
         house_reported: datetime | None = None,
+        pv_power: float | None = None,
+        soc: float | None = None,
+        battery_efficiency: float = 1,
+        inverter_efficiency: float = 1,
     ) -> None:
         if not self.enabled or self._restoring:
             return
@@ -610,12 +687,25 @@ class EnergyCosts:
         if previous is None or not 0 < stamp - previous.stamp <= _SAMPLE_GAP:
             self.runs.clear()
             self._series.clear()
+            self._efficiencies.clear()
             self._cursor = None
             self._start = stamp
+            checkpoint = self.data.get("comparison")
+            if checkpoint and not 0 <= stamp - checkpoint["end"] <= _SAMPLE_GAP:
+                self.comparison.interrupt("waiting")
             self.island_status = "waiting" if island else None
         elif not island and self.loads:
             self._track_runs(previous, loads, stamp)
         points = {}
+        if self.comparison.enabled and not island:
+            points["pv"] = (stamp, pv_power)
+            points["soc"] = (stamp, soc)
+            self._efficiencies[stamp] = (battery_efficiency, inverter_efficiency)
+        else:
+            self._series.pop("pv", None)
+            self._series.pop("soc", None)
+            self._efficiencies.clear()
+            self.comparison.interrupt("island" if island else "off")
         if not island:
             if self.from_power:
                 points["grid"] = (stamp, grid_power)
@@ -649,6 +739,13 @@ class EnergyCosts:
         end = min(series.points[-1][0] for series in self._series.values())
         if self._cursor is not None and end > self._cursor:
             self._account(self._cursor, end)
+            # Counters may arrive later than PV and SOC. Keep only the
+            # measurements still needed for the next common interval.
+            for series in self._series.values():
+                series.discard_through(end)
+            self._efficiencies = {
+                at: factors for at, factors in self._efficiencies.items() if at > end
+            }
             if not island:
                 self._book_pending(end)
         self._cursor = end
@@ -752,6 +849,7 @@ class EnergyCosts:
         self, stamp, duration, imported, exported, house, buy, sell, estimated_tariff
     ):
         if imported is None or exported is None:
+            self.comparison.interrupt("missing")
             return
         day = self._day(stamp)
         if not _measured(day):
@@ -781,6 +879,36 @@ class EnergyCosts:
             self._increase(day, "feed_credit", exported * sell)
             self._increase(day, "feed_priced", duration)
             self._increase(day, "valued_export", exported)
+        if self.comparison.enabled and not self._island:
+            if not buy_valid or not sell_valid:
+                self.comparison.interrupt("tariff")
+            elif (
+                house is None
+                or house < 0
+                or "pv" not in self._series
+                or len(self._series["soc"].points) < 2
+            ):
+                self.comparison.interrupt("missing")
+            else:
+                end = stamp + duration
+                solar, _ = self._series["pv"].energy(stamp, end, power=True)
+                levels = self._series["soc"]
+                levels.discard_through(stamp)
+                if len(levels.points) < 2:
+                    self.comparison.interrupt("missing")
+                else:
+                    self.comparison.record(
+                        stamp,
+                        end,
+                        house,
+                        solar,
+                        levels.level(stamp),
+                        levels.level(end),
+                        imported * buy - exported * sell,
+                        buy,
+                        sell,
+                        *self._efficiencies[levels.points[1][0]],
+                    )
         if (imported and not buy_valid) or (exported and not sell_valid):
             return
         self._increase(day, "priced", duration)
@@ -917,6 +1045,14 @@ class EnergyCosts:
         ):
             self._increase(self._day(run["start"]), "missing_comparisons", 1)
             return
+        modeled = any(
+            str(slot) in self.data.get("simulation", {})
+            for slot in changes
+            if changes[slot]
+        )
+        if modeled and not self.comparison.replay(changes):
+            self._increase(self._day(run["start"]), "missing_comparisons", 1)
+            return
         saved = 0
         for slot, delta in changes.items():
             if not delta:
@@ -934,6 +1070,8 @@ class EnergyCosts:
                 slot * _MINUTE, "savings", already_counted=_compared(day)
             )
             self._increase(day, "shift", change_cost)
+            if modeled:
+                self._increase(day, "model_shift", change_cost)
             if reference_seconds >= _MINUTE - 0.01:
                 self._increase(day, "pv_shift", delta * buy - change_cost)
                 self._increase(day, "reference_shift", change_cost)
@@ -962,6 +1100,12 @@ class EnergyCosts:
             for key, row in self.data["flows"].items()
             if int(key) * _MINUTE >= stamp - _FLOW_RETENTION
         }
+        if "simulation" in self.data:
+            self.data["simulation"] = {
+                k: v
+                for k, v in self.data["simulation"].items()
+                if k in self.data["flows"]
+            }
         self.data["events"] = [
             event
             for event in self.data["events"]
@@ -1008,6 +1152,9 @@ class EnergyCosts:
                 "missing_sell": totals["tracked_export"] - totals["valued_export"]
                 > 1e-9,
                 "missing_comparisons": int(totals["missing_comparisons"]),
+                "model_coverage": 100 * totals["model_seconds"] / priced
+                if priced
+                else None,
                 "estimated_house": totals["estimated_seconds"] > 0,
                 "estimated_grid": totals["estimated_grid_seconds"] > 0,
                 "estimated_tariff": totals["estimated_tariff_seconds"] > 0,
@@ -1028,4 +1175,13 @@ class EnergyCosts:
         for month, row in self.data.get("archived_months", {}).items():
             if month <= today.isoformat()[:7]:
                 _merge_starts(overall, self.data, month, row)
-        return {"periods": periods, "starts": overall}
+        state = self.data.get("comparison")
+        return {
+            "periods": periods,
+            "starts": overall,
+            "comparison_status": self.comparison.status
+            if self.comparison.enabled
+            else "off",
+            "virtual_soc": 100 * state["energy"] / state["capacity"] if state else None,
+            "storage_value": state["price"] if state else None,
+        }

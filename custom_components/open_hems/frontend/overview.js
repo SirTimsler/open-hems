@@ -28,9 +28,8 @@ const de = {
     phaseReserve: "Zeigt für jede Phase den noch freien Anteil des Nennstroms der Hauptsicherung. Ein negativer Wert bedeutet, dass der gemessene Strom darüber liegt.",
     energyCosts: "Vergleicht Stromkosten und geschätzte Einsparungen für den gewählten Zeitraum. Die Abdeckung zeigt, für welchen Anteil Messwerte und Preise vorliegen.",
     costNet: "Kosten für den Netzbezug abzüglich der Vergütung für eingespeisten Strom im gewählten Zeitraum.",
-    costPv: "Geschätzte Ersparnis durch PV und Batterie. Als Vergleich dient derselbe Verbrauch, wenn die Energie vollständig aus dem Netz käme. Im Inselbetrieb zählt der gesamte versorgte Hausverbrauch zum jeweiligen Bezugspreis.",
-    costShift: "Geschätzte Ersparnis durch verschobene Laststarts. Open HEMS vergleicht die Kosten zur tatsächlichen Startzeit mit der üblichen Startzeit.",
-    costTotal: "Summe der geschätzten Beiträge von PV, Batterie und Lastverschiebung. Der Wert erscheint, wenn für die bepreisten Messintervalle genügend Vergleichsdaten vorliegen.",
+    costShift: "Geschätzte Differenz zur Anlage mit Eigenverbrauchsautomatik und üblichen Laststarts. Ein höherer verbleibender Ladestand hat einen Wert. Negative Beträge bedeuten Mehrkosten. Ohne Batterievergleich zählen nur vergleichbare Laststarts.",
+    costTotal: "Kosten für reinen Netzbezug zu üblichen Verbrauchszeiten abzüglich der tatsächlichen Netzkosten. Der Open-HEMS-Anteil ist bereits enthalten.",
     mains: "Zeigt die zugeordneten Strom-, Spannungs- und Frequenzmesswerte sowie die Ausgänge, die bei einem Lastabwurf geschaltet werden können.",
     pv: "Zeigt PV-Messpunkte mit auffälligen, fehlenden oder veralteten Werten.",
     battery_cycle: "Zeigt die Batteriemesswerte, den Zustand des Ladezyklus und die Rückmeldung zu gesendeten Befehlen.",
@@ -80,14 +79,15 @@ const de = {
   energyCosts: "Energiekosten & Ersparnis", costToday: "Heute", costMonth: "Monat", costYear: "Jahr",
   costNet: "Effektive Stromkosten", costImport: "Netzbezug", costExport: "Einspeisung", costFeed: "Vergütung",
   monthlySavings: "Monatsauswertung",
-  costPv: "PV & Batterie · geschätzt", costShift: "Open HEMS · geschätzt", costTotal: "Ersparnis gesamt · geschätzt",
-  costCoverage: "Mit Messwerten und Preisen erfasst", costReferenceCoverage: "Abdeckung des PV-Vergleichs",
+  costShift: "Davon durch Open HEMS", costTotal: "Ersparnis gesamt",
+  costModel: "Batterievergleich", costEstimate: "Ersparnisse geschätzt",
+  costStatus: {capacity:"Kapazität unter Batterie ergänzen", missing:"PV, SOC oder Verbrauch fehlt", waiting:"Messintervall ausstehend", tariff:"Tarif fehlt", island:"Vergleich pausiert", off:"Nur Laststarts"},
+  costCoverage: "Mit Messwerten und Preisen erfasst", costReferenceCoverage: "Abdeckung des Hausverbrauchsvergleichs",
   costEstimatedHouse: "Hausverbrauch aus Leistung geschätzt",
   costEstimatedGrid: "Bezug und Einspeisung aus Netzleistung geschätzt",
   costWaiting: "Wartet auf Messwerte und gültige Preise.",
   costEstimatedTariff: "Zählerdifferenzen über Tarifwechsel wurden zeitanteilig aufgeteilt.",
-  costComparisons: "Verglichene Laststarts", costNoComparisons: "Noch kein auswertbarer Lastvergleich in diesem Zeitraum.",
-  costMissing: "Vergleiche mit fehlenden Daten", costActualStart: "Tatsächlicher Start", costUsualStart: "Üblicher Start",
+  costMissing: "Lastvergleiche mit fehlenden Daten",
   cost_meters: "Energiezähler für Kosten", cost_import_energy: "Bezugszähler", cost_export_energy: "Einspeisezähler",
   cost_house_energy: "Hausverbrauchszähler", cost_load_energy: "Energiezähler der Last",
   pv: "PV-Messpunkte", pvSystem: "PV-Anlage", battery: "Batterie", livePower: "Leistung jetzt",
@@ -246,9 +246,8 @@ const en = {
     phaseReserve: "Shows how much of the main fuse rating is still available on each phase. A negative value means the measured current exceeds the rating.",
     energyCosts: "Compares energy costs and estimated savings for the selected period. Coverage shows how much of the period has readings and prices.",
     costNet: "Cost of grid imports minus the credit for exported electricity during the selected period.",
-    costPv: "Estimated savings from solar and battery use, compared with supplying the same consumption entirely from the grid. During island operation, all supplied household energy is valued at the applicable import price.",
-    costShift: "Estimated savings from shifting load starts. Open HEMS compares costs at the actual and usual start times.",
-    costTotal: "Combined estimated savings from solar, the battery and shifting loads. A total is shown when there is enough reference data for the priced intervals.",
+    costShift: "Estimated difference versus automatic self-consumption and usual load starts, including the value of remaining charge. Negative amounts indicate higher costs. Without a battery comparison, only comparable load shifts count.",
+    costTotal: "Grid-only costs at usual load times less actual net costs. This already includes the contribution from Open HEMS.",
     mains: "Shows assigned current, voltage and frequency measurements and the outputs that can be switched for load shedding.",
     pv: "Shows PV measurement points with invalid, missing or stale readings.",
     battery_cycle: "Shows the battery measurements, charge cycle status and feedback on sent commands.",
@@ -298,14 +297,15 @@ const en = {
   energyCosts: "Energy costs & savings", costToday: "Today", costMonth: "Month", costYear: "Year",
   costNet: "Actual energy cost", costImport: "Grid import", costExport: "Export", costFeed: "Credit",
   monthlySavings: "Monthly breakdown",
-  costPv: "PV & battery · estimate", costShift: "Open HEMS · estimate", costTotal: "Total savings · estimate",
-  costCoverage: "Covered by meters and prices", costReferenceCoverage: "PV comparison coverage",
+  costShift: "Of which from Open HEMS", costTotal: "Total savings",
+  costModel: "Battery comparison", costEstimate: "Estimated savings",
+  costStatus: {capacity:"Set capacity under Battery", missing:"Missing PV, SOC or consumption", waiting:"Waiting for readings", tariff:"Missing rate", island:"Comparison paused", off:"Load starts only"},
+  costCoverage: "Covered by meters and prices", costReferenceCoverage: "Household comparison coverage",
   costEstimatedHouse: "Household energy estimated from power",
   costEstimatedGrid: "Import and export estimated from grid power",
   costWaiting: "Waiting for readings and valid prices.",
   costEstimatedTariff: "Meter deltas spanning a tariff change were allocated by elapsed time.",
-  costComparisons: "Load start comparisons", costNoComparisons: "No comparable load starts for this period yet.",
-  costMissing: "Comparisons with missing data", costActualStart: "Actual start", costUsualStart: "Usual start",
+  costMissing: "Load comparisons with missing data",
   cost_meters: "Energy cost meters", cost_import_energy: "Import meter", cost_export_energy: "Export meter",
   cost_house_energy: "Household energy meter", cost_load_energy: "Load energy meter",
   pv: "PV measurements", pvSystem: "PV system", battery: "Battery", livePower: "Power now",
@@ -777,10 +777,6 @@ template.innerHTML = `
     .savings-period { display:flex; flex-wrap:wrap; gap:3px 16px; font-size:13px; margin-bottom:9px; }
     .savings-period:empty { display:none; }
     .savings-period > span { color:var(--hems-muted); }
-    .cost-events { margin-top:9px; }
-    .cost-events ul { list-style:none; padding:0; margin:6px 0 0; }
-    .cost-events li { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:4px 12px; padding:6px 0; border-top:1px solid var(--hems-line); }
-    .cost-events li small { display:block; overflow-wrap:anywhere; }
     .metric > strong {
       display: block;
       margin-top: 3px;
@@ -1126,8 +1122,10 @@ class OpenHemsOverview extends HTMLElement {
     return this.withInfo(node, entry, key, this.strings[key], content);
   }
 
-  savingsMetric(entry, key, value, metric) {
+  savingsMetric(entry, key, amount, metric, money) {
+    const value = money(amount);
     const card = this.metric(entry, key, value);
+    if (Math.abs(amount) >= 0.005) card.querySelector("strong").classList.add(amount < 0 ? "warning" : "positive");
     const button = element("button", this.strings.monthlySavings + " ›", "open-savings");
     button.type = "button";
     button.dataset.focusKey = JSON.stringify([entry, "savings", key]);
@@ -1429,9 +1427,8 @@ class OpenHemsOverview extends HTMLElement {
     const metrics = element("div", null, "metrics");
     metrics.append(
       this.metric(entry, "costNet", money(period.cost)),
-      this.savingsMetric(entry, "costPv", money(period.pv_saving), "pv_saving"),
-      this.savingsMetric(entry, "costShift", money(period.shift_saving), "shift_saving"),
-      this.savingsMetric(entry, "costTotal", money(period.total_saving), "total_saving"),
+      this.savingsMetric(entry, "costTotal", period.total_saving, "total_saving", money),
+      this.savingsMetric(entry, "costShift", period.hems_saving, "hems_saving", money),
     );
     card.append(metrics);
     if (period.imported != null) {
@@ -1455,31 +1452,13 @@ class OpenHemsOverview extends HTMLElement {
     if (period.estimated_grid) notes.push(t.costEstimatedGrid);
     if (period.estimated_house) notes.push(t.costEstimatedHouse);
     if (period.estimated_tariff) notes.push(t.costEstimatedTariff);
-    card.append(element("small", notes.join(" · "), "cost-metadata"));
-    const events = element("details", null, "cost-events");
-    events.dataset.groupKey = JSON.stringify([entry, "cost-events"]);
-    events.open = this.groupChoices.get(events.dataset.groupKey) ?? false;
-    const eventsHeading = element("summary", t.costComparisons);
-    eventsHeading.dataset.focusKey = events.dataset.groupKey;
-    events.append(eventsHeading);
-    if (period.missing_comparisons) events.append(element("small", t.costMissing + " · " + period.missing_comparisons));
-    if (!period.events.length) events.append(element("p", t.costNoComparisons));
-    else {
-      const list = element("ul");
-      for (const event of period.events) {
-        const item = element("li");
-        const description = element("div");
-        description.append(element("strong", event.name), element("small", [
-          t.costActualStart + " " + this.time(new Date(event.actual * 1000), true),
-          t.costUsualStart + " " + this.time(new Date(event.reference * 1000), true),
-          energy(event.energy),
-        ].join(" · ")));
-        item.append(description, element("strong", money(event.saved)));
-        list.append(item);
-      }
-      events.append(list);
+    notes.push(t.costEstimate);
+    if (period.model_coverage > 0) notes.push(t.costModel + " " + this.percent(period.model_coverage));
+    if (data.comparison_status !== "active" && t.costStatus[data.comparison_status]) {
+      notes.push(t.costModel + " · " + t.costStatus[data.comparison_status]);
     }
-    card.append(events);
+    if (period.missing_comparisons) notes.push(t.costMissing + " " + period.missing_comparisons);
+    card.append(element("small", notes.join(" · "), "cost-metadata"));
     return this.withInfo(card, entry, "energyCosts");
   }
 

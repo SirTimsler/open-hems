@@ -30,7 +30,7 @@ Open HEMS fordert das Ausschalten aller aktiv verwalteten Lasten, der gesteuerte
 
 ## Ersparnis im Inselbetrieb
 
-Bei aktivierter Kostenerfassung zählt der gesamte versorgte Hausverbrauch einschliesslich Leistungsspitzen zur Ersparnis durch **PV & Batterie**. Open HEMS bewertet ihn mit dem Bezugspreis, der zur jeweiligen Zeit im Netzbetrieb gegolten hätte. Die Tarifregeln bleiben ausgesetzt. Netzbezug, Einspeisung und reale Netzkosten betragen für diese Zeit null.
+Bei aktivierter Kostenerfassung zählt der gesamte versorgte Hausverbrauch einschliesslich Leistungsspitzen zur **Ersparnis gesamt**. Die Vergleichsbatterie pausiert. Dem Anteil **Davon durch Open HEMS** wird für die Inselzeit kein zusätzlicher Vorteil zugerechnet. Open HEMS bewertet ihn mit dem Bezugspreis, der zur jeweiligen Zeit im Netzbetrieb gegolten hätte. Die Tarifregeln bleiben ausgesetzt. Netzbezug, Einspeisung und reale Netzkosten betragen für diese Zeit null.
 
 Die Berechnung beginnt mit aktuellen Messwerten im bestätigten Inselbetrieb. Vorrang hat die unter **Ersatzmessungen** gewählte Hausleistung. Fehlt sie, kann der unter **Energiekosten** zugeordnete Hausenergiezähler einspringen, sofern er die versorgten Verbraucher weiterhin erfasst. Die [Kostenberechnung](ENERGIEKOSTEN.md#ersparnis-im-inselbetrieb) lässt Zeiten mit unklarer Versorgung, fehlenden Messwerten oder fehlendem Bezugspreis offen.
 

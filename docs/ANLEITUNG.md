@@ -54,7 +54,7 @@ Unter **Open HEMS → Konfigurieren** kannst du die Hauptsicherung und die Phase
 
 ## Energiekosten und Ersparnis
 
-Unter **Open HEMS → Konfiguration → Energiekosten** ordnest du Netzbezugs- und Einspeisezähler zu. Die neue Kachel in der Systemübersicht zeigt Kosten und geschätzte Ersparnis. Die [Anleitung zur Kostenauswertung](ENERGIEKOSTEN.md) beschreibt Tarife, Vergleichszeiten und Messlücken.
+Unter **Open HEMS → Konfiguration → Energiekosten** wählst du die Netzleistung oder Zähler für Bezug und Einspeisung. Die Übersicht zeigt neben den Kosten die gesamte Ersparnis und den darin enthaltenen Anteil durch Open HEMS. Die [Anleitung zur Kostenauswertung](ENERGIEKOSTEN.md) beschreibt Tarife, Vergleichszeiten und Messlücken.
 
 ## Wirkungsgrad und Heizverhalten
 

@@ -480,6 +480,11 @@ _ENERGY_COSTS = vol.Schema(
     {
         vol.Optional("enabled", default=False): bool,
         vol.Optional("grid_source"): vol.In(("power", "counters")),
+        vol.Optional("comparison_mode"): vol.In(("auto", "on", "off")),
+        vol.Optional("comparison_min_soc"): bounded(0, 99.9),
+        vol.Optional("comparison_charge_w"): bounded(0, 1000000),
+        vol.Optional("comparison_discharge_w"): bounded(0, 1000000),
+        vol.Optional("comparison_value"): bounded(-10, 100),
         vol.Optional("import_energy"): _SENSOR,
         vol.Optional("export_energy"): _SENSOR,
         vol.Optional("house_energy"): _SENSOR,
