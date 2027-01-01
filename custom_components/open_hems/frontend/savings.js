@@ -1,4 +1,8 @@
 // Only the presentation is computed here. All amounts use the cost ledger in Home Assistant.
+const analysisAsset = new URL("cost-diagnostics.js", import.meta.url);
+analysisAsset.search = new URL(import.meta.url).search;
+const {diagnostics} = await import(analysisAsset.href);
+
 const de = {
   title: "Geschätzte Ersparnis in CHF", close: "Schliessen", start: "Messbeginn", asOf: "Stand",
   unknownStart: "Messbeginn unbekannt", available: "Monatsdaten ab",
@@ -141,6 +145,15 @@ const styles = `
   .savings-math .savings-net { text-align: end; margin-block: 0 6px; color: var(--hems-muted); }
   .savings-line.sum { font-weight: 650; padding-top: 4px; border-top: 1px solid var(--hems-line); }
   .savings-math small { margin-top: 7px; color: var(--hems-ink); }
+  .cost-analysis { margin-top: 12px; }
+  .cost-analysis summary { padding: 12px 0; cursor: pointer; }
+  .cost-analysis select { width: 100%; max-width: 100%; margin: 10px 0 6px; }
+  .cost-analysis .savings-retry { color: var(--accent); margin-bottom: 8px; }
+  .cost-window { padding-bottom: 8px; }
+  .cost-window summary { display: grid; grid-template-columns: 1fr auto; gap: 4px; }
+  .cost-window summary small { grid-column: 1 / -1; margin: 0; }
+  .cost-fact { display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 6px 0; }
+  .cost-fact b { margin-left: auto; text-align: right; font-weight: 550; }
   .savings-footnote { margin-top: 12px; }
   @media (max-width: 590px) {
     .savings-head h2 { font-size: 18px; }
@@ -190,7 +203,7 @@ export function savingsPeriod(starts, language, el, overall) {
   return line;
 }
 
-export function savingsDialog(hass, entry, language, initialMetric, el) {
+export function savingsDialog(hass, entry, language, initialMetric, el, labels = {}) {
   const t = language.startsWith("de") ? de : en;
   const shortMonth = new Intl.DateTimeFormat(language, {month: "short", timeZone: "UTC"});
   const fullMonth = new Intl.DateTimeFormat(language, {month: "long", year: "numeric", timeZone: "UTC"});
@@ -263,6 +276,7 @@ export function savingsDialog(hass, entry, language, initialMetric, el) {
     if (row.estimated_house) box.append(el("small", t.estimated));
     if (row.reference != null) box.append(el("small", t.basis));
     if (row.hems_saving != null) box.append(el("small", t.shiftInfo));
+    box.append(diagnostics(row.recent, hass, entry, language, el, labels, t));
     return box;
   }
 

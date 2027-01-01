@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
+from zoneinfo import ZoneInfo
 
 from homeassistant.util import dt as dt_util
 
@@ -153,6 +154,7 @@ class EconomicComparison(TestCase):
 
     def test_delayed_load_start_replays_battery_without_double_credit(self):
         self.start = self.start.replace(hour=0)
+        self.load.workspace["rules"] = [{"id": "charge", "priority": 17}]
         # A shift alone would save 10 Rp. The virtual battery already covers
         # the earlier start, so both systems ultimately buy the same kWh.
         self.load.managed.active = [
@@ -191,6 +193,145 @@ class EconomicComparison(TestCase):
         self.assertAlmostEqual(row["total_saving"], 0.30)
         self.assertAlmostEqual(row["virtual_cost"], 0.20)
         self.assertAlmostEqual(self.costs.data["comparison"]["energy"], 1)
+
+        intervals = self.costs.diagnostics.details("2027-01-01", self.now, UTC)
+        self.assertAlmostEqual(sum(item["saving"] for item in intervals), 0)
+        self.assertAlmostEqual(sum(item["load_delta"] for item in intervals), 0)
+        self.assertAlmostEqual(
+            sum(item.get("outside_shift", 0) for item in intervals), 0
+        )
+        self.assertEqual(len(intervals), 8)
+        self.assertNotIn("switch.ev", json.dumps(intervals))
+        self.assertEqual(intervals[0]["load_priorities"], [17])
+
+    def test_quarters_sum_to_ledger_and_expire_separately(self):
+        self.load.log = SimpleNamespace(cost_decision={}, add=Mock())
+        self.tariffs(0.3, 0.2)
+        self.discharge_later()
+        diag = self.costs.diagnostics
+        days = diag.days(self.now, UTC)
+        self.assertEqual(days["2027-01-02"]["negative"], 4)
+        self.assertAlmostEqual(sum(d["saving"] for d in days.values()), -0.10)
+        rows = diag.details("2027-01-02", self.now, UTC)
+        self.assertEqual(rows[0]["driver"], "stock")
+        for row in rows:
+            self.assertAlmostEqual(row["saving"], -0.025)
+            self.assertAlmostEqual(row["virtual_cost"], 0.05)
+            self.assertAlmostEqual(row["actual"], 0)
+            self.assertAlmostEqual(row["import_delta"], 0.05)
+            self.assertAlmostEqual(row["stock"], -0.075)
+        calls = self.load.log.add.call_args_list
+        self.assertEqual(len(calls), 8)
+        self.assertEqual(calls[-1].args[1], "cost_interval")
+        self.assertAlmostEqual(calls[-1].kwargs["saving"], -0.025)
+        self.assertNotIn("cost_intervals", self.costs.export_history())
+        restored = EnergyCosts(self.hass, self.entry, self.load)
+        restored.data.update(json.loads(json.dumps(self.costs.data)))
+        self.assertEqual(restored.diagnostics.days(self.now, UTC), days)
+        later = self.now + timedelta(days=15)
+        self.assertEqual(diag.details("2027-01-02", later, UTC), [])
+        diag.flush(later.timestamp())
+        self.assertFalse(diag.rows)
+        self.assertAlmostEqual(
+            self.costs.lifetime_values()["lifetime_hems_saving"], -0.1
+        )
+
+    def test_only_contemporaneous_forecast_and_decision_count(self):
+        initial = {
+            "requested": "hold",
+            "reported": "automatic",
+            "command": "battery_unconfirmed",
+        }
+        self.load.log = SimpleNamespace(cost_decision=initial, add=Mock())
+        self.tick(0, pv=1000, forecast_w=1500)
+        self.load.log.cost_decision = {"requested": "automatic"}
+        self.tick(1, pv=1000, forecast_w=None)
+        self.tick(2, pv=1000, forecast_w=4500)
+        (row,) = self.costs.diagnostics.details("2027-01-01", self.now, UTC)
+        self.assertEqual(row["decision"], initial)
+        self.assertTrue(row["decision_changed"])
+        self.assertTrue(row["unconfirmed"])
+        self.assertEqual(row["seconds"], 120)
+        self.assertEqual(row["forecast_seconds"], 60)
+        self.assertAlmostEqual(row["pv_delta"], -0.5 / 60)
+        self.assertAlmostEqual(row["matched_pv"], 1 / 60)
+        self.assertAlmostEqual(row["pv"], 2 / 60)
+        self.assertAlmostEqual(
+            row["saving"], self.costs.lifetime_values()["lifetime_hems_saving"]
+        )
+
+    def test_next_day_forecast_requires_full_day_even_at_dst(self):
+        zone = ZoneInfo("Europe/Zurich")
+        now = datetime(2027, 3, 29, 1, tzinfo=UTC)
+        start = datetime(2027, 3, 28, tzinfo=zone).timestamp()
+        self.start = datetime.fromtimestamp(start - 60, UTC)
+        self.tariffs(0.2, 0.3)
+        self.tick(0, forecast_tomorrow=12, forecast_day=datetime(2027, 3, 28).date())
+        self.tick(1)
+        diag = self.costs.diagnostics
+        self.assertNotIn("target_delta", diag.details("2027-03-27", now, zone)[0])
+        for i in range(23 * 4):
+            at = start + i * 900
+            diag.rows[str(int(at))] = {
+                "start": at,
+                "end": at + 900,
+                "seconds": 900,
+                "pv": 0.1,
+            }
+        (row,) = diag.details("2027-03-27", now, zone)
+        self.assertAlmostEqual(row["target_delta"], -2.8)
+        self.assertAlmostEqual(row["target_pv"], 9.2)
+        diag.rows[str(int(start))]["seconds"] -= 60
+        self.assertNotIn("target_delta", diag.details("2027-03-27", now, zone)[0])
+
+    def test_only_load_shift_and_no_credit_when_data_missing(self):
+        self.load.battery_cycle.active = False
+        self.tick(0)
+        self.tick(1, buy=1, house=1)
+        self.tick(2, buy=1, house=1)
+        self.assertFalse(self.costs.diagnostics.days(self.now, UTC))
+        at = self.start.timestamp()
+        self.costs.data["flows"][str(int(at // 60) + 1)][2] = 0.10 * 60
+        self.costs._compare(
+            {
+                "name": "Private",
+                "profile": {str(int(at // 60)): 1},
+                "start": at,
+                "offset": 1,
+                "reference": at + 60,
+            }
+        )
+        rows = self.costs.diagnostics.details("2027-01-01", self.now, UTC)
+        self.assertEqual(rows[0]["driver"], "outside_shift")
+        self.assertAlmostEqual(rows[0]["saving"], -0.10)
+        self.assertNotIn("Private", json.dumps(rows))
+        self.assertNotIn("decision", rows[0])
+
+    def test_minute_merge_and_export_driver(self):
+        self.load.managed.active = [
+            {
+                "id": "ev",
+                "switch": "switch.ev",
+                "cost_energy": "sensor.ev",
+                "cost_reference_time": "00:00",
+            }
+        ]
+        self.costs = EnergyCosts(self.hass, self.entry, self.load)
+        self.tick(0, pv=600)
+        self.tick(0.5, pv=600)
+        self.tick(1, pv=600)
+        self.assertAlmostEqual(
+            self.costs.diagnostics.details("2027-01-01", self.now, UTC)[0]["saving"],
+            -0.002,
+        )
+        self.tick(16, pv=600, soc=100)
+        self.tick(17, pv=600, soc=100, sell=0)
+        rows = self.costs.diagnostics.details("2027-01-01", self.now, UTC)
+        self.assertEqual(rows[1]["driver"], "credit_delta")
+        self.assertAlmostEqual(
+            sum(item["saving"] for item in rows),
+            self.costs.lifetime_values()["lifetime_hems_saving"],
+        )
 
     def test_restore_checkpoint_and_reject_impossible_or_stale_values(self):
         import voluptuous as vol
@@ -325,6 +466,13 @@ class ComparisonIntegration(HomeAssistantTestCase):
                     self.assertTrue(
                         await self.hass.config_entries.async_reload(entry.entry_id)
                     )
+        with patch.object(dt_util, "utcnow", return_value=at):
+            await c.energy_costs.async_close()
+            events = (await c.load.log.page("", "", 0))["events"]
+            windows = [row for row in events if row["event"] == "cost_interval"]
+            latest = {row["time"]: row for row in windows}
+            self.assertAlmostEqual(sum(row["saving"] for row in latest.values()), -0.02)
+            self.assertNotIn("sensor.", json.dumps(windows))
         self.assertAlmostEqual(c.data["lifetime_hems_saving"], -0.02)
         self.assertAlmostEqual(c.energy_costs.data["comparison"]["energy"], 1.8)
         self.assertAlmostEqual(c.data["lifetime_total_saving"], 0)

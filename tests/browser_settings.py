@@ -766,6 +766,42 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                     "stock": 0.1,
                 }
             }
+            start = (
+                dt_util.now()
+                .replace(hour=0, minute=0, second=0, microsecond=0)
+                .timestamp()
+            )
+            costs.data["cost_intervals"] = {
+                str(int(start)): {
+                    "start": start,
+                    "end": min(start + 60, dt_util.now().timestamp()),
+                    "seconds": 60,
+                    "import_delta": -0.30,
+                    "credit_delta": 0,
+                    "stock": 0.10,
+                    "actual": 1,
+                    "virtual_start": 40,
+                    "virtual_end": 39,
+                    "soc_start": 40,
+                    "soc_end": 40,
+                    "forecast": 0.08,
+                    "matched_pv": 0.03,
+                    "forecast_seconds": 60,
+                    "decision": {
+                        "requested": "hold",
+                        "reported": "automatic",
+                        "rules": [
+                            {
+                                "position": 2,
+                                "action": "reserve",
+                                "lower_soc": 40,
+                                "priority": 80,
+                            }
+                        ],
+                    },
+                    "unconfirmed": True,
+                }
+            }
             for width in (360, 1280):
                 await page.set_viewport_size({"width": width, "height": 800})
                 await page.reload()
@@ -783,6 +819,19 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                     "Netzkosten der Vergleichsanlage"
                 )
                 await expect(dialog.locator(".savings-math")).to_contain_text("-0.20")
+                await dialog.locator(".cost-analysis > summary").click()
+                window = dialog.locator(".cost-window")
+                await expect(window).to_contain_text("Höhere Bezugskosten")
+                await window.locator("summary").click()
+                await expect(window).to_contain_text("Halten / Automatik")
+                await expect(window).to_contain_text("Priorität 80")
+                await expect(window).to_contain_text("-0.05 kWh")
+                await expect(window).to_contain_text("Befehl zeitweise unbestätigt")
+                self.assertTrue(
+                    await dialog.evaluate("d => d.scrollWidth <= d.clientWidth")
+                )
+                await button("Zeitlicher Verlauf").click()
+                await expect(button("Grösste Mehrkosten zuerst")).to_be_visible()
                 await button("Ersparnis gesamt").click()
                 await expect(dialog.locator(".savings-bar.negative")).to_have_count(0)
                 self.assertTrue(

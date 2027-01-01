@@ -88,6 +88,42 @@ Bei einem späteren Messbeginn steht unter dem Monatsnamen beispielsweise **ab 1
 - Ein Strich bedeutet, dass der Vergleich fehlt. Ein Punkt auf der Nulllinie steht für einen ermittelten Nullbetrag. Negative Werte liegen unter der Nulllinie. Die Anzeige rundet auf Rappen.
 - Nach rund 400 Tagen behält Open HEMS die Monatssummen und den ersten Messtag beim Archivieren der Tageswerte. Beide bleiben in Sicherungen mit Kostenhistorie erhalten. Liegen aus einer früheren Version nur undatierte Summen vor, zeigt das Popup **Messbeginn unbekannt** und das erste verfügbare Datum der Monatsdaten. Die undatierten Beträge bleiben in den kumulierten Sensoren enthalten.
 
+## Ursachenanalyse
+
+Öffne **Systemübersicht → Davon durch Open HEMS → Monatsauswertung**. Tippe auf den Monat, öffne **Ursachenanalyse** und wähle den Tag. Die Liste zeigt für jeden Tag die Summe der verfügbaren Detailwerte und die Anzahl der Viertelstunden mit Mehrkosten. Auch an einem insgesamt günstigen Tag kannst du so einzelne verlustreiche Zeiträume finden.
+
+1. Öffne die erste Viertelstunde. Die Liste beginnt mit den grössten Mehrkosten. Die Kurzbeschreibung nennt den grössten negativen Beitrag.
+2. Vergleiche die tatsächlichen Netzkosten und den Ladezustand mit der Vergleichsanlage. Alle Beiträge haben das Vorzeichen ihres Einflusses auf die Ersparnis. Mehr Bezugskosten, weniger Vergütung und ein relativ sinkender Energievorrat können den Betrag verringern. Verglichene Laststarts ausserhalb der Batteriesimulation stehen separat im Rechenweg.
+3. Wechsle zu **Zeitlicher Verlauf** und prüfe die Viertelstunden vor und nach dem Minus. Sie zeigen, wann die Ladestände auseinanderliefen und ob sich der Nachteil später wieder ausgeglichen hat. Bei einem Tageswechsel wähle auch den Nachbartag.
+4. Vergleiche die zu Beginn ausgewählten Batterieregeln, ihre Positionen und Prioritäten, SOC-Grenzen und die Morgenreserve mit den damals angeforderten und gemeldeten Betriebsarten. Bei Änderungen innerhalb der Viertelstunde oder einem unbestätigten Befehl öffne das [Betriebsprotokoll](KONFIGURATION.md#betriebsprotokoll-exportieren). Die Reihenfolge der Regeln kann sich seitdem geändert haben.
+
+### Beispiel ohne Wettereinfluss
+
+Von 21:00 bis 21:15 Uhr liefert der echte Akku 0,25 kWh. Die Vergleichsanlage hat diese Energie bereits früher genutzt und muss nun 0,25 kWh zu 20 Rp./kWh kaufen. Open HEMS vermeidet dadurch 5 Rp. Bezugskosten. Gleichzeitig sinkt der relative Energievorrat um 0,25 kWh. Mit einem festen Speicherwert von 30 Rp./kWh ergibt das −7,5 Rp. Der Beitrag dieser Viertelstunde beträgt **−2,5 Rp.** In diesem vereinfachten Beispiel treten keine Umwandlungsverluste auf.
+
+Das Minus erscheint beim Entladen. Die Entscheidung, den Akku zuvor bei einem höheren Bezugspreis zurückzuhalten, kann schon Stunden zurückliegen. Prüfe dort die Entladegrenze und die damals gewählte Betriebsart. Eine zeitgleich aktive Regel ist allein kein Beweis für die Ursache.
+
+### Prognose und Messqualität
+
+- Die Analyse integriert die zu Messbeginn verfügbare PV-Leistungsprognose. Fehlt sie, kann die gültige Stundenkurve einspringen. Die Abweichung ist die gemessene Energie abzüglich der Prognose für dieselben Messabschnitte. Eine fehlende Prognose zählt nie als 0 kWh. Die Anzeige nennt die gemeinsame Messdauer.
+- Bei vorhandener Prognose für morgen bleibt der zum Beginn des Vergleichs bekannte Wert erhalten. Der Vergleich mit dem gemessenen Ertrag erscheint erst nach einem vollständig erfassten Folgetag. Eine Messlücke verhindert diese Tagesauswertung. Der Tag der Zeitumstellung kann 23 oder 25 Stunden dauern.
+- Die Analyse rechnet die PV-Werte auf die AC-Seite um. Die angegebenen Wirkungsgrade sind zeitlich gemittelte Modellwerte. Beobachte neben der PV-Abweichung auch den tatsächlichen Hausverbrauch. Aus den Zahlen allein lässt sich weder das Wetter noch eine fehlerhafte Regel als Ursache beweisen. Die Analyse zieht keinen pauschalen Wetterbetrag ab.
+- Die Vergleichsdauer kann bei Messlücken, fehlenden Tarifen, Inselbetrieb oder beim ersten Start unter 15 Minuten liegen. Die Auswertung erfindet keine fehlenden Beträge. Bei reinen Lastvergleichen fehlen die Angaben zum Batterieverlauf. Nachträglich bestätigte Laststarts können frühere Ergebnisse verändern.
+
+### Aufbewahrung und Export
+
+Die Detailansicht umfasst die letzten 14 × 24 Stunden ab Beginn der Aufzeichnung. Sie enthält nur auswertbare Abschnitte im gewählten Monat. Für ältere Tage und nach dem Wiederherstellen einer Kostenhistorie können daher Tages- oder Monatssummen ohne Details vorliegen. Der bestehende Verlauf der Summen bleibt erhalten. Die Detaildaten werden lokal gespeichert und sind von der exportierten Kostenhistorie ausgenommen.
+
+Im JSON-Betriebsprotokoll steht `cost_interval` für den Stand einer Viertelstunde. `time` bezeichnet deren Beginn, `start` und `end` begrenzen die erfassten Werte. Nach dem Abschluss, beim Entladen der Integration oder bei einer späteren Korrektur kann ein Stand geschrieben werden. Bei derselben Viertelstunde ersetzt der letzte Eintrag alle vorherigen. Die laufende Viertelstunde ist in der Detailansicht bereits sichtbar.
+
+| Feld | Bedeutung |
+| --- | --- |
+| `saving` und `driver` | Geschätzter Beitrag in CHF und bei einem Minus der grösste negative Posten. |
+| `import_delta`, `credit_delta`, `stock`, `outside_shift` | Vorzeichenbehaftete Beiträge aus Bezug, Einspeisung, Vorratsänderung und Laststarts ausserhalb der Simulation. Nur vorhandene Beiträge addieren. |
+| `decision` und `decision_changed` | Regelpositionen, Prioritäten, Betriebsarten und Grenzen am Anfang der Messung sowie Hinweis auf einen späteren Wechsel. |
+| `forecast_seconds`, `forecast`, `matched_pv`, `pv_delta` | Gemeinsame Dauer in Sekunden, prognostizierte und gemessene PV-Energie sowie Abweichung in kWh. |
+| `starts` und `load_priorities` | Bis zu acht tatsächliche und übliche Startzeitpaare sowie die erfassten Lastregelprioritäten. |
+
 ## Externe Auswertungen
 
 Für eine Amortisationsrechnung kannst du die kumulierten CHF-Sensoren in Home Assistant verwenden. **Ersparnis durch Open HEMS kumuliert** enthält den gemeinsamen Vergleich. Die bisherigen Sensoren für PV und Batterie sowie die reine Lastverschiebung bleiben für bestehende Auswertungen erhalten. Sie verwenden weiterhin die bisherige Aufteilung. Addiere sie nicht zum neuen Sensor.

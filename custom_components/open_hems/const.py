@@ -3,6 +3,7 @@
 from datetime import timedelta
 
 DOMAIN = "open_hems"
+LOG_RETENTION = timedelta(days=14)
 PLATFORMS = ["sensor", "binary_sensor"]
 
 CONF_PV_POWER = "pv_power_entity"

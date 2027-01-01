@@ -18,7 +18,7 @@ from homeassistant.core import Event, HomeAssistant
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
+from .const import DOMAIN, LOG_RETENTION
 from .runtime_metrics import RULE_KEYS
 
 if TYPE_CHECKING:
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from .load_controller import LoadCommand, LoadController
 
 _LOGGER = logging.getLogger(__name__)
-RETENTION = timedelta(days=14)
+RETENTION = LOG_RETENTION
 _PAGE = 128
 _MODES = {"hold", "charge_only", "discharge_only", "automatic", "custom_limits"}
 _ERRORS = (sqlite3.Error, OSError, ValueError, TypeError)
@@ -125,6 +125,7 @@ class DecisionLog:
         self._last: dict[str, tuple[datetime, dict]] = {}
         self._failed = False
         self._closed = False
+        self.cost_decision: dict[str, Any] = {}
 
     def start(self) -> None:
         self._listeners = [
@@ -359,6 +360,39 @@ class DecisionLog:
             for i, rule in enumerate(rules, 1)
             if rule["enabled"]
         ]
+        # Retain a sanitised snapshot for the *following* metered interval.
+        self.cost_decision = {
+            "rules": [
+                {
+                    k: row[k]
+                    for k in (
+                        "position",
+                        "priority",
+                        "action",
+                        "lower_soc",
+                        "upper_soc",
+                    )
+                    if k in row
+                }
+                for row in decisions
+                if row["result"] == "selected"
+            ],
+            "overridden": any(
+                row["result"] == "device_rule_priority" for row in decisions
+            ),
+            "invalid": bool(plan.issues),
+            "tariff": load.workspace.get("current_tariff_level"),
+            "requested": cycle.requested_mode
+            if cycle.requested_mode in _MODES
+            else None,
+            "reported": actual if actual in _MODES else None,
+            "command": cycle.command_status,
+            "reason": plan.status,
+            "block": plan.block,
+            "source": plan.mode_source,
+            "reserve": plan.at_reserve,
+            "morning_soc": plan.morning.limit_soc if plan.morning else None,
+        }
         self._sample(
             now,
             "battery",

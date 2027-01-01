@@ -54,7 +54,7 @@ Unter **Open HEMS → Konfigurieren** kannst du die Hauptsicherung und die Phase
 
 ## Energiekosten und Ersparnis
 
-Unter **Open HEMS → Konfiguration → Energiekosten** wählst du die Netzleistung oder Zähler für Bezug und Einspeisung. Die Übersicht zeigt neben den Kosten die gesamte Ersparnis und den darin enthaltenen Anteil durch Open HEMS. Die [Anleitung zur Kostenauswertung](ENERGIEKOSTEN.md) beschreibt Tarife, Vergleichszeiten und Messlücken.
+Unter **Open HEMS → Konfiguration → Energiekosten** wählst du die Netzleistung oder Zähler für Bezug und Einspeisung. Die Übersicht zeigt neben den Kosten die gesamte Ersparnis und den darin enthaltenen Anteil durch Open HEMS. Die [Anleitung zur Kostenauswertung](ENERGIEKOSTEN.md) beschreibt Tarife, Vergleichszeiten und Messlücken. Tippe auf **Davon durch Open HEMS**, öffne einen Monat und wähle **Ursachenanalyse**. Dort kannst du einen negativen Betrag zeitlich einordnen.
 
 ## Wirkungsgrad und Heizverhalten
 

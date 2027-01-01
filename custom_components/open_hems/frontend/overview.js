@@ -1132,7 +1132,7 @@ class OpenHemsOverview extends HTMLElement {
     button.setAttribute("aria-haspopup", "dialog");
     button.setAttribute("aria-label", [this.strings.monthlySavings, this.strings[key], value].join(" · "));
     button.addEventListener("click", () => {
-      const dialog = savingsDialog(this._hass, entry, this.language, metric, element);
+      const dialog = savingsDialog(this._hass, entry, this.language, metric, element, this.strings);
       this.savings = dialog;
       dialog.addEventListener("close", () => {
         dialog.remove();
