@@ -135,7 +135,7 @@ Bei einer Vorlage führt dich der Import durch die Einstellungen mit offenen Zuo
 
 Mit **Entwurf prüfen** öffnest du den Import im Reiter **Start**. Über **Bereich prüfen** kannst du alle Teile der Sicherung durchsehen und korrigieren. Bei geänderten asymmetrischen Stromvorgaben bestätigst du im Bereich **Lasten** die Zuordnung der Aussenleiter. Erst **Import speichern** ersetzt die Konfiguration aller Reiter gemeinsam. Wenn du über die Reiterleiste wechselst und **Änderungen verwerfen** wählst, entfällt der gesamte Import einschliesslich einer vorgemerkten Kostenhistorie.
 
-Aktiviere **Kostenhistorie mitsichern**, um die Tageswerte, Datenabdeckung, abgeschlossenen Lastvergleiche und kumulierten Beträge zusätzlich zu exportieren. Aktiviere beim Einlesen **Bisherige Kostenhistorie durch die Sicherung ersetzen**, wenn du die Beträge aus der Datei übernehmen willst. Die Historie wird beim Speichern ersetzt. Die Recorder-Messhistorie wird separat über Home Assistant gesichert.
+Aktiviere **Kostenhistorie mitsichern**, um die Tageswerte, Datenabdeckung, abgeschlossenen Lastvergleiche, den Stand der [Vergleichsbatterie](ENERGIEKOSTEN.md#vergleichsbatterie) und die kumulierten Beträge zusätzlich zu exportieren. Aktiviere beim Einlesen **Bisherige Kostenhistorie durch die Sicherung ersetzen**, wenn du die Beträge aus der Datei übernehmen willst. Die Historie wird beim Speichern ersetzt. Die Recorder-Messhistorie wird separat über Home Assistant gesichert.
 
 Open HEMS hält den laufenden und bis zu 400 frühere Kalendertage als Tageswerte vor. Die Beträge älterer Tage bleiben in den kumulierten Werten enthalten. Das gilt auch beim Import einer älteren Sicherung mit 402 Tageswerten.
 

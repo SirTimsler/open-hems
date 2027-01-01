@@ -12,6 +12,28 @@ Mit [JSON / VSE](STROMTARIFE.md) verwendet die Kostenrechnung die zum Messzeitpu
 
 Für eine Last kannst du zusätzlich ihren eigenen fortlaufenden Energiezähler und ihre übliche Startzeit eingeben. Open HEMS erfasst vollständige Vorgänge, die eine Lastregel startet und deren Freigabeschalter den Start bestätigt. Der Vergleich verwendet die übliche Startzeit am selben lokalen Kalendertag und die gemessene Dauer und Energieverteilung des Vorgangs.
 
+## Vergleichsbatterie
+
+Unter **Energiekosten → Vergleichsbatterie** ist **Bei aktiver Batteriesteuerung** voreingestellt. Sobald eine aktive Batterieregel über die reine Profilauswahl hinausgeht, läuft der Vergleich automatisch. Du kannst ihn auch **Immer im Netzbetrieb** einschalten oder auf **Nur Laststarts vergleichen** beschränken. Diese Auswahl hat keinen Einfluss auf den Wechselrichter.
+
+1. Prüfe unter **Messungen** die PV-Leistung und den Batterie-SOC. Verwende als PV-Quelle die tatsächliche Solarproduktion. Die DC-Gesamtleistung eines Hybridwechselrichters kann bereits Batteriestrom enthalten.
+2. Prüfe unter **Batterie → Akkurestlaufzeit** die Kapazität, die Seite der PV-Messung und die [Wirkungsgrade](WIRKUNGSGRAD.md#wirkungsgrade-für-die-akkurestlaufzeit). Ohne eigene Kapazitätsangabe gilt der Wert der Batteriesteuerung. Bei der DC-Hausbilanz sind die Wechselrichterverluste schon enthalten. Ein direkter Hauszähler oder die Bilanz aus AC-Abgabe und Netzleistung erleichtert den Vergleich.
+3. Trage den **Mindest-SOC ohne Open HEMS** ein, der im normalen Eigenverbrauchsbetrieb gelten würde. Ohne Angabe gilt die Reserve der Laufzeitschätzung. Eine durch eine Regel angehobene Morgenreserve gehört nicht in diesen Wert.
+4. Prüfe die maximalen DC-Leistungen für Laden und Entladen. Das leere Ladefeld übernimmt die Ladeleistung der Batterie oder eine positive PV-Nachladegrenze der Schätzung. Fehlt eine Vorgabe, gilt in dieser Richtung keine zusätzliche Leistungsgrenze. Eine eingetragene 0 sperrt die jeweilige Richtung im Modell.
+5. Optional kannst du den **Wert gespeicherter Energie** in CHF pro gespeicherter kWh festlegen. Der Standard ist der erste gültige Bezugspreis eines zusammenhängenden Vergleichs multipliziert mit Batterie- und Wechselrichterwirkungsgrad der Entladung. Der Wert bleibt über Tarifwechsel konstant. Du kannst ihn z. B. auf den erwarteten Wert einer späteren Entladung nach Verlusten setzen.
+
+### Wie die Vergleichsanlage arbeitet
+
+Die virtuelle Batterie startet beim gemessenen SOC. Die gemessene PV-Produktion versorgt zuerst das Haus, Überschüsse laden den Speicher bis zur Kapazitätsgrenze. Bei fehlender Leistung entlädt die Batterie bis zum Mindest-SOC. Den Rest kauft die Vergleichsanlage ein oder speist ihn ein. Sie lädt nicht aus dem Netz. Die Simulation berücksichtigt die Wirkungsgrade und Leistungsgrenzen. Sie bildet eine Eigenverbrauchsautomatik näherungsweise ab. Eine herstellerspezifische Regelung, tatsächliche Abregelungsverluste und der Verbrauch ohne angeschlossene Messgeräte lassen sich daraus nicht exakt ableiten.
+
+Für vollständig gemessene, regelgesteuerte Laststarts verschiebt Open HEMS das gemessene Verbrauchsprofil auf die konfigurierte übliche Startzeit. Anschliessend berechnet es die virtuelle Batterie ab der ersten betroffenen Minute erneut. Das kann auch spätere Ergebnisse und die Monatsauswertung verändern. Der Vorteil der Lastverschiebung ist in diesem Vergleich bereits enthalten. Verbraucher ohne auswertbares Vergleichsprofil bleiben zur tatsächlichen Zeit im Hausverbrauch.
+
+Die Rechnung verwendet die tatsächlich gemessene PV-Erzeugung in beiden Fällen. Die Auswertung beziffert einen geschätzten Unterschied. Sie kann für sich allein keine Fehlentscheidung einer einzelnen Regel nachweisen.
+
+### Unterschiedliche Ladestände
+
+Ein voller realer Akku und ein leerer Vergleichsakku haben unterschiedliche Energievorräte. Open HEMS bewertet die **Änderung** der Differenz zwischen realem und virtuellem Energieinhalt. Ist am Ende relativ zum Beginn eine zusätzliche kWh im echten Akku vorhanden, erhöht sich der Open-HEMS-Anteil um den angesetzten Wert. Fehlt sie, sinkt er entsprechend. Bei unveränderter Differenz entsteht keine weitere Buchung. Bei groben SOC-Schritten oder verzögerten Sensoren können kurze Zeiträume deutlich schwanken.
+
 ## Meldezeiten und Preislücken
 
 Open HEMS verwendet bei Energiezählern die Meldezeit in Home Assistant. Ein erneut gemeldeter identischer Zählerstand bestätigt einen Verbrauch von null. Das erneute Abfragen eines alten Zustands liefert keinen neuen Messwert. Zeitversetzte Zähler werden bis zum letzten gemeinsam belegten Zeitpunkt ausgewertet. Bei mehr als 120 Sekunden zwischen Meldungen oder bei einem Rücksprung beginnt die Erfassung mit einem neuen Ausgangswert. Über einen Tarifwechsel verteilt Open HEMS die Differenz zeitanteilig und kennzeichnet die Schätzung.
@@ -20,7 +42,7 @@ Für Bezug und Einspeisung zählt jeweils der Preis der geflossenen Energie. Bei
 
 ## Ersparnis im Inselbetrieb
 
-Im [bestätigten Inselbetrieb](INSELBETRIEB.md) berechnet Open HEMS den vermiedenen Netzbezug weiter. Für jedes Zeitintervall gilt die versorgte Hausenergie in kWh multipliziert mit dem zu diesem Zeitpunkt gültigen Bezugspreis. Verbraucht das Haus beispielsweise 2 kWh bei 0,30 CHF/kWh, steigen **PV & Batterie** und die Gesamtersparnis bei vollständiger Vergleichsbasis um 0,60 CHF. Für das Intervall fallen 0 CHF Netzkosten an.
+Im [bestätigten Inselbetrieb](INSELBETRIEB.md) berechnet Open HEMS den vermiedenen Netzbezug weiter. Für jedes Zeitintervall gilt die versorgte Hausenergie in kWh multipliziert mit dem zu diesem Zeitpunkt gültigen Bezugspreis. Verbraucht das Haus beispielsweise 2 kWh bei 0,30 CHF/kWh, steigt die Gesamtersparnis bei vollständiger Vergleichsbasis um 0,60 CHF. **Davon durch Open HEMS** erhält dafür keine zusätzliche Gutschrift. Für das Intervall fallen 0 CHF Netzkosten an.
 
 Open HEMS integriert die konfigurierte Insel-Hausleistung zwischen zwei Messmeldungen. Fehlt die Leistung, verwendet es den zugeordneten Hausenergiezähler, sofern dieser noch gültige Messwerte liefert. Für die Ersparnis zählen auch Verbrauchsspitzen. Die Grundlast und die PV-Prognose dienen der separaten Laufzeitschätzung.
 
@@ -37,37 +59,38 @@ Die Abdeckung zeigt, für welchen Anteil des Kalenderzeitraums Energie und gült
 | Anzeige | Berechnung |
 | --- | --- |
 | Effektive Stromkosten | Summe aus Netzbezug × Bezugspreis abzüglich Einspeisung × Rückliefertarif je Preisintervall. Open HEMS teilt Zählerdifferenzen an Tarifgrenzen zeitanteilig auf. Bei Netzleistung schätzt es den Verlauf zwischen zwei Messwerten und erfasst Bezug und Einspeisung bei einem Vorzeichenwechsel separat. |
-| PV & Batterie | Vergleich mit reinem Netzbezug für den erfassten Hausverbrauch. Bei auswertbaren Lastverschiebungen wird für beide Seiten die übliche Startzeit angesetzt. PV und Batterie werden gemeinsam ausgewiesen. |
-| Open HEMS | Geschätzter Kostenunterschied der ausgewerteten Laststarts. Die Berechnung verschiebt das Lastprofil in Minutenwerten und bewertet den veränderten Netzbezug beziehungsweise die Einspeisung. Die aufgezeichneten PV- und Batterieflüsse dienen dabei als Vergleichsbasis. |
-| Ersparnis gesamt | Summe der beiden Beiträge auf einer gemeinsamen Datenbasis. Sie setzt eine vollständige Hausverbrauchsbasis für die bepreisten Messintervalle voraus. |
+| Ersparnis gesamt | Kosten für denselben Hausverbrauch bei reinem Netzbezug zu üblichen Startzeiten abzüglich effektiver Netzkosten. Eine vollständige Hausvergleichsbasis für die bepreisten Intervalle ist erforderlich. |
+| Davon durch Open HEMS | Netzkosten der Vergleichsanlage abzüglich tatsächlicher Netzkosten für dieselben Intervalle, mit Ausgleich für unterschiedliche Ladestände. Ausserhalb der Simulation zählen nur auswertbare Lastverschiebungen. |
 
-Klappe **Verglichene Laststarts** auf, um Startzeit, Vergleichszeit, Energie und Differenz in CHF zu sehen. Ein negativer Betrag bedeutet Mehrkosten. So kann ein Start mit günstigem Netzpreis trotzdem mehr kosten, wenn beim üblichen Start genügend PV-Überschuss vorhanden gewesen wäre. Für einen Vergleich müssen für beide Zeitfenster Messdaten und Preise vorliegen.
+**Davon durch Open HEMS** ist in der Gesamtersparnis enthalten. Addiere die beiden Beträge nicht. Ein negativer Open-HEMS-Beitrag bedeutet, dass die Vergleichsanlage günstiger gewesen wäre. Eine positive Gesamtersparnis ist dann weiterhin möglich.
 
-Die Kachel rechnet mit dem historischen Tarif zum Messzeitpunkt. Wenn du später Preise änderst, gelten die neuen Preise für die folgende Erfassung. Die Beträge werden innerhalb des gewählten Zeitraums nach dem Zeitpunkt der jeweiligen Netzenergie verbucht. Die Liste ordnet Vergleiche nach dem tatsächlichen Start. Ein Vorgang über Mitternacht kann deshalb Beträge an zwei Tagen verändern.
+### Beispiel mit Hoch- und Niedertarif
+
+Das Haus verbraucht in beiden Tarifzeiten je 1 kWh. Aus dem Speicher ist nach Verlusten noch 1 kWh nutzbar. Es gibt keine PV-Produktion während der beiden Stunden. Die Vergleichsanlage entlädt bei der ersten Nachfrage im Niedertarif. Open HEMS hält die Energie bis zum Hochtarif zurück.
+
+| Szenario | Niedertarif 20 Rp./kWh | Hochtarif 30 Rp./kWh | Kosten |
+| --- | ---: | ---: | ---: |
+| Reiner Netzbezug | 1 kWh | 1 kWh | 0.50 CHF |
+| Eigenverbrauchsautomatik | 0 kWh | 1 kWh | 0.30 CHF |
+| Betrieb mit Open HEMS | 1 kWh | 0 kWh | 0.20 CHF |
+
+Beide Akkus haben am Ende denselben Ladestand. Die **Ersparnis gesamt** beträgt 0.50 − 0.20 = **0.30 CHF**. **Davon durch Open HEMS** sind 0.30 − 0.20 = **0.10 CHF**. Dafür ist keine Wallbox erforderlich.
 
 ## Monatliche Ersparnis nachvollziehen
 
-Tippe unter **Systemübersicht → Energiekosten & Ersparnis** auf **PV & Batterie**, **Open HEMS** oder **Ersparnis gesamt**. Das Popup zeigt den ersten erfassten Messtag und den Stand beim Öffnen. Die Grafik beginnt mit dem gewählten Beitrag. Über der Grafik kannst du das Jahr und den Beitrag wechseln. Die Monatsliste zeigt alle drei Beträge in CHF, unabhängig von der Auswahl **Heute**, **Monat** oder **Jahr** auf der Übersicht.
+Tippe unter **Systemübersicht → Energiekosten & Ersparnis** auf die Monatsauswertung einer der beiden Ersparnisse. Wechsle zwischen Jahren und den beiden Kennzahlen. Ein Tipp auf einen Balken oder Monat öffnet den Rechenweg mit dem Messbeginn. **Batterievergleich ab** zeigt den ersten gültigen Vergleich mit Speicher. Frühere Monate behalten ihre historischen Werte aus den damals erfassten Lastvergleichen.
 
-Beginnt die Berechnung mitten im Monat, steht unter dem Monatsnamen zum Beispiel **ab 15.12.**. Ein Tipp auf einen Balken oder eine Monatszeile öffnet den Rechenweg mit dem vollständigen Startdatum. Fehlt bei älteren Monatssummen der genaue Starttag, weist Open HEMS darauf hin. Für den Vergleich bewertet Open HEMS den Hausverbrauch mit den jeweils gültigen Bezugspreisen und zieht die effektiven Netzkosten für dieselben Zeiträume ab. Die Netzkosten entsprechen den Bezugskosten abzüglich der Einspeisevergütung. Open HEMS zeigt diese Aufteilung, wenn sie sich für denselben Zeitraum belegen lässt.
+Bei einem späteren Messbeginn steht unter dem Monatsnamen beispielsweise **ab 15.12.**. Fehlt der Hausvergleich für einen Teil der bepreisten Zeit, zeigt der Rechenweg die Ersparnis für die vergleichbaren Zeiträume separat. Die Gesamtersparnis bleibt offen.
 
-Angenommen, der Hausverbrauch hätte bei reinem Netzbezug 57.48 CHF gekostet. Bei 31.20 CHF Bezugskosten und 6.20 CHF Einspeisevergütung betragen die Netzkosten 25.00 CHF. Eine Korrektur um −0.31 CHF berücksichtigt die übliche Startzeit der verschobenen Lasten.
-
-| Rechnung für den Beispielmonat | Betrag |
-| --- | ---: |
-| PV & Batterie | 57.48 − 25.00 − 0.31 = **32.17 CHF** |
-| Open HEMS · Vorteil der tatsächlichen gegenüber der üblichen Startzeit | **2.10 CHF** |
-| Ersparnis gesamt | 32.17 + 2.10 = **34.27 CHF** |
-
-Ohne auswertbare Lastverschiebung bleibt **Open HEMS** offen. Bei vollständiger Basis für den Hausvergleich entspricht die Gesamtersparnis dann dem Beitrag von PV und Batterie. Fehlt der Hausvergleich für einen Teil der bepreisten Zeit, zeigt der Rechenweg die Ersparnis für die vergleichbaren Zeiträume separat. Die Gesamtersparnis bleibt offen.
-
+- Der Anteil **Batterievergleich** bezieht sich auf die bepreiste Messzeit. Fehlen PV, SOC, Hausverbrauch, Kapazität oder einer der beiden Tarife, bleibt die betroffene Zeit ausserhalb der Batteriesimulation. Ohne verwertbaren Batterie- oder Lastvergleich zeigt die zweite Kachel einen Strich.
+- Der virtuelle Ladestand läuft über Tages-, Monats- und Jahresgrenzen weiter. Bei gleichbleibender Kapazität und einer Unterbrechung bis 120 Sekunden kann er nach einem Neuladen wiederverwendet werden. Während der Unterbrechung werden keine Kosten geschätzt. Nach längeren Lücken, ungültigen Messintervallen oder Inselbetrieb startet der nächste Vergleich beim gemessenen SOC.
 - Die Zeitabdeckung bezieht sich auf den Kalendermonat, im laufenden Monat bis zum Öffnen der Auswertung. Ein später Messbeginn und Lücken verringern die Abdeckung. Open HEMS rechnet fehlende Zeit nicht hoch.
 - Ein Strich bedeutet, dass der Vergleich fehlt. Ein Punkt auf der Nulllinie steht für einen ermittelten Nullbetrag. Negative Werte liegen unter der Nulllinie. Die Anzeige rundet auf Rappen.
 - Nach rund 400 Tagen behält Open HEMS die Monatssummen und den ersten Messtag beim Archivieren der Tageswerte. Beide bleiben in Sicherungen mit Kostenhistorie erhalten. Liegen aus einer früheren Version nur undatierte Summen vor, zeigt das Popup **Messbeginn unbekannt** und das erste verfügbare Datum der Monatsdaten. Die undatierten Beträge bleiben in den kumulierten Sensoren enthalten.
 
 ## Externe Auswertungen
 
-Für eine Amortisationsrechnung kannst du die kumulierten CHF-Sensoren in Home Assistant verwenden. Neben Stromkosten, PV und Batterie, Lastverschiebung und Gesamtersparnis stehen drei weitere Sensoren zur Verfügung.
+Für eine Amortisationsrechnung kannst du die kumulierten CHF-Sensoren in Home Assistant verwenden. **Ersparnis durch Open HEMS kumuliert** enthält den gemeinsamen Vergleich. Die bisherigen Sensoren für PV und Batterie sowie die reine Lastverschiebung bleiben für bestehende Auswertungen erhalten. Sie verwenden weiterhin die bisherige Aufteilung. Addiere sie nicht zum neuen Sensor.
 
 | Sensor | Bedeutung |
 | --- | --- |
@@ -77,4 +100,4 @@ Für eine Amortisationsrechnung kannst du die kumulierten CHF-Sensoren in Home A
 
 Der bisherige Sensor **Gesamtersparnis kumuliert** bleibt bei einer unvollständigen Vergleichsbasis unverfügbar. Für ältere Sicherungen mit Preislücken fehlen teilweise die bepreisten kWh und die zeitliche Zuordnung von Lastverschiebungen. Open HEMS erhält die alten Beträge und weist nur belegbare Anteile aus.
 
-Unter **Konfiguration → Start → Sichern und wiederherstellen** kannst du die [Kostenhistorie mitsichern](KONFIGURATION.md#einstellungen-sichern-und-wiederherstellen).
+Unter **Konfiguration → Start → Sichern und wiederherstellen** kannst du die [Kostenhistorie mitsichern](KONFIGURATION.md#einstellungen-sichern-und-wiederherstellen). Sie enthält die bisherigen Summen, die neuen Vergleiche und bei laufender Simulation den letzten virtuellen Energieinhalt, seine Bewertung und den Zeitpunkt. Offene Lastvergleiche und der lokale Minutenverlauf sind nicht Teil der exportierten Sicherung. Übernimm die Kostenhistorie nur für dieselbe Anlage. Eine ältere Sicherung ohne Vergleichsbatterie bleibt lesbar.

@@ -162,6 +162,7 @@
       "lifetime_comparable_saving": {"name": "Ersparnis in vergleichbaren Zeiträumen kumuliert"},
       "lifetime_cost": { "name": "Stromkosten kumuliert" },
       "lifetime_pv_saving": { "name": "Ersparnis PV und Batterie kumuliert" },
+      "lifetime_hems_saving": { "name": "Ersparnis durch Open HEMS kumuliert" },
       "lifetime_shift_saving": { "name": "Ersparnis durch Lastverschiebung kumuliert" },
       "lifetime_total_saving": { "name": "Gesamtersparnis kumuliert" },
       "service_max_current": {

@@ -260,9 +260,20 @@ class OpenHemsCoordinator(
             except FormulaError as error:
                 self.formula_errors[formula_id] = error
 
+        efficiency = resolve_efficiency(
+            self.hass,
+            now,
+            self.runtime_config,
+            self.load.workspace.get("energy_flow", {}),
+            island=supply.island,
+            values=formula_values,
+            reports=self.formula_sources,
+            windows=set(self.measurements.windows),
+        )
         measured_house = balance["house_load"]
         if supply.paused and not supply.island:
             self.energy_costs.pause()
+            self.energy_costs.comparison.interrupt("island")
         else:
             self.energy_costs.update(
                 now,
@@ -271,6 +282,10 @@ class OpenHemsCoordinator(
                 else None,
                 ZONE if self.load.vse else dt_util.DEFAULT_TIME_ZONE,
                 grid_power=grid,
+                pv_power=pv,
+                soc=soc,
+                battery_efficiency=efficiency.battery.factor,
+                inverter_efficiency=efficiency.inverter.factor,
                 island=supply.island,
                 house_reported=island_sample[0] if island_sample else None,
             )
@@ -293,16 +308,6 @@ class OpenHemsCoordinator(
         runtime = runtime_now = runtime_island = None
         budget = IslandBudget()
         self.profile_runtime = ProfileRuntime()
-        efficiency = resolve_efficiency(
-            self.hass,
-            now,
-            self.runtime_config,
-            self.load.workspace.get("energy_flow", {}),
-            island=supply.island,
-            values=formula_values,
-            reports=self.formula_sources,
-            windows=set(self.measurements.windows),
-        )
         self.runtime_efficiency = efficiency.summary()
         self.curve.update(now, supply.state, efficiency.sample)
         cfg = self.runtime_config

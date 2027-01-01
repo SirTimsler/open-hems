@@ -123,7 +123,7 @@ Für eine manuelle Installation kopierst du den Ordner `custom_components/open_h
 
 ## Energiekosten & Ersparnis
 
-Konfiguriere unter **Konfiguration → Energiekosten** die kumulativen Zähler für Netzbezug und Einspeisung sowie die Einspeisevergütung. Die Übersicht zeigt die Nettokosten in CHF und die geschätzte Ersparnis durch PV, Batterie und gesteuerte Verbraucher. **Ersparnis ab** nennt den ersten auswertbaren Vergleich im gewählten Zeitraum. Tippe auf eine Ersparniskachel, um den Messbeginn, die Monatsgrafik und die [Berechnung pro Monat](docs/ENERGIEKOSTEN.md#monatliche-ersparnis-nachvollziehen) zu sehen.
+Unter **Konfiguration → Energiekosten** wählst du Netzleistung oder Energiezähler und die Tarife. Die Systemübersicht zeigt die effektiven Stromkosten, **Ersparnis gesamt** und **Davon durch Open HEMS**. Der zweite Betrag ist schon im ersten enthalten. Die [Vergleichsbatterie](docs/ENERGIEKOSTEN.md#vergleichsbatterie) schätzt den Vorteil der Steuerung gegenüber einer normalen Eigenverbrauchsautomatik, auch ohne schaltbare Last. Die [Monatsauswertung](docs/ENERGIEKOSTEN.md#monatliche-ersparnis-nachvollziehen) zeigt Messbeginn, Diagramm und Rechenweg.
 
 ## Systemübersicht
 

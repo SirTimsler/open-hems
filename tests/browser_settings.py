@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import urlsplit
 
 from homeassistant.components import frontend
+from homeassistant.util import dt as dt_util
 from playwright.async_api import async_playwright, expect
 
 from custom_components.open_hems.load_profile import Block
@@ -326,7 +327,6 @@ class SettingsBrowserTest(HomeAssistantTestCase):
 
     async def test_morning_reserve_save_and_reload(self):
         from homeassistant.helpers import entity_registry
-        from homeassistant.util import dt as dt_util
 
         from tests.test_morning_reserve import at, local, night_rules
         from tests.test_solar_forecast import curve
@@ -727,6 +727,68 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             ).to_have_count(0)
             await source.last.select_option(value=solar.entry_id)
             await expect(source.last).to_have_value(solar.entry_id)
+
+    async def test_comparison_inputs_and_two_savings_metrics(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        async with self.panel() as (page, button, _):
+            await button("Konfiguration").click()
+            await button("Energiekosten").click()
+            label = page.get_by_label
+            await label("Energiekosten erfassen").check()
+            await label("Rückliefertarif (CHF/kWh)").fill("0.05")
+            await label("Batteriebetrieb vergleichen").select_option("on")
+            await label("Mindest-SOC ohne Open HEMS (%)").fill("15")
+            await label("Max. Entladeleistung DC (W)").fill("2000")
+            await label("Wert gespeicherter Energie (CHF/kWh)").fill("0.23")
+            await button("«Energiekosten» speichern").click()
+            await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+            await page.reload()
+            await button("Konfiguration").click()
+            await button("Energiekosten").click()
+            await expect(label("Batteriebetrieb vergleichen")).to_have_value("on")
+            await expect(label("Mindest-SOC ohne Open HEMS (%)")).to_have_value("15")
+            await expect(label("Max. Entladeleistung DC (W)")).to_have_value("2000")
+            await expect(label("Wert gespeicherter Energie (CHF/kWh)")).to_have_value(
+                "0.23"
+            )
+            costs = self.hass.data["open_hems"][entry.entry_id].energy_costs
+            costs.data["days"] = {
+                dt_util.now().date().isoformat(): {
+                    "sampled": 60,
+                    "priced": 60,
+                    "reference_seconds": 60,
+                    "reference": 3,
+                    "reference_net": 1,
+                    "model_net": 1,
+                    "model_seconds": 60,
+                    "virtual_cost": 0.7,
+                    "stock": 0.1,
+                }
+            }
+            for width in (360, 1280):
+                await page.set_viewport_size({"width": width, "height": 800})
+                await page.reload()
+                await expect(page.locator(".open-savings")).to_have_count(2)
+                await expect(
+                    page.locator(".metric")
+                    .filter(has=page.locator(".open-savings"))
+                    .last
+                ).to_contain_text("Davon durch Open HEMS")
+                await page.locator(".open-savings").last.click()
+                dialog = page.get_by_role("dialog")
+                await expect(dialog.locator(".savings-tabs button")).to_have_count(2)
+                await expect(dialog.locator(".savings-bar.negative")).to_have_count(1)
+                await expect(dialog.locator(".savings-math")).to_contain_text(
+                    "Netzkosten der Vergleichsanlage"
+                )
+                await expect(dialog.locator(".savings-math")).to_contain_text("-0.20")
+                await button("Ersparnis gesamt").click()
+                await expect(dialog.locator(".savings-bar.negative")).to_have_count(0)
+                self.assertTrue(
+                    await dialog.evaluate("d => d.scrollWidth <= d.clientWidth")
+                )
+                await button("Schliessen").click()
 
     async def test_savings_show_midmonth_start_on_mobile_and_desktop(self):
         self.set_measurements()

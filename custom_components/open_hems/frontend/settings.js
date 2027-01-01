@@ -983,6 +983,7 @@ export class OpenHemsSettings extends HTMLElement {
       input.type = type;
       if (type === "number") {
         input.step = options.step || "any";
+        if (options.placeholder != null) input.placeholder = String(options.placeholder);
         if (options.min != null) input.min = options.min;
         if (options.max != null) input.max = options.max;
       }
@@ -2668,6 +2669,10 @@ export class OpenHemsSettings extends HTMLElement {
       return [el("p", "Starte Home Assistant nach der Aktualisierung neu, um die Energiekosten einzurichten.")];
     }
     const costs = this.work.energy_costs || {};
+    const t = (de, en) => this.german ? de : en;
+    const runtime = this.work.island || {};
+    const cycle = this.work.battery_cycle || {};
+    const optional = (label, key, max, fallback, min = 0) => this.field(label, costs, key, "number", {min, max, after: store, placeholder: fallback});
     const store = () => {
       if (Object.keys(costs).length) this.work.energy_costs = costs;
       else delete this.work.energy_costs;
@@ -2711,6 +2716,25 @@ export class OpenHemsSettings extends HTMLElement {
         ] : []),
         el("p", "Trag 0 als Rückliefertarif ein, wenn du keine Vergütung erhältst."),
         el("p", "Ohne Hausverbrauchszähler schätzt Open HEMS die verbrauchte Energie aus der gemessenen Hausleistung."),
+      ),
+      this.box(t("Vergleichsbatterie", "Reference battery"),
+        this.field(t("Batteriebetrieb vergleichen", "Compare battery operation"), costs, "comparison_mode", [
+          ["auto", t("Bei aktiver Batteriesteuerung", "When battery control is active")],
+          ["on", t("Immer im Netzbetrieb", "Whenever on grid")],
+          ["off", t("Nur Laststarts vergleichen", "Compare load starts only")],
+        ], {default:"auto", after:store, render:true}),
+        ...(costs.comparison_mode === "off" ? [] : [
+          el("p", t("Die Vergleichsanlage deckt den Hausverbrauch zuerst mit PV und dann mit dem Akku. Nur PV-Überschuss lädt den Akku. Die Einstellungen gelten ausschliesslich für die Berechnung.",
+            "The reference system serves demand from solar first, then the battery. Only excess solar charges the battery. Settings apply only to this estimate.")),
+          el("small", t("Kapazität und Wirkungsgrade wie unter Batterie. Leere Felder übernehmen die angezeigten Vorgaben.", "Capacity and efficiency follow Battery settings. Empty fields use the displayed defaults.")),
+          this.fields(
+            optional(t("Mindest-SOC ohne Open HEMS (%)", "Minimum SOC without Open HEMS (%)"), "comparison_min_soc", 99.9, runtime.reserve_soc ?? 10),
+            optional(t("Max. Ladeleistung DC (W)", "Max. DC charging power (W)"), "comparison_charge_w", 1000000, cycle.charge_w || runtime.charge_w || t("Ohne Begrenzung", "Unlimited")),
+            optional(t("Max. Entladeleistung DC (W)", "Max. DC discharge power (W)"), "comparison_discharge_w", 1000000, t("Ohne Begrenzung", "Unlimited")),
+            optional(t("Wert gespeicherter Energie (CHF/kWh)", "Stored energy value (CHF/kWh)"), "comparison_value", 100, t("Erster Bezugspreis nach Verlusten", "Initial import rate after losses"), -10),
+          ),
+          el("small", t("Der feste Wert gleicht unterschiedliche Ladestände aus. Ohne Vorgabe gilt der erste gültige Bezugspreis multipliziert mit den Wirkungsgraden für Entladung und Wechselrichter.", "A fixed value accounts for differences in stored energy. The default is the first valid import price multiplied by discharge and inverter efficiencies.")),
+        ]),
       ),
       this.box("Übliche Startzeiten",
         el("p", "Ordne einer gesteuerten Last ihren eigenen Energiezähler und die übliche Startzeit zu. Dadurch lässt sich der tatsächliche Start mit der üblichen Zeit desselben Tages vergleichen."),

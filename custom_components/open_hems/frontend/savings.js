@@ -5,7 +5,7 @@ const de = {
   savingsFrom: "Ersparnis ab", firstComparison: "Erster erfasster Vergleich",
   from: "ab", dayUnknown: "Genauer Starttag unbekannt",
   legacy: "Ältere Werte liegen nur als Gesamtsumme vor und lassen sich keinem Monat zuordnen.",
-  year: "Jahr", total_saving: "Gesamt", pv_saving: "PV & Batterie", shift_saving: "Open HEMS",
+  year: "Jahr", total_saving: "Ersparnis gesamt", hems_saving: "Davon durch Open HEMS",
   chart: "Monatsverlauf in CHF", list: "Monatsauswertung in CHF", month: "Monat",
   help: "Tippe auf einen Balken oder Monat für den Rechenweg. Ein Strich steht für fehlende Vergleichsdaten.",
   gap: "Keine Messdaten", costs: "Netzbezug", feed: "Vergütung",
@@ -13,11 +13,14 @@ const de = {
   error: "Die Monatswerte konnten nicht geladen werden.",
   empty: "Es liegen noch keine Messintervalle für die Monatsauswertung vor.",
   missing: "Für diesen Vergleich fehlen im gewählten Jahr die Daten.",
-  noShift: "Keine auswertbaren Lastverschiebungen im gewählten Jahr.",
+  noShift: "Keine auswertbaren Batterie- oder Lastvergleiche in diesem Jahr.",
   formula: "Rechenweg", reference: "Hausverbrauch zum jeweiligen Bezugspreis",
   net: "Netzkosten nach Abzug der Einspeisevergütung",
-  correction: "Korrektur auf die übliche Startzeit", shift: "Open HEMS · verschobene Laststarts",
-  shiftInfo: "Open HEMS vergleicht die übliche mit der tatsächlichen Startzeit. Die Korrektur verhindert, dass ein Vorteil doppelt zählt.",
+  correction: "Korrektur auf die übliche Startzeit", model: "Netzkosten der Vergleichsanlage",
+  stock: "Änderung des gespeicherten Energiewerts", measured: "Tatsächliche Netzkosten im Vergleich",
+  modeled: "Batterievergleich ab", modelCoverage: "Batterievergleich in der bepreisten Zeit",
+  outside: "Lastvergleiche ausserhalb der Simulation",
+  shiftInfo: "Der Open-HEMS-Anteil ist in der Gesamtersparnis enthalten. Die Simulation verwendet die gemessene PV-Produktion und den üblichen Laststart. Für Zeiten ohne Simulation zählen nur belegte Lastverschiebungen.",
   basis: "Der Vergleich bewertet denselben Hausverbrauch bei reinem Netzbezug. Im Inselbetrieb betragen die tatsächlichen Netzkosten 0 CHF.",
   estimated: "Hausverbrauch aus Leistung geschätzt.",
   coverage: "Zeitraum mit Messung und Preis", comparison: "Davon mit Hausvergleich",
@@ -32,18 +35,21 @@ const en = {
   savingsFrom: "Savings from", firstComparison: "First recorded comparison",
   from: "from", dayUnknown: "Exact start day unknown",
   legacy: "Older amounts are only available as a combined total and cannot be assigned to individual months.",
-  year: "Year", total_saving: "Total", pv_saving: "PV & battery", shift_saving: "Open HEMS",
+  year: "Year", total_saving: "Total savings", hems_saving: "Of which from Open HEMS",
   chart: "Monthly trend in CHF", list: "Monthly breakdown in CHF", month: "Month",
   help: "Select a bar or a month to see the calculation. A dash means the comparison is unavailable.",
   gap: "No measurements", costs: "Grid import", feed: "Feed-in credits",
   loading: "Loading monthly data …", retry: "Try again", error: "Could not load the monthly data.",
   empty: "No measurement intervals are available for the monthly breakdown yet.",
   missing: "There is no data for this comparison in the selected year.",
-  noShift: "No load shifts could be compared in the selected year.",
+  noShift: "No comparable battery operation or load starts this year.",
   formula: "Calculation", reference: "Household use at applicable import rates",
   net: "Grid costs after feed-in credits",
-  correction: "Adjustment to usual start times", shift: "Open HEMS · shifted load starts",
-  shiftInfo: "Open HEMS compares usual and actual start times. The adjustment prevents double counting.",
+  correction: "Adjustment to usual start times", model: "Simulated net costs",
+  stock: "Change in stored energy value", measured: "Actual net costs for matching intervals",
+  modeled: "Battery comparison from", modelCoverage: "Battery comparison during priced time",
+  outside: "Load comparisons outside simulation",
+  shiftInfo: "Total savings include the Open HEMS contribution. The simulation uses measured solar production and usual load starts. Only verified load shifts count outside simulated periods.",
   basis: "The comparison assumes the same household use supplied entirely by the grid. Actual grid costs during island operation are CHF 0.",
   estimated: "Household consumption estimated from power.",
   coverage: "Time with measurements and prices", comparison: "Of which with household comparison",
@@ -106,14 +112,14 @@ const styles = `
   .savings-bars button:hover:enabled { background: var(--tint); }
   .savings-bars button:disabled { cursor: default; }
   .savings-bars span { position: absolute; left: 50%; transform: translateX(-50%); }
-  .savings-bar { width: min(62%, 44px); min-height: 2px; border-radius: 4px 4px 0 0; background: var(--accent); }
+  .savings-bar { width: min(62%, 44px); min-height: 2px; border-radius: 4px 4px 0 0; background: var(--hems-success); }
   .savings-bar.negative { background: var(--hems-error); border-radius: 0 0 4px 4px; }
   .savings-bar.zero { width: 8px; height: 8px; border-radius: 50%; margin-bottom: -4px; }
   .savings-label { top: calc(100% + 5px); white-space: nowrap; }
   .savings-short { display: none; }
   .savings-body h3 { font-size: 16px; margin: 0 0 3px; }
   .savings-row {
-    display: grid; grid-template-columns: 1.15fr 1fr 1fr 1fr; align-items: center;
+    display: grid; grid-template-columns: 0.85fr 1fr 1.15fr; align-items: center;
     text-align: end; gap: 5px; min-height: 42px; list-style: none;
   }
   .savings-row::-webkit-details-marker { display: none; }
@@ -148,7 +154,7 @@ const styles = `
   }
 `;
 
-const metrics = ["total_saving", "pv_saving", "shift_saving"];
+const metrics = ["total_saving", "hems_saving"];
 
 // Accounting dates use the installation's local calendar, even on a phone
 // in another time zone. Older totals may have no clock time or no exact day.
@@ -233,21 +239,30 @@ export function savingsDialog(hass, entry, language, initialMetric, el) {
         box.append(el("small", t.costs + " " + money(row.import_cost) + " − " +
           t.feed + " " + money(row.feed_credit), "savings-net"));
       }
-      if (row.pv_shift) line(t.correction, row.pv_shift, "+");
-      line(t.pv_saving, row.pv_saving, "=");
+      if (row.load_correction) line(t.correction, row.load_correction, "+");
     }
-    if (row.shift_saving != null) line(t.shift, row.shift_saving, row.total_saving == null ? "" : "+");
     if (row.total_saving != null) line(t.total_saving, row.total_saving, "=");
     else if (row.comparable_saving != null) {
       box.append(el("small", t.partial));
       line(t.comparable, row.comparable_saving);
     } else box.append(el("small", t.noReference));
+    if (row.hems_saving != null) {
+      if (row.virtual_cost != null) {
+        if (row.starts?.comparison) box.append(el("small", t.modeled + " " + formatStart(row.starts.comparison, language)));
+        line(t.model, row.virtual_cost);
+        line(t.measured, row.model_net, "−");
+        line(t.stock, row.stock, "+");
+        if (row.outside_shift) line(t.outside, row.outside_shift, "+");
+        box.append(el("small", t.modelCoverage + " " + percent(row.model_coverage)));
+      }
+      line(t.hems_saving, row.hems_saving, "=");
+    }
     const coverage = [t.coverage + " " + percent(row.coverage)];
     if (row.reference_coverage != null) coverage.push(t.comparison + " " + percent(row.reference_coverage));
     box.append(el("small", coverage.join(" · ")));
     if (row.estimated_house) box.append(el("small", t.estimated));
     if (row.reference != null) box.append(el("small", t.basis));
-    if (row.shift_saving != null) box.append(el("small", t.shiftInfo));
+    if (row.hems_saving != null) box.append(el("small", t.shiftInfo));
     return box;
   }
 
@@ -265,8 +280,10 @@ export function savingsDialog(hass, entry, language, initialMetric, el) {
       label.push(t.from + " " + formatStart(start, language));
     }
     summary.append(month);
-    for (const key of ["pv_saving", "shift_saving", "total_saving"]) {
-      summary.append(el("span", money(row[key])));
+    for (const key of metrics) {
+      const amount = el("span", money(row[key]));
+      if (Math.abs(row[key]) >= 0.005) amount.style.color = row[key] < 0 ? "var(--hems-error)" : "var(--hems-success)";
+      summary.append(amount);
       label.push(t[key] + " " + money(row[key]));
     }
     summary.setAttribute("aria-label", label.join(" · "));
@@ -276,7 +293,7 @@ export function savingsDialog(hass, entry, language, initialMetric, el) {
 
   function chart(months, rows) {
     const values = months.map(row => row[metric]).filter(Number.isFinite);
-    if (!values.length) return el("p", metric === "shift_saving" ? t.noShift : t.missing, "savings-graph");
+    if (!values.length) return el("p", metric === "hems_saving" ? t.noShift : t.missing, "savings-graph");
     const graph = el("div", null, "savings-graph");
     graph.setAttribute("role", "group");
     graph.setAttribute("aria-label", t.chart + " · " + t[metric]);
@@ -346,6 +363,7 @@ export function savingsDialog(hass, entry, language, initialMetric, el) {
     if (data.starts?.savings && data.starts.savings !== first) {
       addDate(data.legacy_archive ? t.firstComparison : t.savingsFrom, data.starts.savings);
     }
+    if (data.starts?.comparison) addDate(t.modeled, data.starts.comparison);
     addDate(t.asOf, data.as_of);
     body.append(dates);
     if (data.legacy_archive) body.append(el("small", t.legacy));
@@ -363,7 +381,7 @@ export function savingsDialog(hass, entry, language, initialMetric, el) {
     const plot = el("div");
     const list = el("div");
     const columns = el("div", null, "savings-row savings-columns");
-    for (const label of [t.month, t.pv_saving, t.shift_saving, t.total_saving]) columns.append(el("span", label));
+    for (const label of [t.month, ...metrics.map(key => t[key])]) columns.append(el("span", label));
     tools.append(tabs, year);
     body.append(tools, plot, el("h3", t.list), el("small", t.help), columns, list, el("small", t.rounding, "savings-footnote"));
 
