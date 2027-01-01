@@ -23,6 +23,7 @@ from custom_components.open_hems.settings import (
     websocket_import,
     websocket_log,
     websocket_preview,
+    websocket_replay,
     websocket_save,
     websocket_savings,
     websocket_vse_status,
@@ -46,6 +47,7 @@ class SettingsBrowserTest(HomeAssistantTestCase):
             handler = {
                 "open_hems/overview": websocket_overview,
                 "open_hems/savings": websocket_savings,
+                "open_hems/rule_replay": websocket_replay,
                 "open_hems/settings": websocket_get,
                 "open_hems/settings/import": websocket_import,
                 "open_hems/settings/export": websocket_export,
@@ -808,6 +810,33 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                     "unconfirmed": True,
                 }
             }
+            key = "a" * 24
+            costs.replay.labels[key] = "Nachtreserve"
+            costs.data["cost_intervals"][str(int(start))]["_frames"] = [
+                {
+                    "start": start,
+                    "end": min(start + 60, dt_util.now().timestamp()),
+                    "before": 40,
+                    "after": 40,
+                    "basis": [10, 1, None, None, 0.3, 0.1, 0.2],
+                    "control": {
+                        "rules": [
+                            {
+                                "id": key,
+                                "action": "mode",
+                                "target": "hold",
+                                "position": 1,
+                                "priority": 90,
+                            }
+                        ]
+                    },
+                    "house": 0.1,
+                    "solar": 0,
+                    "eta": 1,
+                    "inverter": 1,
+                    "actual": 0.03,
+                }
+            ]
             for width in (360, 1280):
                 await page.set_viewport_size({"width": width, "height": 800})
                 await page.reload()
@@ -826,6 +855,19 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                 )
                 await expect(dialog.locator(".savings-math")).to_contain_text("-0.20")
                 await dialog.locator(".cost-analysis > summary").click()
+                await dialog.locator(".rule-replay > summary").click()
+                await expect(dialog.locator(".rule-replay select")).to_contain_text(
+                    "Nachtreserve"
+                )
+                await button("Ohne Regel simulieren").click()
+                replay = dialog.locator(".replay-output")
+                await expect(replay).to_contain_text("Geschätzte Mehrkosten")
+                await expect(replay).to_contain_text("0.01 CHF")
+                await expect(replay).to_contain_text("Halten / Automatik")
+                self.assertTrue(
+                    await dialog.evaluate("d => d.scrollWidth <= d.clientWidth")
+                )
+                await dialog.locator(".rule-replay > summary").click()
                 window = dialog.locator(".cost-window")
                 await expect(window).to_contain_text("Höhere Bezugskosten")
                 await window.locator("summary").click()

@@ -15,6 +15,7 @@ from .battery_comparison import PlantComparison, validate_checkpoint
 from .const import DOMAIN
 from .cost_diagnostics import CostDiagnostics
 from .readings import ENERGY_TO_KWH, number
+from .rule_replay import ReplayInputs
 
 _SAMPLE_GAP = 120
 _MINUTE = 60
@@ -422,6 +423,7 @@ class EnergyCosts:
         self.load = load
         self.config = load.workspace.get("energy_costs", {})
         self.comparison = PlantComparison(self)
+        self.replay = ReplayInputs(load.workspace)
         self.diagnostics = CostDiagnostics(self)
         self._context: dict[float, dict] = {}
         self.from_power = costs_grid_source(self.config) == "power"
@@ -726,6 +728,7 @@ class EnergyCosts:
                 "decision": getattr(
                     getattr(self.load, "log", None), "cost_decision", {}
                 ),
+                "control": self.replay.capture(self.load),
                 "forecast_w": forecast_w,
                 "tomorrow": forecast_tomorrow,
                 "target_day": forecast_day.isoformat() if forecast_day else None,
@@ -997,6 +1000,7 @@ class EnergyCosts:
                 ):
                     run = self.runs[key] = {
                         "name": device["name"],
+                        "trigger": self.replay.loads.get(decision["rule_id"]),
                         "priority": next(
                             (
                                 r["priority"]
@@ -1101,6 +1105,7 @@ class EnergyCosts:
             self._increase(self._day(run["start"]), "missing_comparisons", 1)
             return
         saved = 0
+        run = {**run, "count": sum(1 for delta in changes.values() if delta)}
         for slot, delta in changes.items():
             if not delta:
                 continue
@@ -1116,7 +1121,9 @@ class EnergyCosts:
             self._record_start(
                 slot * _MINUTE, "savings", already_counted=_compared(day)
             )
-            self.diagnostics.shift(slot * _MINUTE, delta, change_cost, modeled, run)
+            self.diagnostics.shift(
+                slot * _MINUTE, delta, change_cost, modeled, run, net, buy, sell
+            )
             self._increase(day, "shift", change_cost)
             if modeled:
                 self._increase(day, "model_shift", change_cost)

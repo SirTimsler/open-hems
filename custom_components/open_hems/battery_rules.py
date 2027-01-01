@@ -50,6 +50,7 @@ class BatteryPlan:
     morning: MorningReserve | None = None
     tariff_peak: datetime | None = None
     night_guard: bool = False
+    night_rules: set[str] = field(default_factory=set)
     constrained_by: str | None = None
     surplus: float | None = None
     power: dict[str, float] = field(default_factory=dict)
@@ -203,9 +204,12 @@ def plan_battery_rules(
         )
         if rule["enabled"] and "morning_start" in rule:
             if rule["morning_start"] == "tariff":
-                result.night_guard |= workspace.get("current_tariff_level") != "high"
+                guard = workspace.get("current_tariff_level") != "high"
             else:
-                result.night_guard |= time >= start or time < rule["morning_start"]
+                guard = time >= start or time < rule["morning_start"]
+            if guard:
+                result.night_rules.add(rule["id"])
+                result.night_guard = True
         issues = []
         reason = None
         if not rule["enabled"]:

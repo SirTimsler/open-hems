@@ -148,6 +148,14 @@ const styles = `
   .cost-analysis summary { padding: 12px 0; cursor: pointer; }
   .cost-analysis select { width: 100%; max-width: 100%; margin: 10px 0 6px; }
   .cost-analysis .savings-retry { color: var(--accent); margin-bottom: 8px; }
+  .rule-replay { padding: 0 10px 8px; margin-bottom: 10px; border-radius: 8px; background: var(--hems-surface); }
+  .rule-replay > summary { font-weight: 650; color: var(--accent); }
+  .rule-replay label { display: block; min-width: 0; font-size: 12px; margin-top: 10px; }
+  .rule-replay input { display: block; width: 100%; min-width: 0; box-sizing: border-box; background: var(--hems-surface-tinted); border: 0; border-radius: 6px; color: inherit; padding: 7px 4px; font: inherit; min-height: 40px; }
+  .rule-replay .savings-retry { width: 100%; color: var(--hems-surface); background: var(--accent); }
+  .rule-replay button:disabled { opacity: .55; cursor: default; }
+  .replay-dates { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr)); }
+  .replay-output > strong { display: block; margin-top: 6px; font-size: 15px; }
   .cost-window { padding-bottom: 8px; }
   .cost-window summary { display: grid; grid-template-columns: 1fr auto; gap: 4px; }
   .cost-window summary small { grid-column: 1 / -1; margin: 0; }

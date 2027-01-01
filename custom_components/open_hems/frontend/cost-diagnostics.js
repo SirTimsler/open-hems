@@ -76,7 +76,7 @@ export function diagnostics(days, hass, entry, language, el, labels, common) {
   order.type = "button";
   const list = el("div");
   let rows, chronological = false, request = 0;
-  panel.append(el("small", t.scope), picker, order, list);
+  panel.append(el("small", t.scope), picker, replayPanel(picker, hass, entry, language, el, labels, common, mode, number, money), order, list);
   function interval(row) {
     const detail = el("details", null, "cost-window");
     const summary = el("summary");
@@ -180,4 +180,160 @@ export function diagnostics(days, hass, entry, language, el, labels, common) {
   picker.addEventListener("change", load);
   order.addEventListener("click", () => { chronological = !chronological; render(); });
   return panel;
+}
+
+const replayDe = {
+  title: "Regelsimulation", from: "Von", to: "Bis einschliesslich", rule: "Regel auswählen",
+  intro: "Was hätte sich ohne diese Regel geändert? Beide Modellläufe verwenden dieselben Messdaten. Geräte und Einstellungen bleiben unverändert.",
+  run: "Ohne Regel simulieren", missing: "Keine geeigneten Regeldaten in diesem Zeitraum. Die Aufzeichnung beginnt mit dem Update. Verfügbar sind bis zu 14 Tage.",
+  invalid_period: "Prüfe die Daten. Wähle höchstens die letzten 14 Tage.", no_history: "Keine passenden Messdaten mehr verfügbar.",
+  incomplete: "Der Vergleich ist unvollständig. Beziehe den tatsächlichen und den üblichen Laststart vollständig ein.",
+  error: "Simulation nicht verfügbar. Öffne die Auswertung erneut.", old: "Frühere Regel",
+  withRule: "Netzkosten mit Regel", withoutRule: "Netzkosten ohne Regel", actual: "Gemessene Netzkosten",
+  benefit: "Geschätzte Ersparnis", loss: "Geschätzte Mehrkosten", zero: "Kein messbarer Unterschied im Modell",
+  stock: "Korrektur für den Energievorrat", end: "End-SOC mit / ohne Regel", time: "Erfasste Zeit",
+  different: "Abweichende Vorgaben oder Lastzeiten", first: "Erste Abweichung", versus: "mit / ohne Regel",
+  floor: "Energiereserve", charge: "Ladegrenze", discharge: "Entladegrenze", power: "Betriebsart",
+  detail: "Wie der Betrag entsteht", imports: "Bezugskosten", credits: "Einspeisevergütung",
+  cause: "Grösster Beitrag", hours: "h", limits: "Modellgrenzen",
+  scope: "Geschätzt aus Zeitabschnitten bis fünf Minuten. Die Einzelbeträge verschiedener Regeln können sich überschneiden. Sie werden nicht zur Ersparnis addiert.",
+  warnings: {
+    conditions: "Die damals erfüllten Bedingungen bleiben fest. Die Simulation berechnet Prioritäten und Batterieverlauf neu.",
+    fixed_loads: "Die gemessene Nutzung der übrigen Verbraucher bleibt gleich.",
+    morning: "Für die Morgenreserve fehlen Vergleichswerte. Die Entladung bleibt in dieser Situation gesperrt.",
+    protected: "Schutzsperren oder unklare Tarifzustände begrenzen den Vergleich.",
+    feedback: "Regelwerte oder Gerätebestätigungen fehlten zeitweise.",
+    partial: "Der gewählte Zeitraum ist nur teilweise erfasst. Die Beträge gelten ausschliesslich für die erfasste Zeit.",
+    gaps: "Nach Datenlücken oder einem Kapazitätswechsel starten beide Läufe erneut mit dem gemessenen SOC.",
+    usual: "Ohne Startregel gilt die übliche Startzeit des gemessenen Vorgangs. Ein anderer Start durch eine Ersatzregel lässt sich nicht nachweisen.",
+    grid_only: "Ohne Batteriesimulation werden für Laststarts nur die betroffenen Netzflüsse verglichen.",
+    model: "Die modellierten Netzkosten mit Regel weichen vom Messwert ab. Prüfe die Vergleichsgrenzen und Wirkungsgrade.",
+  },
+};
+const replayEn = {
+  title: "Rule simulation", from: "From", to: "Through", rule: "Select rule",
+  intro: "What would change without this rule? Both runs use the same measurements. Devices and settings remain unchanged.",
+  run: "Simulate without rule", missing: "No suitable rule data in this period. Recording starts after the update and covers up to 14 days.",
+  invalid_period: "Check the dates and choose up to the last 14 days.", no_history: "No matching measurements remain.",
+  incomplete: "Incomplete comparison. Include both actual and usual load periods in full.",
+  error: "Simulation unavailable. Reopen the analysis.", old: "Historical rule",
+  withRule: "Grid costs with rule", withoutRule: "Grid costs without rule", actual: "Measured grid costs",
+  benefit: "Estimated savings", loss: "Estimated extra costs", zero: "No measurable difference in the model",
+  stock: "Stored energy adjustment", end: "Final SOC with / without rule", time: "Recorded time",
+  different: "Different settings or load timing", first: "First difference", versus: "with / without rule",
+  floor: "Stored reserve", charge: "Charge limit", discharge: "Discharge limit", power: "Operating mode",
+  detail: "Calculation", imports: "Import costs", credits: "Feed-in credits",
+  cause: "Largest contribution", hours: "h", limits: "Model limitations",
+  scope: "Estimated using intervals up to five minutes. Effects of different rules can overlap. They are not added to savings.",
+  warnings: {
+    conditions: "Historical condition results are held fixed. Priorities and battery operation are recalculated.",
+    fixed_loads: "Measured use of other loads stays fixed.",
+    morning: "Missing morning reserve data. Discharge remains blocked in this situation.",
+    protected: "Safety blocks or unknown tariff periods constrain this comparison.",
+    feedback: "Some rule inputs or device confirmations were unavailable.",
+    partial: "Coverage of the selected period is incomplete. Amounts only cover the recorded time.",
+    gaps: "After gaps or a capacity change both runs restart from the measured SOC.",
+    usual: "Without the start rule the load moves to its usual time. A different start by another rule cannot be verified.",
+    grid_only: "Load starts outside battery simulation use only the affected grid flows.",
+    model: "Modelled grid costs with the rule differ from the meter. Check the comparison limits and efficiencies.",
+  },
+};
+
+function replayPanel(day, hass, entry, language, el, labels, common, mode, number, money) {
+  const t = language.startsWith("de") ? replayDe : replayEn;
+  const box = el("details", null, "rule-replay");
+  box.append(el("summary", t.title), el("small", t.intro));
+  const dates = el("div", null, "replay-dates");
+  function field(parent, name, tag) {
+    const label = el("label", name);
+    const input = el(tag);
+    label.append(input);
+    parent.append(label);
+    return input;
+  }
+  box.append(dates);
+  const from = field(dates, t.from, "input");
+  const to = field(dates, t.to, "input");
+  from.type = to.type = "date";
+  from.value = to.value = day.value;
+  const select = field(box, t.rule, "select");
+  const run = el("button", t.run, "savings-retry");
+  run.type = "button";
+  const output = el("div", null, "replay-output");
+  output.setAttribute("aria-live", "polite");
+  box.append(run, output);
+
+  function show(data) {
+    function line(name, value) {
+      const part = el("div", null, "cost-fact");
+      part.append(el("span", name), el("b", value));
+      output.append(part);
+    }
+    const timestamp = iso => iso.slice(0, 10) + " " + iso.slice(11, 16);
+    const hours = s => number(s / 3600) + " " + t.hours;
+    const note = text => output.append(el("small", text));
+    const heading = el("strong", data.saving === 0 ? t.zero :
+      (data.saving > 0 ? t.benefit : t.loss) + " · " + money(Math.abs(data.saving)));
+    heading.style.color = data.saving < 0 ? "var(--hems-error)" : data.saving > 0 ? "var(--hems-success)" : "inherit";
+    output.replaceChildren(heading);
+    note(timestamp(data.start) + " – " + timestamp(data.end));
+    line(t.withRule, money(data.with_rule));
+    line(t.withoutRule, money(data.without_rule));
+    line(t.actual, money(data.actual));
+    if (data.soc) line(t.end, data.soc.map(v => number(v) + " %").join(" / "));
+    note(t.detail);
+    for (const [key, value] of Object.entries(data.parts)) line(t[key], money(value));
+    if (data.driver) line(t.cause, t[data.driver]);
+    line(t.time, hours(data.seconds));
+    line(t.different, hours(data.changed));
+    const change = data.first_change;
+    if (change) {
+      note(t.first + " · " + timestamp(change.at) + " · " + t.versus);
+      const a = change.with_rule, b = change.without_rule;
+      const power = watts => watts == null ? "–" : number(watts) + " W";
+      if (a[0] !== b[0]) line(t.power, mode(a[0]) + " / " + mode(b[0]));
+      if (a[1] !== b[1]) line(t.floor, number(a[1]) + " / " + number(b[1]) + " kWh");
+      if (a[2] !== b[2]) line(t.charge, power(a[2]) + " / " + power(b[2]));
+      if (a[3] !== b[3]) line(t.discharge, power(a[3]) + " / " + power(b[3]));
+    }
+    note(t.limits);
+    note(t.scope);
+    for (const warning of data.warnings) if (t.warnings[warning]) note(t.warnings[warning]);
+  }
+
+  let revision = 0;
+  async function fetchReplay(calculate = false) {
+    const id = ++revision;
+    run.disabled = true;
+    if (!calculate) select.replaceChildren();
+    select.disabled = true;
+    output.replaceChildren(el("small", common.loading));
+    try {
+      const result = await hass.callWS({type:"open_hems/rule_replay", entry, start:from.value,
+        end:to.value, ...(calculate ? {rule:select.value} : {})});
+      if (revision !== id) return;
+      if (calculate) return show(result);
+      for (const r of result) {
+        const kind = r.action === "load" ? labels.rule_kind_load : labels["rule_kind_battery_" + r.action];
+        const option = el("option", (r.name || t.old) + " · #" + r.position + " " + (kind || r.action));
+        option.value = r.id;
+        select.append(option);
+      }
+      output.replaceChildren();
+      if (!result.length) output.append(el("small", t.missing));
+    } catch (error) {
+      if (revision === id) output.replaceChildren(el("small", t[error?.code] || t.error));
+    } finally {
+      if (revision === id) select.disabled = run.disabled = !select.value;
+    }
+  }
+  box.addEventListener("toggle", () => { if (box.open) fetchReplay(); });
+  day.addEventListener("change", () => {
+    from.value = to.value = day.value;
+    if (box.open) fetchReplay();
+  });
+  for (const input of [from, to]) input.addEventListener("change", () => fetchReplay());
+  select.addEventListener("change", () => output.replaceChildren());
+  run.addEventListener("click", () => fetchReplay(true));
+  return box;
 }

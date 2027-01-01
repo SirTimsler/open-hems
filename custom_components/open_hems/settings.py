@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from asyncio import Lock
 from copy import deepcopy
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from hashlib import sha256
 from json import dumps
 from typing import TYPE_CHECKING, Any
@@ -18,6 +18,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
+from . import rule_replay
 from .backup import (
     FULL_BACKUP,
     PORTABLE_BACKUP,
@@ -82,6 +83,7 @@ def async_register_settings(hass: HomeAssistant) -> None:
     hass.data[_SAVE_LOCK] = Lock()
     for handler in (
         websocket_savings,
+        websocket_replay,
         websocket_supply_response,
         websocket_get,
         websocket_save,
@@ -139,6 +141,57 @@ def websocket_savings(
         connection.send_result(
             msg["id"], coordinator.energy_costs.savings_details(dt_util.utcnow(), zone)
         )
+
+
+@websocket_api.websocket_command(
+    {
+        "type": "open_hems/rule_replay",
+        vol.Required("entry"): str,
+        vol.Required("start"): vol.Match(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"),
+        vol.Required("end"): vol.Match(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"),
+        vol.Optional("rule"): vol.Match(r"^[0-9a-f]{24}$"),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def websocket_replay(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Accept only a historical identifier and local dates. No preview or actuator calls."""
+    if (coordinator := _coordinator(hass, connection, msg)) is None:
+        return
+    zone = ZONE if coordinator.load.vse else dt_util.DEFAULT_TIME_ZONE
+    ledger = coordinator.energy_costs
+    try:
+        start, end = date.fromisoformat(msg["start"]), date.fromisoformat(msg["end"])
+        now = dt_util.utcnow()
+        frames, shifts = rule_replay.snapshot(
+            ledger.data.get("cost_intervals", {}), start, end, now, zone
+        )
+    except (ValueError, OverflowError):
+        connection.send_error(msg["id"], "invalid_period", "Ungültiger Zeitraum.")
+        return
+    try:
+        if "rule" in msg:
+            result = await hass.async_add_executor_job(
+                rule_replay.simulate, frames, shifts, msg["rule"], zone
+            )
+            # Count elapsed seconds across local 23- and 25-hour days.
+            left = datetime.combine(start, time.min, zone).timestamp()
+            right = datetime.combine(
+                end + timedelta(days=1), time.min, zone
+            ).timestamp()
+            if result["seconds"] + 1 < min(now.timestamp(), right) - left:
+                result["warnings"].append("partial")
+        else:
+            result = await hass.async_add_executor_job(
+                rule_replay.options, frames, shifts, ledger.replay.labels
+            )
+    except ValueError as exc:
+        reason = "no_history" if str(exc) == "no_history" else "incomplete"
+        connection.send_error(msg["id"], reason, "Keine passende Messreihe.")
+        return
+    connection.send_result(msg["id"], result)
 
 
 @websocket_api.websocket_command(
@@ -644,6 +697,10 @@ async def websocket_save(
                 options[WORKSPACE]["battery_rules"]
             )
         ):
+            # Hot edits bypass the reload that normally versions the rule inputs.
+            coordinator.energy_costs.replay = rule_replay.ReplayInputs(
+                coordinator.load.workspace
+            )
             connection.send_result(msg["id"], _snapshot(entry, hass))
             return
         if changed and not await hass.config_entries.async_reload(entry.entry_id):
