@@ -112,7 +112,7 @@ Das Minus erscheint beim Entladen. Die Entscheidung, den Akku zuvor bei einem h�
 
 ### Aufbewahrung und Export
 
-Die Detailansicht umfasst die letzten 14 × 24 Stunden ab Beginn der Aufzeichnung. Sie enthält nur auswertbare Abschnitte im gewählten Monat. Für ältere Tage und nach dem Wiederherstellen einer Kostenhistorie können daher Tages- oder Monatssummen ohne Details vorliegen. Der bestehende Verlauf der Summen bleibt erhalten. Die Detaildaten werden lokal gespeichert und sind von der exportierten Kostenhistorie ausgenommen.
+Die Detailansicht umfasst die letzten 14 × 24 Stunden ab Beginn der Aufzeichnung. Sie enthält nur auswertbare Abschnitte im gewählten Monat. Für ältere Tage und nach dem Wiederherstellen einer Kostenhistorie können daher Tages- oder Monatssummen ohne Details vorliegen. Der bestehende Verlauf der Summen bleibt erhalten. Die Detaildaten werden in der [lokalen Kostendatenbank](KOSTENSPEICHER.md) gespeichert und sind von der exportierten Kostenhistorie ausgenommen.
 
 Im JSON-Betriebsprotokoll steht `cost_interval` für den Stand einer Viertelstunde. `time` bezeichnet deren Beginn, `start` und `end` begrenzen die erfassten Werte. Nach dem Abschluss, beim Entladen der Integration oder bei einer späteren Korrektur kann ein Stand geschrieben werden. Bei derselben Viertelstunde ersetzt der letzte Eintrag alle vorherigen. Die laufende Viertelstunde ist in der Detailansicht bereits sichtbar.
 

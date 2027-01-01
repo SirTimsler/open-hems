@@ -166,14 +166,9 @@ def record_frame(
         part[key] += (sample[key] - part[key]) * (end - start) / (end - part["start"])
 
 
-def snapshot(
-    rows: dict,
-    start: date,
-    end: date,
-    now: datetime,
-    zone: tzinfo,
-) -> tuple[list[dict], list[dict]]:
-    """Copy mutable numeric accumulators. Control records are immutable after capture."""
+def replay_bounds(
+    start: date, end: date, now: datetime, zone: tzinfo
+) -> tuple[float, float]:
     if (
         end < start
         or (end - start).days > LOG_RETENTION.days
@@ -188,6 +183,18 @@ def snapshot(
         now.timestamp(),
         datetime.combine(end + timedelta(days=1), time.min, zone).timestamp(),
     )
+    return left, right
+
+
+def snapshot(
+    rows: dict,
+    start: date,
+    end: date,
+    now: datetime,
+    zone: tzinfo,
+) -> tuple[list[dict], list[dict]]:
+    """Copy mutable numeric accumulators. Control records are immutable after capture."""
+    left, right = replay_bounds(start, end, now, zone)
     frames, shifts = [], []
     for at, row in rows.items():
         if not left <= int(at) < right:

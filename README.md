@@ -25,15 +25,18 @@ Open HEMS läuft als Integration im Home-Assistant-Prozess. Plane Prozessor, Arb
 | Raspberry Pi | Home Assistant empfiehlt für Home Assistant OS einen **Raspberry Pi 4 oder 5 mit mindestens 2 GB RAM**. Die 2 GB beziehen sich auf das gesamte System. [Offizielle Installationsanleitung](https://www.home-assistant.io/installation/raspberrypi/) |
 | Speicherplatz | Für Home Assistant OS auf dem Raspberry Pi empfiehlt Home Assistant eine microSD-Karte mit **mindestens 32 GB**. Der Platzbedarf wächst unter anderem mit der Recorder-Messhistorie und den Sicherungen. [Offizielle Installationsanleitung](https://www.home-assistant.io/installation/raspberrypi/) |
 
-### Gemessener Zusatzbedarf von Open HEMS
+### Ressourcenbedarf der Kostenrechnung
 
-| Messung | Ergebnis |
-| --- | --- |
-| Zusätzliche Python-Speicherbelegung | ca. **2 MiB** nach dem Einrichten, ca. **4 MiB** mit voller simulierter Kostenhistorie |
-| Berechnung und Aktualisierung der Messwerte | im Mittel **0,4 ms CPU-Zeit** pro Zyklus. Der Zyklus läuft regulär alle fünf Sekunden. |
-| Daten für die Systemübersicht erstellen | im Mittel **2,7 ms CPU-Zeit** pro Abruf |
+Open HEMS speichert die Kostenhistorie vor Ort in SQLite. Im Test mit vier Batterieregeln sank das tägliche Schreibvolumen der Kostenablage um **über 99 %**. Die Regelsimulation lädt die Messabschnitte für den gewählten Zeitraum beim Öffnen der Auswertung.
 
-Gemessen wurde Open HEMS **0.16.11** unter Home Assistant Core **2026.11.3** auf einem x86-64-Testsystem mit zwei simulierten PV-Quellen, drei gemessenen Phasen und aktivierter Kostenrechnung. Die volle Testhistorie umfasste 401 Tageswerte, 2’500 Lastvergleiche und vier Tage an Minutenwerten für Lastvergleiche. Die RAM-Messung erfasst die zusätzliche Python-Speicherbelegung. Die CPU-Werte messen den Home-Assistant-Hauptthread bei simulierten Messwerten und lokal konfigurierten Strompreisen. Auf der eigenen Installation beeinflussen Datenbankabfragen, Tarif- und Prognoseabrufe sowie weitere Geräte und Apps die Auslastung.
+| Messung mit Home Assistant Core 2026.11.3 | Batterie | Batterie mit zusätzlichem Lastvergleich |
+| --- | ---: | ---: |
+| Geschrieben pro Testtag, bisherige JSON-Datei | 3,09 GB | 4,13 GB |
+| Geschrieben pro Testtag, SQLite | 18,05 MB | 19,68 MB |
+| Python-Speicher für die geladene Kostenhistorie | 3,74 MiB | 13,25 MiB |
+| Mittlere CPU-Zeit für Kostenberechnung und kumulierte Werte je fünf Sekunden | 1,43 ms | 1,16 ms |
+
+Der Test umfasst 401 Tageswerte und 14 Tage Detaildaten auf einem x86-64-Testsystem. Die Werte betreffen die Kostenrechnung allein. Weitere Komponenten, Recorder, Betriebsprotokoll, Sicherungen und manuell gestartete Simulationen benötigen zusätzliche Ressourcen. Die [Messanleitung und Hinweise zur Datenübernahme](docs/KOSTENSPEICHER.md) beschreiben beide geprüften Home-Assistant-Versionen sowie die Rückkehr zur früheren Ablage.
 
 ## Warum ein Energiemanagementsystem (EMS)?
 
