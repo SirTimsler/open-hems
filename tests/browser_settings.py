@@ -299,6 +299,12 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                 "custom_components.open_hems.vse_source.dt_util.utcnow",
                 return_value=at("2026-12-25T22:35"),
             ),
+            # The HA timer uses the real system clock. Once this fixture's
+            # weekend is in the past it continuously fires the same boundary.
+            # This view uses the explicitly refreshed, frozen price book.
+            patch(
+                "custom_components.open_hems.vse_source.async_track_point_in_utc_time"
+            ),
         ):
             self.assertTrue(await self.hass.config_entries.async_reload(entry.entry_id))
             await self.hass.data["open_hems"][entry.entry_id].load.vse.async_refresh(

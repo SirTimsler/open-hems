@@ -1,7 +1,6 @@
 // Only the presentation is computed here. All amounts use the cost ledger in Home Assistant.
 const analysisAsset = new URL("cost-diagnostics.js", import.meta.url);
 analysisAsset.search = new URL(import.meta.url).search;
-const {diagnostics} = await import(analysisAsset.href);
 
 const de = {
   title: "Geschätzte Ersparnis in CHF", close: "Schliessen", start: "Messbeginn", asOf: "Stand",
@@ -213,6 +212,7 @@ export function savingsDialog(hass, entry, language, initialMetric, el, labels =
   const money = value => Number.isFinite(value) ? amount.format(value) : "–";
   const percent = value => percentage.format(value / 100);
   let metric = initialMetric;
+  let diagnostics;
 
   const dialog = el("dialog", null, "savings-dialog");
   dialog.setAttribute("aria-labelledby", "savings-title");
@@ -439,7 +439,11 @@ export function savingsDialog(hass, entry, language, initialMetric, el, labels =
   async function load() {
     body.replaceChildren(el("p", t.loading));
     try {
-      const data = await hass.callWS({type: "open_hems/savings", entry});
+      const [data, analysis] = await Promise.all([
+        hass.callWS({type: "open_hems/savings", entry}),
+        import(analysisAsset.href),
+      ]);
+      diagnostics = analysis.diagnostics;
       if (dialog.open) render(data);
     } catch {
       const retry = el("button", t.retry, "savings-retry");
