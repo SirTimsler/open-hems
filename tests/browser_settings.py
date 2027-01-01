@@ -250,6 +250,54 @@ class SettingsBrowserTest(HomeAssistantTestCase):
                 self.assertEqual(saved["learning"], backup["learning"])
                 self.assertNotIn("learning", entry.options)
 
+    async def test_cost_history_roundtrip_after_import_and_reload(self):
+        self.set_measurements()
+        entry = await self.add_open_hems()
+        async with self.panel() as (page, button, _):
+            for width in (360, 1280):
+                costs = self.hass.data["open_hems"][entry.entry_id].energy_costs
+                day = dt_util.now().date().isoformat()
+                costs.data["days"][day] = {
+                    "sampled": 60,
+                    "priced": 60,
+                    "import_cost": 0.15,
+                }
+                await page.set_viewport_size({"width": width, "height": 820})
+                await page.reload()
+                await button("Konfiguration").click()
+                await page.get_by_label("Kostenhistorie mitsichern").check()
+                async with page.expect_download() as download:
+                    await button("Mit Entitätszuordnungen").click()
+                file = await (await download.value).path()
+                backup = json.loads(file.read_text())["cost_history"]
+                self.assertEqual(backup["days"][day]["import_cost"], 0.15)
+                self.assertNotIn("cost_intervals", backup)
+                costs.data["days"][day]["import_cost"] = 0.25
+                await page.get_by_label(
+                    "Bisherige Kostenhistorie durch die Sicherung ersetzen"
+                ).check()
+                async with page.expect_file_chooser() as chooser:
+                    await button("Einstellungen importieren").click()
+                await (await chooser.value).set_files(
+                    {
+                        "name": "backup.json",
+                        "mimeType": "application/json",
+                        "buffer": file.read_bytes(),
+                    }
+                )
+                await expect(
+                    page.get_by_text(
+                        "Beim Speichern ersetzt die Sicherung", exact=False
+                    )
+                ).to_be_visible()
+                await button("Import speichern").click()
+                await expect(page.locator(".footer")).to_contain_text("Gespeichert")
+                self.assertTrue(
+                    await self.hass.config_entries.async_reload(entry.entry_id)
+                )
+                saved = self.hass.data["open_hems"][entry.entry_id].energy_costs
+                self.assertEqual(saved.export_history(), backup)
+
     async def test_log_download(self):
         self.set_measurements()
         await self.add_open_hems()

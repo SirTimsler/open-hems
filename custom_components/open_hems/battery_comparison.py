@@ -115,6 +115,7 @@ class PlantComparison:
             or data.get("simulation_model") != asdict(self.model)
             or not self.ledger.loads
         ):
+            self.ledger.store.changes.reset_minutes = True
             data.pop("simulation", None)
             data.pop("simulation_model", None)
             data["pending"] = []
@@ -205,6 +206,7 @@ class PlantComparison:
                 ledger.data["simulation_model"] = asdict(model)
             slots = ledger.data.setdefault("simulation", {})
             minute = str(int(start // 60))
+            ledger.store.changes.minutes.add(minute)
             bucket = slots.setdefault(minute, [])
             prev = bucket[-1] if bucket else None
             if (
@@ -260,6 +262,7 @@ class PlantComparison:
         last = None
         earliest = min(changes)
         for minute in sorted(int(s) for s in slots if int(s) >= earliest):
+            self.ledger.store.changes.minutes.add(str(minute))
             bucket = slots[str(minute)]
             adjustment = flows[str(minute)][4] + changes.get(minute, 0)
             for row in bucket:

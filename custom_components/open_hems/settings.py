@@ -38,6 +38,7 @@ from .const import (
     DOMAIN,
     MAX_SAMPLE_AGE,
 )
+from .cost_storage import CostUnavailableError
 from .energy_costs import COST_HISTORY_SCHEMA
 from .formula import DEFAULT_FORMULA_DECIMALS, MAX_FORMULA_DECIMALS
 from .learning import export_learning, restore_learning, validate_learning
@@ -118,29 +119,27 @@ def _coordinator(
     }
 )
 @websocket_api.require_admin
-@callback
-def websocket_savings(
+@websocket_api.async_response
+async def websocket_savings(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Send the monthly history only when the savings dialog is opened."""
     if coordinator := _coordinator(hass, connection, msg):
         zone = ZONE if coordinator.load.vse else dt_util.DEFAULT_TIME_ZONE
-        if "day" in msg:
-            try:
-                day = date.fromisoformat(msg["day"]).isoformat()
-            except ValueError:
-                connection.send_error(msg["id"], "invalid_period", "Ungültiges Datum")
-                return
-            connection.send_result(
-                msg["id"],
-                coordinator.energy_costs.diagnostics.details(
-                    day, dt_util.utcnow(), zone
-                ),
+        try:
+            day = date.fromisoformat(msg["day"]) if "day" in msg else None
+            result = await coordinator.energy_costs.async_savings(
+                dt_util.utcnow(), zone, day
+            )
+        except CostUnavailableError:
+            connection.send_error(
+                msg["id"], "history_unavailable", "Kostenhistorie nicht verfügbar."
             )
             return
-        connection.send_result(
-            msg["id"], coordinator.energy_costs.savings_details(dt_util.utcnow(), zone)
-        )
+        except (ValueError, OverflowError):
+            connection.send_error(msg["id"], "invalid_period", "Ungültiges Datum.")
+            return
+        connection.send_result(msg["id"], result)
 
 
 @websocket_api.websocket_command(
@@ -165,9 +164,12 @@ async def websocket_replay(
     try:
         start, end = date.fromisoformat(msg["start"]), date.fromisoformat(msg["end"])
         now = dt_util.utcnow()
-        frames, shifts = rule_replay.snapshot(
-            ledger.data.get("cost_intervals", {}), start, end, now, zone
+        frames, shifts = await ledger.async_replay_inputs(start, end, now, zone)
+    except CostUnavailableError:
+        connection.send_error(
+            msg["id"], "history_unavailable", "Kostenhistorie nicht verfügbar."
         )
+        return
     except (ValueError, OverflowError):
         connection.send_error(msg["id"], "invalid_period", "Ungültiger Zeitraum.")
         return
@@ -770,6 +772,9 @@ async def websocket_log(
         result = await coordinator.load.log.page(
             msg["start"], msg["end"], msg["after"], msg.get("through", 0)
         )
+    except CostUnavailableError:
+        connection.send_error(msg["id"],"history_unavailable","Kostenhistorie nicht verfügbar.")
+        return
     except (ValueError, OverflowError):
         connection.send_error(msg["id"], "invalid_period", "Ungültiger Zeitraum.")
         return
@@ -797,6 +802,11 @@ def websocket_export(
     if (coordinator := _coordinator(hass, connection, msg)) is None:
         return
     entry = coordinator.entry
+    if msg.get("include_cost_history") and not coordinator.energy_costs.store.available:
+        connection.send_error(
+            msg["id"], "history_unavailable", "Kostenhistorie nicht verfügbar."
+        )
+        return
     configuration = {"data": dict(entry.data), "options": dict(entry.options)}
     include_entities = msg["include_entities"]
     connection.send_result(

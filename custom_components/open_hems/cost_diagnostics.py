@@ -63,6 +63,7 @@ class CostDiagnostics:
     def _interval(self, start: float, end: float) -> dict:
         key = _slot(start)
         self._changed.add(key)
+        self.ledger.store.changes.quarters.add(str(key))
         row = self.rows.setdefault(str(key), {"start": start, "end": end})
         row["start"] = min(row["start"], start)
         row["end"] = max(row["end"], end)
@@ -207,10 +208,14 @@ class CostDiagnostics:
         if cutoff == self._cutoff:
             return False
         self._cutoff = cutoff
+        if not self.rows:
+            return False
+        self.ledger.store.changes.quarter_floor = cutoff
         expired = [key for key in self.rows if int(key) < cutoff]
         for key in expired:
             del self.rows[key]
-        return bool(expired)
+        # Older quarters can still be on disk outside the correction buffer.
+        return True
 
     def flush(
         self, now: float, *, through: float | None = None, close: bool = False
@@ -232,10 +237,12 @@ class CostDiagnostics:
                     **_report(row, self.ledger._zone),
                 )
 
-    def days(self, now: datetime, zone: tzinfo) -> dict[str, dict]:
+    def days(
+        self, now: datetime, zone: tzinfo, rows: dict | None = None
+    ) -> dict[str, dict]:
         """Summarise the retained windows, independently of the lifetime totals."""
         result = {}
-        for row in self._available(now):
+        for row in self._available(now, rows):
             day = datetime.fromtimestamp(row["start"], zone).date().isoformat()
             summary = result.setdefault(day, {"day": day, "saving": 0, "negative": 0})
             value = _total(row)
@@ -244,16 +251,18 @@ class CostDiagnostics:
                 summary["negative"] += 1
         return result
 
-    def _available(self, now: datetime) -> list[dict]:
+    def _available(self, now: datetime, rows: dict | None = None) -> list[dict]:
         stamp = now.timestamp()
         return [
             row
-            for key, row in self.rows.items()
+            for key, row in (self.rows if rows is None else rows).items()
             if stamp - _KEEP <= int(key) and row["end"] <= stamp
         ]
 
-    def details(self, day: str, now: datetime, zone: tzinfo) -> list[dict]:
-        available = self._available(now)
+    def details(
+        self, day: str, now: datetime, zone: tzinfo, rows: dict | None = None
+    ) -> list[dict]:
+        available = self._available(now, rows)
         reports = [
             _report(row, zone)
             for row in available

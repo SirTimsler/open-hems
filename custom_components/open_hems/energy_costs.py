@@ -5,17 +5,18 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from itertools import pairwise
-from math import isclose, isfinite
+from math import ceil, isclose, isfinite
 from typing import Any, NamedTuple
 
 import voluptuous as vol
-from homeassistant.helpers.storage import Store
 
 from .battery_comparison import PlantComparison, validate_checkpoint
-from .const import DOMAIN
+from .const import LOG_RETENTION
 from .cost_diagnostics import CostDiagnostics
+from .cost_storage import CostStore
 from .readings import ENERGY_TO_KWH, number
-from .rule_replay import ReplayInputs
+from .rule_replay import ReplayInputs, replay_bounds
+from .rule_replay import snapshot as replay_snapshot
 
 _SAMPLE_GAP = 120
 _MINUTE = 60
@@ -308,7 +309,7 @@ class Samples:
 
 
 def costs_store(hass, entry_id):
-    return Store(hass, 1, f"{DOMAIN}.{entry_id}.energy_costs", atomic_writes=True)
+    return CostStore(hass, entry_id)
 
 
 def _split(start, end, boundaries=()):
@@ -451,24 +452,23 @@ class EnergyCosts:
         self.runs = {}
         self.dirty = False
         self._restoring = False
+        self._unavailable = False
         self._zone = None
         self._today = None
-        self._next_save = 0
 
     @property
     def enabled(self):
         return self.config.get("enabled", False)
 
     async def async_setup(self):
-        if saved := await self.store.async_load():
-            self.data.update(saved)
+        self._unavailable = not await self.store.async_setup(self.data)
+        if not self._unavailable:
             self.comparison.check_basis()
 
     async def async_close(self):
         if self.previous:
             self.diagnostics.flush(self.previous.stamp, close=True)
-        if self.dirty:
-            await self.store.async_save(self.data)
+        await self.store.async_close(self.data)
 
     def export_history(self) -> dict:
         """Export finished accounting, without in-progress comparisons."""
@@ -504,11 +504,9 @@ class EnergyCosts:
         }
         self._restoring = True
         try:
-            await self.store.async_save(replacement)
-            if await self.store.async_load() != replacement:
-                self._next_save = 0
+            if not await self.store.async_replace(self.data, replacement):
                 return False
-            self.data = replacement
+            self._last_prune = None
             self.diagnostics = CostDiagnostics(self)
             self.pause()
             self.comparison.status = "waiting"
@@ -519,7 +517,7 @@ class EnergyCosts:
 
     def lifetime_values(self) -> dict[str, float | None]:
         """Expose cumulative amounts beyond the daily breakdown's retention."""
-        if not self.enabled:
+        if not self.enabled or self._unavailable:
             return {}
         totals: defaultdict[str, float] = defaultdict(float, self.data["archived"])
         for row in self.data["days"].values():
@@ -527,7 +525,37 @@ class EnergyCosts:
                 totals[key] += value
         return {f"lifetime_{key}": value for key, value in _amounts(totals).items()}
 
-    def savings_details(self, now: datetime, zone: tzinfo) -> dict[str, Any]:
+    async def async_replay_inputs(
+        self, start: date, end: date, now: datetime, zone: tzinfo
+    ) -> tuple[list[dict], list[dict]]:
+        left, right = replay_bounds(start, end, now, zone)
+        rows = await self.store.async_rows(self.data, ceil(left), ceil(right), True)
+        return replay_snapshot(rows, start, end, now, zone)
+
+    async def async_savings(
+        self, now: datetime, zone: tzinfo, day: date | None = None
+    ) -> dict | list:
+        left = ceil((now - LOG_RETENTION).timestamp())
+        right = int(now.timestamp()) + 1
+        if day is not None:
+            left = max(left, int(datetime.combine(day, time.min, zone).timestamp()))
+            # A night forecast also needs the following local calendar day.
+            right = min(
+                right,
+                int(
+                    datetime.combine(
+                        day + timedelta(days=2), time.min, zone
+                    ).timestamp()
+                ),
+            )
+        rows = await self.store.async_rows(self.data, left, right, False)
+        if day is not None:
+            return self.diagnostics.details(day.isoformat(), now, zone, rows)
+        return self.savings_details(now, zone, rows)
+
+    def savings_details(
+        self, now: datetime, zone: tzinfo, intervals: dict | None = None
+    ) -> dict[str, Any]:
         """Build a read-only monthly breakdown on demand, at local calendar boundaries."""
         today = now.astimezone(zone).date().isoformat()
         first = self.data.get("first_archived_day")
@@ -555,7 +583,7 @@ class EnergyCosts:
                 totals[key] += value
 
         rows = []
-        recent = self.diagnostics.days(now, zone)
+        recent = self.diagnostics.days(now, zone, intervals)
         overall: dict[str, str] = {}
         for month, totals in sorted(months.items(), reverse=True):
             if month > today[:7] or not _measured(totals):
@@ -629,6 +657,7 @@ class EnergyCosts:
 
     def _day(self, stamp):
         key = datetime.fromtimestamp(stamp, self._zone).date().isoformat()
+        self.store.changes.days.add(key)
         return self.data["days"].setdefault(key, {})
 
     def _record_start(
@@ -676,12 +705,12 @@ class EnergyCosts:
         battery_efficiency: float = 1,
         inverter_efficiency: float = 1,
     ) -> None:
-        if self._restoring:
+        if self._restoring or self._unavailable:
             return
         stamp = now.timestamp()
         if not self.enabled:
             if self.diagnostics.prune(stamp):
-                self.store.async_delay_save(lambda: self.data, 1)
+                self.store.async_delay_save(self.data, 1)
             return
         local_day = now.astimezone(zone).date()
         self._zone = zone
@@ -791,9 +820,9 @@ class EnergyCosts:
         self.diagnostics.flush(stamp, through=end)
         if self.dirty:
             self._prune(stamp)
-            if stamp >= self._next_save:
-                self._next_save = stamp + 300
-                self.store.async_delay_save(lambda: self.data, 1)
+            self.store.changes.metadata = True
+            self.dirty = False
+            self.store.async_delay_save(self.data, 300)
 
     def _account(self, start: float, stamp: float) -> None:
         start_time = datetime.fromtimestamp(start, UTC)
@@ -968,6 +997,7 @@ class EnergyCosts:
         # A hypothetical load shift can reverse the direction of grid flow.
         if self._island or not buy_valid or not sell_valid:
             return
+        self.store.changes.minutes.add(str(int(stamp // _MINUTE)))
         slot = self.data["flows"].setdefault(str(int(stamp // _MINUTE)), [0.0] * 6)
         if comparable:
             slot[5] += duration
@@ -1116,6 +1146,7 @@ class EnergyCosts:
             change_cost = _net_cost(before + delta, buy, sell) - _net_cost(
                 before, buy, sell
             )
+            self.store.changes.minutes.add(str(slot))
             flow[4] += delta
             day = self._day(slot * _MINUTE)
             self._record_start(
@@ -1149,7 +1180,9 @@ class EnergyCosts:
         minimum = (self._today - timedelta(days=_DAY_RETENTION)).isoformat()
         for day in tuple(self.data["days"]):
             if day < minimum:
+                self.store.changes.days.add(day)
                 _archive(self.data, day)
+        self.store.changes.minute_floor = ceil((stamp - _FLOW_RETENTION) / _MINUTE)
         self.data["flows"] = {
             key: row
             for key, row in self.data["flows"].items()
@@ -1168,7 +1201,7 @@ class EnergyCosts:
         ][-_EVENT_RETENTION:]
 
     def snapshot(self, now, zone):
-        if not self.enabled:
+        if not self.enabled or self._unavailable:
             return None
         today = now.astimezone(zone).date()
         periods = {}
