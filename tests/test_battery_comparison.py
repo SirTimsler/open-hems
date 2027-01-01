@@ -278,6 +278,28 @@ class EconomicComparison(TestCase):
         self.assertAlmostEqual(result["with_rule"], 0.2)
         self.assertIn("usual", result["warnings"])
 
+    def test_small_differences_are_grouped_without_changing_the_balance(self):
+        diag = self.costs.diagnostics
+        at = int(self.start.timestamp())
+        values = [-0.003, 0.002, -0.01, 0.01, 0, -0.0099, 0.0099]
+        rows = {
+            str(at + i * 900): {
+                "start": at + i * 900,
+                "end": at + (i + 1) * 900,
+                "outside_shift": value,
+            }
+            for i, value in enumerate(values)
+        }
+        now = self.start + timedelta(hours=2)
+        days = diag.days(now, UTC, rows)
+        self.assertEqual(days["2027-01-01"]["negative"], 1)
+        self.assertEqual(days["2027-01-02"]["negative"], 0)
+        self.assertAlmostEqual(sum(day["saving"] for day in days.values()), -0.001)
+        detail = diag.details("2027-01-01", now, UTC, rows)
+        self.assertEqual([r["saving"] for r in detail if not r["minor"]], [-0.01, 0.01])
+        self.assertAlmostEqual(sum(r["saving"] for r in detail if r["minor"]), -0.001)
+        self.assertTrue(all("minor" not in row for row in rows.values()))
+
     def test_quarters_sum_to_ledger_and_expire_separately(self):
         self.load.log = SimpleNamespace(cost_decision={}, add=Mock())
         self.tariffs(0.3, 0.2)

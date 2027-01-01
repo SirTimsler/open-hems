@@ -59,10 +59,10 @@ Die Abdeckung zeigt, für welchen Anteil des Kalenderzeitraums Energie und gült
 | Anzeige | Berechnung |
 | --- | --- |
 | Effektive Stromkosten | Summe aus Netzbezug × Bezugspreis abzüglich Einspeisung × Rückliefertarif je Preisintervall. Open HEMS teilt Zählerdifferenzen an Tarifgrenzen zeitanteilig auf. Bei Netzleistung schätzt es den Verlauf zwischen zwei Messwerten und erfasst Bezug und Einspeisung bei einem Vorzeichenwechsel separat. |
-| Ersparnis gesamt | Kosten für denselben Hausverbrauch bei reinem Netzbezug zu üblichen Startzeiten abzüglich effektiver Netzkosten. Eine vollständige Hausvergleichsbasis für die bepreisten Intervalle ist erforderlich. |
+| Ersparnis gesamt | Kosten für denselben Hausverbrauch bei reinem Netzbezug zu üblichen Startzeiten abzüglich effektiver Netzkosten. Bei Lücken zeigt das Panel die Ersparnis der vergleichbaren Zeiträume als **Teilbetrag**. |
 | Davon durch Open HEMS | Netzkosten der Vergleichsanlage abzüglich tatsächlicher Netzkosten für dieselben Intervalle, mit Ausgleich für unterschiedliche Ladestände. Ausserhalb der Simulation zählen nur auswertbare Lastverschiebungen. |
 
-**Davon durch Open HEMS** ist in der Gesamtersparnis enthalten. Addiere die beiden Beträge nicht. Ein negativer Open-HEMS-Beitrag bedeutet, dass die Vergleichsanlage günstiger gewesen wäre. Eine positive Gesamtersparnis ist dann weiterhin möglich.
+Bei gleichen Vergleichszeiträumen ist **Davon durch Open HEMS** in der Gesamtersparnis enthalten. Bei Lücken können sich die erfassten Zeiten unterscheiden. Addiere die beiden Beträge nicht. Ein negativer Open-HEMS-Beitrag bedeutet, dass die Vergleichsanlage günstiger gewesen wäre. Eine positive Gesamtersparnis ist dann weiterhin möglich.
 
 ### Beispiel mit Hoch- und Niedertarif
 
@@ -80,7 +80,7 @@ Beide Akkus haben am Ende denselben Ladestand. Die **Ersparnis gesamt** beträgt
 
 Tippe unter **Systemübersicht → Energiekosten & Ersparnis** auf die Monatsauswertung einer der beiden Ersparnisse. Wechsle zwischen Jahren und den beiden Kennzahlen. Ein Tipp auf einen Balken oder Monat öffnet den Rechenweg mit dem Messbeginn. **Batterievergleich ab** zeigt den ersten gültigen Vergleich mit Speicher. Frühere Monate behalten ihre historischen Werte aus den damals erfassten Lastvergleichen.
 
-Bei einem späteren Messbeginn steht unter dem Monatsnamen beispielsweise **ab 15.12.**. Fehlt der Hausvergleich für einen Teil der bepreisten Zeit, zeigt der Rechenweg die Ersparnis für die vergleichbaren Zeiträume separat. Die Gesamtersparnis bleibt offen.
+Bei einem späteren Messbeginn steht unter dem Monatsnamen beispielsweise **ab 15.12.**. Fehlt bei gültigen Netzkosten zeitweise der Hausverbrauch oder der passende Bezugspreis, weist Open HEMS die Ersparnis für vergleichbare Zeiträume als **Teilbetrag** aus. Dieser Wert steht in der Übersicht für heute, den Monat und das Jahr sowie in der Monatsliste. Der Monatsbalken ist schraffiert. Der Rechenweg nennt die Dauer ohne Hausvergleich, auch wenn die Abdeckung gerundet 100 % beträgt. Bei vollständig fehlendem Vergleich bleibt der Strich. Die Sensoren für die vollständige und die vergleichbare Ersparnis bleiben getrennt.
 
 - Der Anteil **Batterievergleich** bezieht sich auf die bepreiste Messzeit. Fehlen PV, SOC, Hausverbrauch, Kapazität oder einer der beiden Tarife, bleibt die betroffene Zeit ausserhalb der Batteriesimulation. Ohne verwertbaren Batterie- oder Lastvergleich zeigt die zweite Kachel einen Strich.
 - Der virtuelle Ladestand läuft über Tages-, Monats- und Jahresgrenzen weiter. Bei gleichbleibender Kapazität und einer Unterbrechung bis 120 Sekunden kann er nach einem Neuladen wiederverwendet werden. Während der Unterbrechung werden keine Kosten geschätzt. Nach längeren Lücken, ungültigen Messintervallen oder Inselbetrieb startet der nächste Vergleich beim gemessenen SOC.
@@ -90,11 +90,13 @@ Bei einem späteren Messbeginn steht unter dem Monatsnamen beispielsweise **ab 1
 
 ## Ursachenanalyse
 
-Öffne **Systemübersicht → Davon durch Open HEMS → Monatsauswertung**. Tippe auf den Monat, öffne **Ursachenanalyse** und wähle den Tag. Die Liste zeigt für jeden Tag die Summe der verfügbaren Detailwerte und die Anzahl der Viertelstunden mit Mehrkosten. Auch an einem insgesamt günstigen Tag kannst du so einzelne verlustreiche Zeiträume finden.
+Öffne **Systemübersicht → Davon durch Open HEMS → Monatsauswertung**. Tippe auf den Monat, öffne **Ursachenanalyse** und wähle den Tag. Die Liste zeigt die Summe der erfassten Werte pro Tag. Sie zählt nur Viertelstunden mit mindestens einem Rappen Mehrkosten.
+
+Positive und negative Abweichungen unter 1 Rappen pro Viertelstunde erscheinen gemeinsam als Tagessaldo. Beispielsweise ergeben −0.003 CHF und +0.002 CHF zusammen −0.001 CHF. Fällt eine Last weg, kann der Wechselrichter kurz ins Netz einspeisen, bis er seine Leistung angepasst hat. Die Viertelstundenwerte allein belegen die Ursache nicht. Mit **Alle Viertelstunden anzeigen** kannst du die Einzelwerte neutral einblenden. Der Filter ändert weder die Kosten und Ersparnisse noch die Regelsimulation oder das Betriebsprotokoll.
 
 1. Öffne die erste Viertelstunde. Die Liste beginnt mit den grössten Mehrkosten. Die Kurzbeschreibung nennt den grössten negativen Beitrag.
 2. Vergleiche die tatsächlichen Netzkosten und den Ladezustand mit der Vergleichsanlage. Alle Beiträge haben das Vorzeichen ihres Einflusses auf die Ersparnis. Mehr Bezugskosten, weniger Vergütung und ein relativ sinkender Energievorrat können den Betrag verringern. Verglichene Laststarts ausserhalb der Batteriesimulation stehen separat im Rechenweg.
-3. Wechsle zu **Zeitlicher Verlauf** und prüfe die Viertelstunden vor und nach dem Minus. Sie zeigen, wann die Ladestände auseinanderliefen und ob sich der Nachteil später wieder ausgeglichen hat. Bei einem Tageswechsel wähle auch den Nachbartag.
+3. Blende bei Bedarf alle Viertelstunden ein. Wechsle zu **Zeitlicher Verlauf** und prüfe die Viertelstunden vor und nach dem Minus. Sie zeigen, wann die Ladestände auseinanderliefen und ob sich der Nachteil später wieder ausgeglichen hat. Bei einem Tageswechsel wähle auch den Nachbartag.
 4. Vergleiche die zu Beginn ausgewählten Batterieregeln, ihre Positionen und Prioritäten, SOC-Grenzen und die Morgenreserve mit den damals angeforderten und gemeldeten Betriebsarten. Bei Änderungen innerhalb der Viertelstunde oder einem unbestätigten Befehl öffne das [Betriebsprotokoll](KONFIGURATION.md#betriebsprotokoll-exportieren). Die Reihenfolge der Regeln kann sich seitdem geändert haben.
 
 ### Beispiel ohne Wettereinfluss

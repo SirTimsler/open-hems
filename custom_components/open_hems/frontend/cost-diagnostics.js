@@ -1,6 +1,10 @@
 // Amounts, forecast deviations and evidence come from the same interval in the ledger.
 const de = {
-  title: "Ursachenanalyse", day: "Tag auswählen", negative: "mit Mehrkosten",
+  title: "Ursachenanalyse", day: "Tag auswählen", negative: "mit Mehrkosten ab 1 Rp.",
+  smallGain: "Plus unter 1 Rp.", smallLoss: "Minus unter 1 Rp.",
+  minor: "Saldo der Abweichungen unter 1 Rp.", showAll: "Alle Viertelstunden anzeigen",
+  hideMinor: "Kleine Abweichungen zusammenfassen",
+  minorInfo: "Pro Viertelstunde können kleine Differenzen entstehen, bis der Wechselrichter auf Lastwechsel reagiert. Der Tageswert enthält diesen Saldo.",
   scope: "Die letzten 14 Tage, soweit erfasst. Ein Minus kann sich später ausgleichen. Die Beträge gehören zum Open-HEMS-Anteil und werden nicht zusätzlich verrechnet.",
   empty: "Für diesen Monat sind keine Detaildaten der letzten 14 Tage verfügbar.",
   order: "Grösste Mehrkosten zuerst", timeline: "Zeitlicher Verlauf",
@@ -24,7 +28,11 @@ const de = {
   nextDay: "Prognose für", incomplete: "Noch kein vollständig erfasster Vergleichstag.", custom_limits: "Leistungsgrenzen",
 };
 const en = {
-  title: "Cost analysis", day: "Select day", negative: "with extra costs",
+  title: "Cost analysis", day: "Select day", negative: "with extra costs of CHF 0.01 or more",
+  smallGain: "Gain below CHF 0.01", smallLoss: "Loss below CHF 0.01",
+  minor: "Balance of differences below CHF 0.01", showAll: "Show all intervals",
+  hideMinor: "Group small differences",
+  minorInfo: "Small differences per quarter hour can reflect inverter response time after load changes. The daily amount includes this balance.",
   scope: "Available intervals in the last 14 days. A loss can be offset later. The amounts are already included in savings from Open HEMS.",
   empty: "No interval data from the last 14 days is available for this month.",
   order: "Largest extra costs first", timeline: "Chronological order",
@@ -65,27 +73,38 @@ export function diagnostics(days, hass, entry, language, el, labels, common) {
   const range = (a, b) => number(a) + " → " + number(b) + " %";
   const mode = v => labels["battery_mode_" + v] || t[v] || "–";
   const date = new Intl.DateTimeFormat(language, {day:"numeric", month:"short", timeZone:"UTC"});
+  const rounded = new Intl.NumberFormat(language, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const balance = value => Math.abs(value) < 1e-10 ? rounded.format(0) + " CHF"
+    : Math.abs(value) < 0.01 - 1e-10 ? (value < 0 ? t.smallLoss : t.smallGain)
+    : rounded.format(value) + " CHF";
   const picker = el("select");
   picker.setAttribute("aria-label", t.day);
   for (const item of days) {
-    const option = el("option", date.format(new Date(item.day)) + " · " + money(item.saving) + " · " + item.negative + " " + t.negative);
+    const option = el("option", date.format(new Date(item.day)) + " · " + balance(item.saving) +
+      (item.negative ? " · " + item.negative + " " + t.negative : ""));
     option.value = item.day;
     picker.append(option);
   }
   const order = el("button", t.timeline, "savings-retry");
   order.type = "button";
   const list = el("div");
-  let rows, chronological = false, request = 0;
-  panel.append(el("small", t.scope), picker, replayPanel(picker, hass, entry, language, el, labels, common, mode, number, money), order, list);
+  const group = el("div", null, "cost-minor");
+  const subtotal = el("strong");
+  const toggle = el("button", t.showAll, "savings-retry");
+  toggle.type = "button";
+  group.append(subtotal, el("small", t.minorInfo), toggle);
+  group.hidden = true;
+  let rows, chronological = false, showAll = false, request = 0;
+  panel.append(el("small", t.scope), picker, replayPanel(picker, hass, entry, language, el, labels, common, mode, number, money), group, order, list);
   function interval(row) {
     const detail = el("details", null, "cost-window");
     const summary = el("summary");
     const offset = row.start.slice(-6);
     const stamp = row.start.slice(11, 16) + "–" + row.end.slice(11, 16);
-    const total = el("strong", money(row.saving));
-    total.style.color = row.saving < 0 ? "var(--hems-error)" : row.saving > 0 ? "var(--hems-success)" : "inherit";
+    const total = el("strong", row.minor ? money(row.saving) : balance(row.saving));
+    if (!row.minor) total.style.color = row.saving < 0 ? "var(--hems-error)" : row.saving > 0 ? "var(--hems-success)" : "inherit";
     summary.append(el("span", stamp), total);
-    if (row.driver) summary.append(el("small", t.driver[row.driver]));
+    if (!row.minor && row.driver) summary.append(el("small", t.driver[row.driver]));
     detail.append(summary);
     function line(key, value) {
       const part = el("div", null, "cost-fact");
@@ -154,14 +173,24 @@ export function diagnostics(days, hass, entry, language, el, labels, common) {
     return detail;
   }
   function render() {
-    order.hidden = !rows?.length;
-    order.textContent = chronological ? t.order : t.timeline;
     if (!rows?.length) return list.replaceChildren(el("p", t.empty));
-    const sorted = chronological ? [...rows].sort((a,b) => Date.parse(a.start) - Date.parse(b.start)) : rows;
-    list.replaceChildren(...sorted.map(interval));
+    const minor = rows.filter(row => row.minor);
+    group.hidden = !minor.length;
+    if (minor.length) {
+      subtotal.textContent = t.minor + " · " + balance(minor.reduce((sum, row) => sum + row.saving, 0));
+      toggle.textContent = showAll ? t.hideMinor : t.showAll;
+      toggle.setAttribute("aria-expanded", String(showAll));
+    }
+    const visible = rows.filter(row => showAll || !row.minor);
+    order.hidden = !visible.length;
+    order.textContent = chronological ? t.order : t.timeline;
+    if (chronological) visible.sort((a,b) => Date.parse(a.start) - Date.parse(b.start));
+    list.replaceChildren(...visible.map(interval));
   }
   async function load() {
     const id = ++request;
+    group.hidden = true;
+    showAll = false;
     order.hidden = true;
     list.replaceChildren(el("p", common.loading));
     try {
@@ -178,6 +207,7 @@ export function diagnostics(days, hass, entry, language, el, labels, common) {
   }
   panel.addEventListener("toggle", () => { if (panel.open && !request) load(); });
   picker.addEventListener("change", load);
+  toggle.addEventListener("click", () => { showAll = !showAll; render(); });
   order.addEventListener("click", () => { chronological = !chronological; render(); });
   return panel;
 }

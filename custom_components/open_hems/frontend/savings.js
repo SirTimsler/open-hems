@@ -23,12 +23,14 @@ const de = {
   stock: "Änderung des gespeicherten Energiewerts", measured: "Tatsächliche Netzkosten im Vergleich",
   modeled: "Batterievergleich ab", modelCoverage: "Batterievergleich in der bepreisten Zeit",
   outside: "Lastvergleiche ausserhalb der Simulation",
-  shiftInfo: "Der Open-HEMS-Anteil ist in der Gesamtersparnis enthalten. Die Simulation verwendet die gemessene PV-Produktion und den üblichen Laststart. Für Zeiten ohne Simulation zählen nur belegte Lastverschiebungen.",
+  shiftInfo: "Die beiden Ersparnisse nicht addieren. Die Vergleichszeiträume können sich unterscheiden. Die Simulation verwendet die gemessene PV-Produktion und den üblichen Laststart. Für Zeiten ohne Simulation zählen nur belegte Lastverschiebungen.",
   basis: "Der Vergleich bewertet denselben Hausverbrauch bei reinem Netzbezug. Im Inselbetrieb betragen die tatsächlichen Netzkosten 0 CHF.",
   estimated: "Hausverbrauch aus Leistung geschätzt.",
   coverage: "Zeitraum mit Messung und Preis", comparison: "Davon mit Hausvergleich",
-  partial: "Für einen Teil der bepreisten Zeit fehlt der Hausvergleich. Deshalb bleibt die Gesamtersparnis offen.",
-  comparable: "Nur für vergleichbare Zeiträume", noReference: "Kein Hausvergleich mit gültigem Bezugspreis.",
+  partial: "Teilbetrag", gapTime: "Bepreiste Zeit ohne Hausvergleich",
+  partialInfo: "Der Teilbetrag enthält nur Zeiten mit Hausverbrauch und gültigem Bezugspreis. Messlücken bleiben offen.",
+  partialBars: "Schraffierte Balken zeigen Teilbeträge.",
+  noReference: "Kein Hausvergleich mit gültigem Bezugspreis.",
   rounding: "Alle Beträge sind Schätzungen. Open HEMS rundet erst für die Anzeige und rechnet Messlücken nicht hoch.",
 };
 
@@ -52,12 +54,14 @@ const en = {
   stock: "Change in stored energy value", measured: "Actual net costs for matching intervals",
   modeled: "Battery comparison from", modelCoverage: "Battery comparison during priced time",
   outside: "Load comparisons outside simulation",
-  shiftInfo: "Total savings include the Open HEMS contribution. The simulation uses measured solar production and usual load starts. Only verified load shifts count outside simulated periods.",
+  shiftInfo: "Do not add the two savings figures. Comparison periods may differ. The simulation uses measured solar production and usual load starts. Only verified load shifts count outside simulated periods.",
   basis: "The comparison assumes the same household use supplied entirely by the grid. Actual grid costs during island operation are CHF 0.",
   estimated: "Household consumption estimated from power.",
   coverage: "Time with measurements and prices", comparison: "Of which with household comparison",
-  partial: "The household comparison is missing for some priced intervals, so total savings are unavailable.",
-  comparable: "Comparable intervals only", noReference: "No household comparison with a valid import rate.",
+  partial: "Partial", gapTime: "Priced time without household comparison",
+  partialInfo: "The partial amount covers only intervals with household usage and a valid import rate. Gaps are excluded.",
+  partialBars: "Striped bars show partial amounts.",
+  noReference: "No household comparison with a valid import rate.",
   rounding: "Amounts are estimates. Open HEMS rounds only for display and does not extrapolate over gaps.",
 };
 
@@ -117,6 +121,7 @@ const styles = `
   .savings-bars span { position: absolute; left: 50%; transform: translateX(-50%); }
   .savings-bar { width: min(62%, 44px); min-height: 2px; border-radius: 4px 4px 0 0; background: var(--hems-success); }
   .savings-bar.negative { background: var(--hems-error); border-radius: 0 0 4px 4px; }
+  .savings-bar.partial { background-image: repeating-linear-gradient(135deg, transparent 0 4px, var(--hems-surface) 4px 6px); }
   .savings-bar.zero { width: 8px; height: 8px; border-radius: 50%; margin-bottom: -4px; }
   .savings-label { top: calc(100% + 5px); white-space: nowrap; }
   .savings-short { display: none; }
@@ -156,6 +161,8 @@ const styles = `
   .rule-replay button:disabled { opacity: .55; cursor: default; }
   .replay-dates { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr)); }
   .replay-output > strong { display: block; margin-top: 6px; font-size: 15px; }
+  .cost-minor { margin: 8px 0; padding: 10px 0 0; border-block: 1px solid var(--hems-line); }
+  .cost-minor small { margin-block: 4px; }
   .cost-window { padding-bottom: 8px; }
   .cost-window summary { display: grid; grid-template-columns: 1fr auto; gap: 4px; }
   .cost-window summary small { grid-column: 1 / -1; margin: 0; }
@@ -190,6 +197,14 @@ function formatStart(value, language, compact = false) {
   }
   const at = new Date(value.length > 10 ? value + "Z" : value);
   return new Intl.DateTimeFormat(language, options).format(at);
+}
+
+// A partial comparison is a separate ledger amount. Never fill a gap with zero.
+export function savingsValue(row, metric, language) {
+  if (metric === "total_saving" && row.total_saving == null && Number.isFinite(row.comparable_saving)) {
+    return {amount: row.comparable_saving, note: (language.startsWith("de") ? de : en).partial};
+  }
+  return {amount: row[metric], note: ""};
 }
 
 export function savingsPeriod(starts, language, el, overall) {
@@ -264,8 +279,14 @@ export function savingsDialog(hass, entry, language, initialMetric, el, labels =
     }
     if (row.total_saving != null) line(t.total_saving, row.total_saving, "=");
     else if (row.comparable_saving != null) {
-      box.append(el("small", t.partial));
-      line(t.comparable, row.comparable_saving);
+      line(t.partial, row.comparable_saving, "=");
+      box.append(el("small", t.partialInfo));
+      const gap = row.missing_reference_seconds;
+      if (gap > 0) {
+        const duration = gap < 1 ? "< 1 s" : gap < 60 ? Math.floor(gap) + " s"
+          : Math.floor(gap / 60) + " min " + Math.floor(gap % 60) + " s";
+        box.append(el("small", t.gapTime + " · " + duration));
+      }
     } else box.append(el("small", t.noReference));
     if (row.hems_saving != null) {
       if (row.virtual_cost != null) {
@@ -303,10 +324,12 @@ export function savingsDialog(hass, entry, language, initialMetric, el, labels =
     }
     summary.append(month);
     for (const key of metrics) {
-      const amount = el("span", money(row[key]));
-      if (Math.abs(row[key]) >= 0.005) amount.style.color = row[key] < 0 ? "var(--hems-error)" : "var(--hems-success)";
-      summary.append(amount);
-      label.push(t[key] + " " + money(row[key]));
+      const {amount, note} = savingsValue(row, key, language);
+      const cell = el("span", money(amount));
+      if (Math.abs(amount) >= 0.005) cell.style.color = amount < 0 ? "var(--hems-error)" : "var(--hems-success)";
+      if (note) cell.append(el("small", note));
+      summary.append(cell);
+      label.push([t[key], money(amount), note].filter(Boolean).join(" "));
     }
     summary.setAttribute("aria-label", label.join(" · "));
     details.append(summary, calculation(row));
@@ -314,7 +337,8 @@ export function savingsDialog(hass, entry, language, initialMetric, el, labels =
   }
 
   function chart(months, rows) {
-    const values = months.map(row => row[metric]).filter(Number.isFinite);
+    const points = months.map(row => savingsValue(row, metric, language));
+    const values = points.map(point => point.amount).filter(Number.isFinite);
     if (!values.length) return el("p", metric === "hems_saving" ? t.noShift : t.missing, "savings-graph");
     const graph = el("div", null, "savings-graph");
     graph.setAttribute("role", "group");
@@ -340,16 +364,17 @@ export function savingsDialog(hass, entry, language, initialMetric, el, labels =
       axis.append(tick);
     }
     axis.style.width = Math.max(...[...axis.children].map(tick => tick.textContent.length)) + "ch";
-    for (const row of months) {
-      const value = row[metric];
+    for (const [index, row] of months.entries()) {
+      const {amount: value, note} = points[index];
       const at = new Date(row.month + "-01");
       const column = el("button");
       column.type = "button";
-      column.title = fullMonth.format(at) + " · " + t[metric] + " · " + money(value) + " CHF";
+      column.title = fullMonth.format(at) + " · " + t[metric] + " · " + money(value) + " CHF" + (note ? " · " + note : "");
       column.setAttribute("aria-label", column.title);
       const bar = el("span");
       if (Number.isFinite(value)) {
         bar.className = "savings-bar" + (value < 0 ? " negative" : value === 0 ? " zero" : "");
+        if (note) bar.classList.add("partial");
         if (value < 0) bar.style.top = "calc(100% - " + position(0) + ")";
         else bar.style.bottom = position(0);
         if (value) bar.style.height = 100 * Math.abs(value) / step / intervals + "%";
@@ -412,6 +437,7 @@ export function savingsDialog(hass, entry, language, initialMetric, el, labels =
     function redraw() {
       for (const tab of tabs.children) tab.setAttribute("aria-pressed", String(tab.dataset.metric === metric));
       plot.replaceChildren(chart(months, rows));
+      if (plot.querySelector(".savings-bar.partial")) plot.append(el("small", t.partialBars));
     }
     function showYear() {
       const entries = data.months.filter(row => row.month.startsWith(year.value + "-"));

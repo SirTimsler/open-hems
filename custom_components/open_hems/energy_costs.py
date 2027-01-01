@@ -610,6 +610,9 @@ class EnergyCosts:
             rows.append(
                 {
                     "month": month,
+                    "missing_reference_seconds": max(
+                        0, totals["priced"] - totals["reference_seconds"]
+                    ),
                     "recent": [
                         recent[d]
                         for d in sorted(recent, reverse=True)

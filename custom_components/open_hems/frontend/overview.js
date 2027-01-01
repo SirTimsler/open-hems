@@ -28,8 +28,8 @@ const de = {
     phaseReserve: "Zeigt für jede Phase den noch freien Anteil des Nennstroms der Hauptsicherung. Ein negativer Wert bedeutet, dass der gemessene Strom darüber liegt.",
     energyCosts: "Vergleicht Stromkosten und geschätzte Einsparungen für den gewählten Zeitraum. Die Abdeckung zeigt, für welchen Anteil Messwerte und Preise vorliegen.",
     costNet: "Kosten für den Netzbezug abzüglich der Vergütung für eingespeisten Strom im gewählten Zeitraum.",
-    costShift: "Geschätzte Differenz zur Anlage mit Eigenverbrauchsautomatik und üblichen Laststarts. Ein höherer verbleibender Ladestand hat einen Wert. Negative Beträge bedeuten Mehrkosten. Ohne Batterievergleich zählen nur vergleichbare Laststarts.",
-    costTotal: "Kosten für reinen Netzbezug zu üblichen Verbrauchszeiten abzüglich der tatsächlichen Netzkosten. Der Open-HEMS-Anteil ist bereits enthalten.",
+    costShift: "Geschätzte Differenz zur Anlage mit Eigenverbrauchsautomatik und üblichen Laststarts. Ein höherer verbleibender Ladestand hat einen Wert. Kleine Differenzen können durch die Reaktionszeit des Wechselrichters entstehen. Ohne Batterievergleich zählen nur vergleichbare Laststarts.",
+    costTotal: "Kosten für reinen Netzbezug zu üblichen Verbrauchszeiten abzüglich der tatsächlichen Netzkosten. Bei Lücken zählt der Teilbetrag nur Zeiten mit Hausvergleich. Die beiden Ersparnisse nicht addieren.",
     mains: "Zeigt die zugeordneten Strom-, Spannungs- und Frequenzmesswerte sowie die Ausgänge, die bei einem Lastabwurf geschaltet werden können.",
     pv: "Zeigt PV-Messpunkte mit auffälligen, fehlenden oder veralteten Werten.",
     battery_cycle: "Zeigt die Batteriemesswerte, den Zustand des Ladezyklus und die Rückmeldung zu gesendeten Befehlen.",
@@ -246,8 +246,8 @@ const en = {
     phaseReserve: "Shows how much of the main fuse rating is still available on each phase. A negative value means the measured current exceeds the rating.",
     energyCosts: "Compares energy costs and estimated savings for the selected period. Coverage shows how much of the period has readings and prices.",
     costNet: "Cost of grid imports minus the credit for exported electricity during the selected period.",
-    costShift: "Estimated difference versus automatic self-consumption and usual load starts, including the value of remaining charge. Negative amounts indicate higher costs. Without a battery comparison, only comparable load shifts count.",
-    costTotal: "Grid-only costs at usual load times less actual net costs. This already includes the contribution from Open HEMS.",
+    costShift: "Estimated difference versus automatic self-consumption and usual load starts, including the value of remaining charge. Small differences can reflect inverter response time. Without a battery comparison, only comparable load shifts count.",
+    costTotal: "Grid-only costs at usual load times less actual net costs. Partial amounts cover only intervals with a household comparison. Do not add the two savings figures.",
     mains: "Shows assigned current, voltage and frequency measurements and the outputs that can be switched for load shedding.",
     pv: "Shows PV measurement points with invalid, missing or stale readings.",
     battery_cycle: "Shows the battery measurements, charge cycle status and feedback on sent commands.",
@@ -457,7 +457,7 @@ function frontendAsset(path) {
   return asset.href;
 }
 
-const [{supplyCard, runtimeCard}, charts, {savingsDialog, savingsPeriod}, {pvSummary, morningSummary}] = await Promise.all([
+const [{supplyCard, runtimeCard}, charts, {savingsDialog, savingsPeriod, savingsValue}, {pvSummary, morningSummary}] = await Promise.all([
   import(frontendAsset("island.js")),
   import(frontendAsset("runtime-charts.js")),
   import(frontendAsset("savings.js")),
@@ -1122,15 +1122,16 @@ class OpenHemsOverview extends HTMLElement {
     return this.withInfo(node, entry, key, this.strings[key], content);
   }
 
-  savingsMetric(entry, key, amount, metric, money) {
+  savingsMetric(entry, key, period, metric, money) {
+    const {amount, note} = savingsValue(period, metric, this.language);
     const value = money(amount);
-    const card = this.metric(entry, key, value);
+    const card = this.metric(entry, key, value, note);
     if (Math.abs(amount) >= 0.005) card.querySelector("strong").classList.add(amount < 0 ? "warning" : "positive");
     const button = element("button", this.strings.monthlySavings + " ›", "open-savings");
     button.type = "button";
     button.dataset.focusKey = JSON.stringify([entry, "savings", key]);
     button.setAttribute("aria-haspopup", "dialog");
-    button.setAttribute("aria-label", [this.strings.monthlySavings, this.strings[key], value].join(" · "));
+    button.setAttribute("aria-label", [this.strings.monthlySavings, this.strings[key], value, note].filter(Boolean).join(" · "));
     button.addEventListener("click", () => {
       const dialog = savingsDialog(this._hass, entry, this.language, metric, element, this.strings);
       this.savings = dialog;
@@ -1427,8 +1428,8 @@ class OpenHemsOverview extends HTMLElement {
     const metrics = element("div", null, "metrics");
     metrics.append(
       this.metric(entry, "costNet", money(period.cost)),
-      this.savingsMetric(entry, "costTotal", period.total_saving, "total_saving", money),
-      this.savingsMetric(entry, "costShift", period.hems_saving, "hems_saving", money),
+      this.savingsMetric(entry, "costTotal", period, "total_saving", money),
+      this.savingsMetric(entry, "costShift", period, "hems_saving", money),
     );
     card.append(metrics);
     if (period.imported != null) {
